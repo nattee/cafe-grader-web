@@ -10,6 +10,16 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ## [Unreleased]
 
+### Fixed
+
+- **Login report shows the user link again.** The User cell on all three tabs
+  of Reports → Logins printed the link's HTML as text (`<a href=…>(login)</a>`)
+  instead of a link to the user's stat page, and the Summary tab printed
+  `<br/>` between a user's IPs. Both date from the table-escaping change in
+  4.6.0 (rev 2079). The Summary tab now also escapes the login, full name, IPs
+  and uuids on the server, and an attempted login containing `&` or `<` is no
+  longer shown double-escaped on the Failed attempts tab.
+
 ## [4.8.0] — 2026-11-24
 
 **Upgrade notes.** Run `bin/rails db:migrate`. Two migrations add three
