@@ -45,6 +45,65 @@ regrades an existing passing submission and picks only C++, C or Python.
 `engine:langcheck` needs no submission, so it also covers a language nobody
 has ever passed in.
 
+## 2026-11-25 — Execution time: the CPU limit is the rule, the wall clock a loose backstop (the CMS rule)
+
+**Context.** Raised while planning further CMS imports. Both cafe-grader and
+CMS run isolate with two limits on every run: one on CPU time (seconds spent
+computing, summed over the program's threads) and one on the wall clock (real
+elapsed seconds). Passing either is a timeout. They differed in how loose the
+second one is, and in what is stored:
+
+| For a time limit L | cafe-grader ≤ 4.8.0 | CMS | cafe-grader now |
+|---|---|---|---|
+| Timed out when CPU time passes | L | L | L |
+| Timed out when wall clock passes | L + 0.5 s | 2 × L + 1 s | 2 × L + 1 s |
+| Program killed at (CPU) | L + 0.5 s | L | L + 0.2 s |
+| Time stored on a timeout | wall clock | CPU | CPU; wall clock only on a wall-clock timeout |
+| Python thread count | one per core (numpy/OpenBLAS) | 1 process | `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1` |
+
+**Decision.** Adopt the CMS rule for every problem, imported or authored
+(`IsolateRunner`, `Evaluator#evaluate`, `JudgeBase#builtin_isolate_options`).
+The user-facing explanation with worked examples is
+`doc/Execution-Time-Limits.md`.
+
+**Why.**
+1. The old wall clock (L + 0.5 s) was the one place cafe-grader was
+   *stricter* than CMS: a run under its CPU limit timed out when the host was
+   busy or the program waited on something. Measured in isolate, L = 1 s: a
+   program computing 0.4 s, waiting 1.2 s, computing 0.4 s was killed at
+   1.6 s of wall clock with 0.4 s of CPU used; under the new rule it finishes
+   with 0.8 s of CPU. CPU time does not advance while a program is not given
+   a processor, so it is the fair number on a shared judge host.
+2. The wall clock stays, as a backstop: a program that sleeps or blocks uses
+   no CPU and nothing else would stop it. At 2 × L + 1 s only such a program
+   can reach it; a computing one reaches the CPU limit first.
+3. The kill point moves from L + 0.5 s to L + 0.2 s of CPU, so an endless
+   loop costs less judge time (1.6 s → 1.3 s on L = 1 s) while the stored
+   time still shows the run went over. The price is on the waiting program:
+   `sleep 10` holds its grader 3.1 s instead of 1.6 s.
+4. The stored time of a timeout is the number that was judged. Storing the
+   wall clock, as before, would now show e.g. 1.8 s for a run killed at 1.2 s
+   of CPU on a busy host. A wall-clock timeout keeps the wall clock (its CPU
+   time may be 0.00 s) and gets the note "wall clock limit reached".
+5. CPU time is summed over threads, so a program with one thread per core
+   burns its limit that many times faster than the clock — the numpy case
+   (2026-11-20, a 20-core host). Hence the thread-count variables in the
+   same change.
+6. One rule, not a per-origin switch: a second rule set for imported
+   problems would have to be explained to students and adds nothing once
+   the wall clock matches.
+
+**A trap in isolate, found while measuring (2026-11-27).** `--extra-time` is
+counted from zero, not from the limit: isolate 2.1 kills once CPU time is
+past *both* `--time` and `--extra-time`, though the manual reads as if it
+were added. So the old `-t L -x L+0.5` killed at L + 0.5 s (not 2 × L + 0.5),
+and "0.2 s past the limit" must be passed as `-x L+0.2`
+(`IsolateRunner.kill_point_for`). `-t 1 -x 0.2` kills at 1.0 s.
+
+**Not decided here.** Java and Go also use more CPU on a host with more
+cores, and machine speed is not compensated at all — both in
+`doc/backlog.md` ("Execution time — what is still open").
+
 ## 2026-10-08 — Solid Queue: the viva worker serves only `viva`, the other worker serves `"*"`
 
 **Decision.** `config/queue.yml` keeps two workers. The viva worker serves the

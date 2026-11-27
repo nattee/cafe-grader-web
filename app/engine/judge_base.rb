@@ -95,7 +95,12 @@ module JudgeBase
     when 'pas', 'php'
       '-d /etc/alternatives'
     when 'python'
-      '-p -d /venv -E HOME -d /etc/alternatives'
+      # The two *_NUM_THREADS: numpy's OpenBLAS starts one thread per core of
+      # the host at import, and the CPU limit counts every thread — a bare
+      # `import numpy` cost 1.3-1.7 s of CPU on a 20-core judge host against
+      # 0.08 s with one thread (2026-11-20), so the verdict depended on the
+      # host's core count.
+      '-p -d /venv -E HOME -d /etc/alternatives --env=OPENBLAS_NUM_THREADS=1 --env=OMP_NUM_THREADS=1'
     when 'java'
       '-p -d /etc/alternatives'
     when 'haskell'

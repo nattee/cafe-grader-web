@@ -10,7 +10,35 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ## [Unreleased]
 
+### Changed
+
+- **A busy judge host no longer times out a run that was under its time
+  limit.** A testcase is timed against two clocks: CPU time (seconds spent
+  computing, all threads added up) and the wall clock (real elapsed seconds).
+  Passing either is "time limit exceeded". The CPU rule is unchanged — over
+  the dataset's limit L. The wall-clock rule was L + 0.5 s, tight enough to
+  catch a run that had used less CPU than L because the host was busy or the
+  program waited; it is now 2 × L + 1 s, the rule CMS uses, so only a program
+  that sleeps or blocks reaches it (rev 2342, `doc/decisions.md` 2026-11-25).
+  Three smaller changes with it: an endless loop is killed at L + 0.2 s of
+  CPU, was L + 0.5 s; a program that only waits holds its grader until
+  2 × L + 1 s, was L + 0.5 s; and a timed-out testcase now shows its CPU
+  time, where it used to show the wall clock — only a wall-clock timeout
+  still shows the wall clock, with the note "wall clock limit reached" under
+  the result. Times of timed-out testcases stored before this change are
+  wall-clock times. Compiles get the same bounds. The new page
+  `doc/Execution-Time-Limits.md` explains the rule with worked examples; the
+  dataset form's Time limit tooltip and the problem help drawer say "CPU
+  seconds". Restart the graders after the deploy.
+
 ### Fixed
+
+- **numpy no longer times out on judge hosts with many cores.** numpy's
+  OpenBLAS starts one thread per core at import and the CPU limit counts
+  every thread, so a bare `import numpy` cost 1.3–1.7 s of CPU on a 20-core
+  host. Python now runs with `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1` on
+  every host (rev 2342). A host that already carries the same two options in
+  `worker.yml` `isolate_options: python:` can drop that line.
 
 - **Login report shows the user link again.** The User cell on all three tabs
   of Reports → Logins printed the link's HTML as text (`<a href=…>(login)</a>`)

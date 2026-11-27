@@ -86,6 +86,11 @@ data-collection problems, surface it via the enum first.
   this at run time and raises `GraderError` if missing).
 - `custom_cafe`'s `/10` normalization means it natively lives on a 0-10
   scale. Convert your checker's intended scale accordingly.
+- A dataset's time limit is **CPU time** (seconds the program spent computing,
+  all threads added up), not elapsed time. A separate, looser wall-clock limit
+  of 2 × limit + 1 s stops a program that waits instead of computing. The
+  rule, worked examples and what a timed-out testcase shows are in
+  `doc/Execution-Time-Limits.md`.
 - Every checker, built-in or uploaded, runs on the judge host outside
   isolate with a wall-clock bound of 30 s per testcase
   (`JudgeBase#run_bounded`; a host overrides it in `worker.yml` under

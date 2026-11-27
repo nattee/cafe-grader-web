@@ -10,7 +10,7 @@
           = link_to audit_logs_path(auditable_type: 'Dataset', auditable_id: ds.id), class: 'btn btn-sm bg-white shadow-sm border-0 text-secondary d-inline-flex align-items-center justify-content-center', data: {bs_toggle: 'tooltip', bs_title: 'Change history (including testcases)'} do
             %span.mi history
         = f.input :name
-        = f.input :time_limit, label: "Time limit (s)", tooltip: 'Decimals allowed (e.g., 1.2).'
+        = f.input :time_limit, label: "Time limit (s)", tooltip: 'CPU seconds per testcase, summed over all threads; decimals allowed (e.g., 1.2). Waiting does not count: a program that sleeps or blocks is stopped by a separate wall-clock limit of 2 × this + 1 s.'
         = f.input :memory_limit, label: "Memory limit (MB)"
         -# score_type — rich radio buttons (compilation_type pattern).
         -# 3 options each benefit from a short explanation; radios make

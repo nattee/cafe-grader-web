@@ -27,7 +27,7 @@
               %strong not shown to students directly.
               Two uses: (a) auto-generates the downloadable PDF statement, (b) feeds LLM-assisted hints. Optional; when present, its content should match the uploaded PDF.
             %dt.col-4.fw-semibold Time / memory limit
-            %dd.col-8.text-secondary Per-test-case caps. Time in seconds, memory in MB.
+            %dd.col-8.text-secondary Per-test-case caps. Time is CPU seconds (the time the program spent computing, all threads added up), not elapsed time; a program that only waits is stopped at 2 × limit + 1 s of elapsed time. Memory in MB.
             %dt.col-4.fw-semibold Tags
             %dd.col-8.text-secondary
               Free-form labels — topic/category plus AI-helper tags (kind

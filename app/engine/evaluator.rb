@@ -100,6 +100,15 @@ class Evaluator
     FileUtils.rm_f(@output_file)
   end
 
+  WALL_CLOCK_NOTE = 'wall clock limit reached: the program was waiting, not computing'
+
+  # isolate ends a run with status TO for both limits and tells them apart
+  # only in the message: "Time limit exceeded" (CPU) or "Time limit exceeded
+  # (wall clock)".
+  def wall_clock_timeout?(meta)
+    meta['message'].to_s.match?(/wall/i)
+  end
+
   # this should be called after execute, it will runs the comparator
   def evaluate(out, meta, err)
     judge_log "#{rb_sub(@sub)} Testcase: #{rb_testcase(@testcase)} checking execution result..."
@@ -111,7 +120,14 @@ class Evaluator
       if meta['status'] == 'SG'
         attrs = {time: time * 1000, memory: meta['max-rss'], isolate_message: meta['message'], result: :crash}
       elsif meta['status'] == 'TO'
-        attrs = {time: meta['time-wall'] * 1000, memory: meta['max-rss'], isolate_message: meta['message'], result: :time_limit}
+        # The stored time is the one that was judged: CPU time, unless the
+        # wall-clock backstop did the killing (a program that waits may have
+        # used almost no CPU) — then the wall clock, with a note the student
+        # sees under the result. doc/Execution-Time-Limits.md.
+        wall = wall_clock_timeout?(meta)
+        time = meta['time-wall'] || time if wall
+        attrs = {time: time * 1000, memory: meta['max-rss'], isolate_message: meta['message'], result: :time_limit,
+                 result_text: (WALL_CLOCK_NOTE if wall)}
       elsif meta['status'] == 'RE'
         attrs = {time: time * 1000, memory: meta['max-rss'], isolate_message: meta['message'], result: :crash}
       elsif meta['status'] == 'XX'
