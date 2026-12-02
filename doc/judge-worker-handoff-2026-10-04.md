@@ -8,8 +8,16 @@ cold: one for the pre-phase-0 hardening fixes (§3), one for the spec revision
 
 - **Spec:** `docs/superpowers/specs/2026-10-04-judge-worker-pool-design.md`,
   committed on `master` as rev 2229 (not pushed). Approach B, the protocol
-  worker. Status: *revision 2 committed 2026-10-08 as rev 2262; review
-  round 2 pending* (review it against rev 2229: `hg diff -r 2229 -r 2262`).
+  worker. Status: *revision 3 written 2026-12-02 after review round 2;
+  waiting for dae's approval, then phase-0 planning* (revision 1 = rev
+  2229, revision 2 = rev 2262; `hg log -l 3` on the spec file gives the
+  revision 3 commit).
+- **Review round 2 (2026-12-02):** an independent session reviewed
+  revision 2 against the code at rev 2351 and raised eleven points; all
+  eleven were verified against the code and are folded into revision 3.
+  The table is at the end of §2; the choices revision 3 made beyond the
+  review are marked "Claude's choice" in the spec's decision log (§15,
+  2026-12-02 entries) for dae to check.
 - **Review round 1:** an independent session reviewed rev 2229 and raised nine
   main points plus four smaller ones. Every citation was verified against the
   code and the local prod copy of cp-grader's DB; the outcomes are in §2.
@@ -51,6 +59,33 @@ cited earlier all belong to **deleted submissions** (4,279 orphan rows; the
 `dependent: :destroy` on `Submission#evaluations` exists, so a bypass path
 created them). They are not evidence of the rejudge race. No submission
 carries "Evaluations are missing" today.
+
+### Review round 2 — verified outcomes (2026-12-02)
+
+Reviewed: revision 2 (rev 2262) against the code at rev 2351, which
+includes the engine changes of revs 2278–2286, the timing rule of rev 2342
+and the sandbox network gate of revs 2345–2351. The reviewer made no
+database access; verification was against the code.
+
+| # | Point | Real? | Verified by | Decision (spec revision 3) |
+|---|---|---|---|---|
+| F1 | The envelope would carry the web host's sandbox mounts and compiler flags to every worker | yes, blocks phase 0 | `JudgeBase#isolate_options_by_lang` joins built-in and `worker.yml` options since rev 2278; the `digital` built-in holds a host path; `Compiler::Pascal` reads `host_compiler_options` | envelope = language-level options only; `HostConfig` is the one place the engine reads the machine from; the split moves into slice 0.1 |
+| F2 | The ceiling and the agent's deadlines are below what isolate allows since rev 2342 | yes | `IsolateRunner.wall_limit_for` = 2 × limit + 1, used for compiles too (21 s C++, 61 s Go) against "timeout + 10 s"; `3NL + 60` < `N(2L + 1)` for L < 1 s; checker time and the wait for a run-lane runner not counted | ceiling per stage = the agent's own deadlines + 60 s; restarts at `compiled` and at a new `run_started` event |
+| F3 | The timing rule is not in the envelope; `wall_slack_s` describes the old rule | yes | `IsolateRunner::EXTRA_TIME`, `.kill_point_for`, `.wall_limit_for` (rev 2342) | server computes `cpu_kill_s`, `wall_limit_s`, `compile_wall_s` into the envelope; `wall_slack_s` and the deferred "proportional wall slack" row removed |
+| F4 | A shadow `grade` row as a chain start would supersede the live chain it shadows | yes, spec bug | `Job.newest_chain_ids` takes the highest chain id per submission; `Grader#check_and_run_job` skips a chain that is not current | only a non-shadow `grade` row starts a chain |
+| F5 | Adopting the network gate needs more than its §4.5 | yes | `Evaluator` decides `--share-net` from the dataset and re-proves the gate before each network run (`SandboxNetwork.gate_proven?`, 60 s reuse) | `dataset.network_access` in the snapshot; `net` re-proven before a network run; class `net_gate_missing` in a new **capability** fault domain (T10a) |
+| F6 | isolate `XX` is a per-testcase `!` on the legacy path, a job failure in the spec | yes | `Evaluator#evaluate` stores `grader_error` on the testcase and goes on | the library reports `XX` through `testcase`; the legacy sink keeps `!`, the agent's sink raises `isolate_failed` |
+| F7 | No field for the student's message; no transition for a scorer error or an empty snapshot | yes | `GraderError#message_for_user`; `Scorer#sum_of_all_testcases` raises on zero weights; `Grader#process_job_compile` stores done / 0 / "No testcase" | `message_for_user` in the failure report; T6b; an empty snapshot scored as today |
+| F8 | Legacy reclaim, *Clear All* and *Retry All* act on job rows of every kind | yes | `Job.reclaim_orphaned!` scopes on `status: :process` only; `clear_all_error_jobs` uses `delete_all` | reclaim restricted to the legacy kinds; *Clear All* deletes events too; *Retry All* applies T18 to `grade` rows |
+| F9 | 24 h retention is justified by a constant that bounds something else | yes, small | `Job::MAX_RECLAIM_AGE` is about rows in `process` | reason corrected; `jobs.resnapshot_of_id` marks a re-snapshot |
+| F10 | A job whose `requires` no worker meets waits forever; `postgres` reported from config alone | yes | no transition covers it; on a gated host a box reaches PostgreSQL only with `sandbox_network: postgres: true` | health line lists such jobs after 5 minutes with *Send to legacy* (T15a); `postgres` proven by a connect test from a box |
+| F11 | The phase-0 slices miss the engine code added since revision 2 | yes | `LangCheck`, `SandboxDetect`, `WorkerConfigPatch`, `SandboxNetwork` read `Rails.configuration.worker` and call the code slices 0.2/0.3 rewrite; `EngineSmokePicker` skips network datasets | slices 0.2 and 0.3 port them; 0.3 adds a gated-host check and a test of the network run path |
+
+Of the six choices revision 2 made beyond round 1 (§5), four stood (60 s
+exclusion lapse, SQL claim filters, the `cafe-judge` user, and the 24 h
+purge as a mechanism) and two did not (the ceiling formula, F2; a `grade`
+row as a chain start, F4). Not verified by the review: production data,
+and the PostgreSQL role setup on the hosts.
 
 ## 3. Pre-phase-0 hardening: three fixes
 
@@ -258,6 +293,11 @@ Round-2 verification thread (this repo, new session), first message:
 > revs 2278–2286 change for the agent and §4.5 of
 > `docs/superpowers/specs/2026-12-02-sandbox-network-gate-design.md`, commit
 > on master, and append the round-2 table to this handoff §2.
+
+Round 2 is done (2026-12-02): the review ran, its eleven points are in the
+second table of §2, and the spec is at revision 3. What is left before
+phase-0 planning is dae's approval of revision 3, in particular the three
+entries marked "Claude's choice" in the spec's decision log.
 
 Phase-0 planning thread, first message (only after the spec is approved):
 > Read `doc/judge-worker-handoff-2026-10-04.md`, then the approved spec. Use

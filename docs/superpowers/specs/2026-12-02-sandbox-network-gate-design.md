@@ -144,6 +144,9 @@ make a gate proven by itself.
 - §6.3: `requires` gains `net` exactly when `dataset.network_access`.
 - §9.6: a worker reports `net` only when its list is non-empty and the
   self-test passed at start; `cafe-judge check` runs the self-test.
+  (Revision 3 of the pool spec goes further: the agent tests again before
+  a network run, within 60 s as the legacy evaluator does, and a failure
+  there drops the capability instead of pausing the worker.)
 - §9.7: `sandbox_network.allow` replaces `allow_share_net`.
 - §10: checkers and initializers stay without network (PostgreSQL
   initializer excepted, through the same gate).
