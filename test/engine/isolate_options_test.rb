@@ -60,6 +60,17 @@ class IsolateOptionsTest < ActiveSupport::TestCase
     assert_includes evaluator.run_isolate_args('java').join(' '), '-d /etc/java-21-openjdk'
   end
 
+  test 'run_isolate_args adds --share-net only for a network run' do
+    evaluator = Evaluator.new('test-worker', 'test-box')
+    assert_not_includes evaluator.run_isolate_args('cpp').join(' '), '--share-net'
+    assert_equal 1, evaluator.run_isolate_args('cpp', network: true).join(' ').scan('--share-net').size
+  end
+
+  test 'a language that already shares the network does not get --share-net twice' do
+    evaluator = Evaluator.new('test-worker', 'test-box')
+    assert_equal 1, evaluator.run_isolate_args('postgres', network: true).join(' ').scan('--share-net').size
+  end
+
   # worker.yml `compiler_options:` — host-dependent compiler flags
   def pascal_command
     compiler = Compiler::Pascal.new('test-worker', 'test-box')

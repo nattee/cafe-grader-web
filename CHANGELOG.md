@@ -12,6 +12,14 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ### Added
 
+- **Network datasets run only behind a proven firewall rule** (rev 2347). A
+  submission of a dataset with network access runs with the host network only
+  on a judge host whose rule (`bin/rails engine:netgate`) passed a self-test:
+  from inside a sandbox the grader connects to an address that is not on the
+  list and must be refused. On any other host the submission gets a grader
+  error that says so, and every other submission grades as before. The
+  grader's start-up log shows `Sandbox network: <n> address(es) allowed, gate
+  <proven|NOT proven|not configured>`.
 - **A per-dataset "Allow network access for submissions" setting** (rev 2345).
   Off by default. Only an admin can turn it on or off (a group editor sees a
   "network" badge when it is on and cannot change it); every change is

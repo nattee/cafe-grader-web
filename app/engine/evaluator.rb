@@ -24,6 +24,17 @@ class Evaluator
     @working_dataset = @testcase.dataset
     @chain_id = chain_id
 
+    # a network dataset runs with the host network only behind a proven gate;
+    # checked before the box is set up, so a refusal leaves nothing to clean
+    network = @working_dataset.network_access?
+    if network && !SandboxNetwork.gate_proven?(box_id: @box_id)
+      raise GraderError.new("This judge host does not allow network access for submissions: " \
+                            "worker.yml has no usable `sandbox_network: allow:` list or the firewall rule is not installed " \
+                            "(bin/rails engine:netgate)",
+                            submission_id: @sub.id,
+                            message_for_user: "The grader is not set up for problems that need network access. Please tell the staff.")
+    end
+
     # init isolate
     need_cg = isolate_need_cg_by_lang(@sub.language.name)
     setup_isolate(@box_id, need_cg)
@@ -44,7 +55,7 @@ class Evaluator
     cmd_string = cmd.join ' '
 
     # run the evaluation in the isolated environment
-    isolate_args = run_isolate_args(@sub.language.name)
+    isolate_args = run_isolate_args(@sub.language.name, network: network)
     input = {"#{@isolate_input_path}": @input_file.dirname,
              "#{@isolate_data_path}": @prob_data_path.cleanpath,
              "#{@isolate_bin_path}": @mybin_path.cleanpath}
@@ -75,9 +86,13 @@ class Evaluator
   # isolate options for running a compiled submission of this language.
   # Shared with LangCheck (bin/rails engine:langcheck), which runs a built-in
   # program in the same sandbox without a testcase.
-  def run_isolate_args(language_name)
+  # network: the dataset allows network access (and the gate was proven by the
+  # caller); some languages (postgres) already carry --share-net.
+  def run_isolate_args(language_name, network: false)
     isolate_args = %w[-E PATH]
-    isolate_args << isolate_options_by_lang(language_name)
+    options = isolate_options_by_lang(language_name)
+    isolate_args << options
+    isolate_args << '--share-net' if network && !options.split.include?('--share-net')
     isolate_args += ["-o", "#{@isolate_stdout_file}"] # redirect program stdout to @isolate_stdout_file
     isolate_args += ['--stderr-to-stdout'] if input_redirect_by_lang(language_name)  # also redirect stderr, if needed
     isolate_args += ["-i", "#{@isolate_input_file}"] if input_redirect_by_lang(language_name) # redirect input, if needed

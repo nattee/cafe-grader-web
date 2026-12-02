@@ -11,6 +11,8 @@
 # must be IPv4 `ip:port`; a host name, an IPv6 address or a missing port is an
 # error that names the entry, never silently skipped.
 require 'ipaddr'
+require 'socket'
+require 'open3'
 
 module SandboxNetwork
   class BadEntry < ArgumentError; end
@@ -54,6 +56,85 @@ module SandboxNetwork
       }
     NFT
   end
+
+  PROBE_BOUND = 10 # seconds for the whole isolate command, including its own kill
+
+  # The self-test: from inside a sandbox that shares the host network, try to
+  # connect to a listener of ours on 127.0.0.1 (an address that is never in the
+  # allow list). With the gate installed the sandbox uid is rejected, so the
+  # connection is refused; with no gate it succeeds. The caller owns the box:
+  # `isolate --init` before, `--cleanup` after (gate_proven? does both).
+  #   :refused   bash ran, could not connect (isolate status RE), nothing arrived
+  #   :connected bash exited 0, or our listener accepted a connection
+  #   :error     anything else: isolate failed, timed out, no bash in the box
+  def probe(box_id:, isolate_cmd: Rails.configuration.worker[:isolate_path])
+    server = TCPServer.new('127.0.0.1', 0)
+    port = server.addr[1]
+    cmd = [isolate_cmd.to_s, '--run', '-b', box_id.to_s, '--share-net', '-w', '5', '--',
+           '/bin/bash', '-c', "exec 3<>/dev/tcp/127.0.0.1/#{port}"]
+    _out, err, status, timed_out = bounded_runner.run_bounded(cmd, timeout: PROBE_BOUND)
+    return :error if timed_out
+
+    return :connected if accepted?(server) || status.success?
+
+    # isolate exits 1 for a program failure ("Exited with error status N",
+    # meta status RE); any other failure (bad box, no bash: exit 2 or a
+    # sandbox error) is not evidence the gate works.
+    status.exitstatus == 1 && err.include?('Exited with error status') ? :refused : :error
+  rescue StandardError, SystemCallError
+    :error
+  ensure
+    server&.close
+  end
+
+  # True only when the allow list is usable and the self-test saw the sandbox
+  # refused. Anything else, including a self-test that could not run, is
+  # "not proven". Memoized per process (a grader serves one box).
+  def gate_proven?(box_id:)
+    return @gate_proven if defined?(@gate_proven)
+
+    @gate_proven = begin
+      allow_list.any? && probe_in_fresh_box(box_id) == :refused
+    rescue BadEntry
+      false
+    end
+  end
+
+  def reset!
+    remove_instance_variable(:@gate_proven) if defined?(@gate_proven)
+  end
+
+  def probe_in_fresh_box(box_id)
+    isolate = Rails.configuration.worker[:isolate_path]
+    _o, _e, init = Open3.capture3(isolate.to_s, '--init', '-b', box_id.to_s)
+    return :error unless init.success?
+
+    probe(box_id: box_id, isolate_cmd: isolate)
+  rescue SystemCallError
+    :error
+  ensure
+    begin
+      Open3.capture3(isolate.to_s, '--cleanup', '-b', box_id.to_s)
+    rescue SystemCallError
+      nil
+    end
+  end
+
+  # JudgeBase#run_bounded (own process group, bounded wait, KILL on expiry)
+  # on a throwaway object, since this is a module.
+  def bounded_runner
+    Object.new.extend(JudgeBase)
+  end
+
+  def accepted?(server)
+    return false unless IO.select([server], nil, nil, 0.2)
+
+    server.accept_nonblock.close
+    true
+  rescue IO::WaitReadable, SystemCallError
+    false
+  end
+  private_class_method :probe_in_fresh_box, :bounded_runner, :accepted?
 
   def parse_entry(entry)
     text = entry.to_s.strip

@@ -64,4 +64,105 @@ class SandboxNetworkTest < ActiveSupport::TestCase
       assert_equal 50000..50999, SandboxNetwork.uid_range(f.path)
     end
   end
+
+  # --- the self-test (probe is stubbed; no real isolate in the suite) ---
+
+  def with_allow_list(list)
+    saved = Rails.configuration.worker[:sandbox_network]
+    Rails.configuration.worker[:sandbox_network] = { allow: list }
+    yield
+  ensure
+    saved.nil? ? Rails.configuration.worker.delete(:sandbox_network) : Rails.configuration.worker[:sandbox_network] = saved
+    SandboxNetwork.reset!
+  end
+
+  def gate_proven_with(list, result)
+    calls = 0
+    SandboxNetwork.reset!
+    with_allow_list(list) do
+      SandboxNetwork.stub(:probe, ->(**) { calls += 1; result }) do
+        [SandboxNetwork.gate_proven?(box_id: 98), calls]
+      end
+    end
+  end
+
+  # gate_proven? sets up its own box through isolate; keep isolate out of it
+  def without_isolate(&block)
+    Open3.stub(:capture3, ->(*) { ['', '', Struct.new(:success?).new(true)] }, &block)
+  end
+
+  test 'gate_proven? is false for an empty list and never probes' do
+    proven, calls = without_isolate { gate_proven_with([], :refused) }
+    assert_equal [false, 0], [proven, calls]
+  end
+
+  test 'gate_proven? is true only when the probe is refused' do
+    assert_equal [true, 1], without_isolate { gate_proven_with(['192.0.2.10:443'], :refused) }
+    assert_equal [false, 1], without_isolate { gate_proven_with(['192.0.2.10:443'], :connected) }
+  end
+
+  test 'gate_proven? is false when the self-test cannot run (never proven by default)' do
+    assert_equal [false, 1], without_isolate { gate_proven_with(['192.0.2.10:443'], :error) }
+  end
+
+  test 'gate_proven? is false for a list with a bad entry and does not probe' do
+    ['db.example.org:5432', '192.0.2.10', '[2001:db8::1]:443'].each do |entry|
+      assert_equal [false, 0], without_isolate { gate_proven_with([entry], :refused) }, entry
+    end
+  end
+
+  test 'gate_proven? is false when the box cannot be initialised' do
+    SandboxNetwork.reset!
+    with_allow_list(['192.0.2.10:443']) do
+      Open3.stub(:capture3, ->(*) { ['', '', Struct.new(:success?).new(false)] }) do
+        SandboxNetwork.stub(:probe, ->(**) { flunk 'probe must not run' }) do
+          assert_equal false, SandboxNetwork.gate_proven?(box_id: 98)
+        end
+      end
+    end
+  end
+
+  test 'gate_proven? probes once per process' do
+    SandboxNetwork.reset!
+    calls = 0
+    with_allow_list(['192.0.2.10:443']) do
+      without_isolate do
+        SandboxNetwork.stub(:probe, ->(**) { calls += 1; :refused }) do
+          2.times { assert SandboxNetwork.gate_proven?(box_id: 98) }
+        end
+      end
+    end
+    assert_equal 1, calls
+  end
+
+  # probe itself, against a fake isolate script
+  def fake_isolate(body)
+    file = Tempfile.new(['fake-isolate', '.sh'])
+    file.write("#!/bin/sh\n#{body}\n")
+    file.close
+    File.chmod(0o755, file.path)
+    file
+  end
+
+  test 'probe says refused for bash exiting 1 under isolate with nothing accepted' do
+    fake = fake_isolate('echo "Exited with error status 1" >&2; exit 1')
+    assert_equal :refused, SandboxNetwork.probe(box_id: 98, isolate_cmd: fake.path)
+  end
+
+  test 'probe says connected when bash exits 0' do
+    fake = fake_isolate('exit 0')
+    assert_equal :connected, SandboxNetwork.probe(box_id: 98, isolate_cmd: fake.path)
+  end
+
+  test 'probe says connected when our listener accepted, whatever the exit status' do
+    # the fake connects to the port found at the end of the -c argument
+    fake = fake_isolate(%q(for a; do last=$a; done; port=${last##*/}; ruby -rsocket -e 'TCPSocket.new("127.0.0.1", ARGV[0].to_i).close' "$port"; exit 1))
+    assert_equal :connected, SandboxNetwork.probe(box_id: 98, isolate_cmd: fake.path)
+  end
+
+  test 'probe says error for an isolate failure, a timeout-style status, or a missing command' do
+    assert_equal :error, SandboxNetwork.probe(box_id: 98, isolate_cmd: fake_isolate('echo boom >&2; exit 2').path)
+    assert_equal :error, SandboxNetwork.probe(box_id: 98, isolate_cmd: fake_isolate('echo "Time limit exceeded (wall clock)" >&2; exit 1').path)
+    assert_equal :error, SandboxNetwork.probe(box_id: 98, isolate_cmd: '/nonexistent/isolate')
+  end
 end

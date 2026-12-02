@@ -36,6 +36,18 @@ class Grader
     # `engine:detect WRITE=1` still runs without them until it restarts.
     host_options = (Rails.configuration.worker[:isolate_options] || {}).to_h
     judge_log "Host isolate options (worker.yml isolate_options): #{host_options.empty? ? 'none' : host_options.map { |lang, opts| "#{lang}: #{opts}" }.join('; ')}"
+    judge_log "Sandbox network: #{sandbox_network_summary}"
+  end
+
+  # "<n> address(es) allowed, gate <proven|NOT proven|not configured>" for the
+  # start-up log. An empty list runs no probe; a bad entry is "NOT proven".
+  def sandbox_network_summary
+    count = SandboxNetwork.allow_list.size
+    return '0 address(es) allowed, gate not configured' if count.zero?
+
+    "#{count} address(es) allowed, gate #{SandboxNetwork.gate_proven?(box_id: @box_id) ? 'proven' : 'NOT proven'}"
+  rescue SandboxNetwork::BadEntry => e
+    "gate NOT proven (#{e.message})"
   end
 
   #
