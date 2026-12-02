@@ -4,6 +4,9 @@ Status: draft for dae's approval. Small change; ships on the legacy worker
 first, then the judge worker pool spec
 (`2026-10-04-judge-worker-pool-design.md`) adopts it in revision 3.
 
+Implemented 2026-12-02, master revs 2345–2350; differences from the approved
+draft are folded in below.
+
 ## 1. Why
 
 One deployment grades problems whose submissions must talk to a service on
@@ -52,15 +55,18 @@ the gate, or a gate that silently is not installed.
 - `datasets.network_access` boolean, not null, default false; added to
   `Dataset`'s `audited only:` list.
 - Only an admin may change it: the dataset form shows the checkbox to
-  admins and the controller drops the parameter for anyone else. A problem
-  import by a non-admin imports it as false; export carries it.
-- Dataset edit page, admins only:
+  admins and the controller drops the parameter for anyone else (dropped,
+  never forced off). A problem import by a non-admin gives a new dataset the
+  flag off; an import into an existing dataset keeps that dataset's flag
+  (dropped, not forced); export carries it. The API follows the same
+  admin-only rule and returns the field.
+- Dataset Settings tab, admins only:
 
   ```
   [ ] Allow network access for submissions
-      Programs can reach only the addresses listed on the judge host.
+      Programs can make TCP/IP connections only to the addresses listed on the judge host.
   ```
-  A read-only "network" badge beside the dataset name for group editors.
+  A read-only "network" badge in the Settings tab for group editors.
 
 ### 4.2 The worker's address list
 `worker.yml` (the pool agent's `agent.yml` takes the same block, replacing
@@ -72,7 +78,11 @@ sandbox_network:
     - 192.0.2.10:443        # ip:port, TCP
 ```
 
-Absent or empty = this worker runs no network dataset.
+Absent or empty = this worker runs no network dataset. The block also has
+the optional `postgres: true`, which adds 127.0.0.1:5432 to the rule; it is
+opt-in because the judge host's local PostgreSQL holds the testcase tables,
+so always opening it would let every network program reach them. It does not
+make a gate proven by itself.
 
 ### 4.3 The gate
 - One nftables table (`inet cafe_sandbox`, output hook): packets whose
@@ -86,27 +96,49 @@ Absent or empty = this worker runs no network dataset.
   the two commands that install it and make it survive a reboot. An
   operator runs those with sudo once, and again after changing the list.
   The app never runs as root.
-- **Self-test** (`JudgeBase`-level helper, run at grader start, by
-  `engine:netgate CHECK=1`, and by `engine:langcheck`): the grader listens
-  on a random loopback port that is not on the list, and a program in a
-  spare box with `--share-net` tries to connect. Connection refused by the
-  rule = gate proven. Connection made = gate missing.
+- **Self-test** (the module `SandboxNetwork`; run at grader start, before a
+  network evaluation, by `engine:netgate CHECK=1`, and by
+  `engine:langcheck`): the grader listens on a random loopback port that is
+  not on the list, and a program in a spare box with `--share-net` tries to
+  connect. "Proven" means the sandboxed program exits 1 with isolate's
+  "Exited with error status" and bash's "Connection refused" (`LC_ALL=C`)
+  and nothing was accepted; anything else is "could not test", never
+  proven. A connection made = gate missing. A proven result is reused for at
+  most 60 s; any other result is never reused, so a rule that vanishes
+  later (an `nftables.service` restart) is noticed within a minute.
+- `engine:netgate` writes two files under `tmp/netgate/` (the rule and a
+  systemd unit, ordered after and part of `nftables.service`) and prints six
+  commands (two `install`, `daemon-reload`, `enable --now`, `restart`, and
+  `CHECK=1`).
+- **What the gate does not cover.** `--share-net` shares the host's network
+  namespace. The rule filters TCP/IP only: abstract-namespace Unix sockets
+  of host daemons stay reachable and `/proc/net` and netlink show the host's
+  connection tables (already true for PostgreSQL datasets). The operator
+  checks `sudo ss -xlp | grep -F ' @'` once. A `--share-net` in
+  `worker.yml` `isolate_options:` bypasses the gate; a warning is logged.
+- **Every host needs it.** The legacy job queue does not route by host, so
+  every judge host serving a database with network datasets needs the gate,
+  or those submissions get the grader error there (until the pool worker's
+  `requires: net`).
 - A box started without `--share-net` has no network at all, as today; the
   gate only matters for boxes started with it.
 
 ### 4.4 Running a submission
 - Run phase of a network dataset: `--share-net` is added to the isolate
-  run options. Never at compile. (Whether `isolate --init` needs it, as the
-  hand patch has it, is checked during implementation; isolate documents
-  it as a run option.)
+  run options. Never at compile. `--share-net` is a run-only isolate option:
+  nothing is needed at `--init`.
 - Legacy worker, network dataset, list empty or gate not proven: grader
-  error on the submission, "this judge host does not allow network access
-  (see engine:netgate)" — the shape of the no-compiler error of rev 2283.
+  error on the submission, the shape of the no-compiler error of rev 2283.
+  The operator text is "This judge host does not allow network access for
+  submissions: worker.yml has no usable `sandbox_network: allow:` list or the
+  firewall rule is not installed (bin/rails engine:netgate)"; the student
+  sees "The grader is not set up for problems that need network access.
+  Please tell the staff."
 - PostgreSQL language keeps its built-in `--share-net` whatever the dataset
-  setting says, as today. Once a host installs the gate, the PostgreSQL
-  server's `ip:port` must be on its list; `engine:netgate` adds it from the
-  PostgreSQL config and says so. A host with no gate runs PostgreSQL
-  datasets exactly as today.
+  setting says, as today. Once a host installs the gate its connection
+  (127.0.0.1:5432) is accepted only on a host that sets the opt-in
+  `sandbox_network: postgres: true`; `engine:netgate` says which case it is.
+  A host with no gate runs PostgreSQL datasets exactly as today.
 
 ### 4.5 Pool spec, revision 3
 - §6.3: `requires` gains `net` exactly when `dataset.network_access`.
@@ -131,5 +163,4 @@ drops its hand edit: upgrade, install the gate, set the flag on its network
 datasets, regrade a sample of past submissions and compare.
 
 ## 7. Left to the builder
-Exact nftables syntax and persistence mechanism per distro; where the
-self-test result is cached in a grader process; badge wording.
+Exact nftables syntax and persistence mechanism per distro; badge wording.

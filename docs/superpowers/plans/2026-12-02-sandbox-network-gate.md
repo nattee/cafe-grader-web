@@ -170,7 +170,26 @@ No code. Run on the dev machine (WSL2 has `nft`), with the operator at the keybo
 - [ ] **Step 3:** In a spare box with `--share-net`: a connection to the listed listener succeeds; a connection to an unlisted port on `127.0.0.1` is refused; an outside address (`1.1.1.1:443`) is refused.
 - [ ] **Step 4:** Grade one submission of a dataset with the flag on whose program fetches from the listed listener → passes; remove the listener's entry, rerun `engine:netgate` and its sudo commands, restart the grader, rejudge → the run fails on connect (Review Focus 5).
 - [ ] **Step 5:** `sudo systemctl disable --now cafe-sandbox-netgate.service && sudo nft delete table inet cafe_sandbox`, then `CHECK=1` → `gate MISSING`, and the same submission → the grader error of Task 3.
+- [ ] **Step 6:** `nft -f` accepts the file; `sudo nft list table inet cafe_sandbox` shows the rules; a second `systemctl restart` replaces the table; a deliberately broken file fails and leaves the old table.
+- [ ] **Step 7:** From a `--share-net` box: an unlisted 127.0.0.1 port gives exactly bash's "Connection refused" plus isolate's "Exited with error status 1"; IPv6 (`::1` listener) is refused; a UDP DNS query is refused.
+- [ ] **Step 8:** `CHECK=1` with `BOX` near the top of the uid range.
+- [ ] **Step 9:** After a reboot the unit loads before graders start.
+- [ ] **Step 10:** If `nftables.service`, firewalld, ufw or docker is present: restart it; does `inet cafe_sandbox` survive? (With `PartOf=` ours restarts with nftables.service.)
+- [ ] **Step 11:** `sudo ss -xlp | grep -F ' @'` — judge whether any listed abstract socket is sensitive.
+- [ ] **Step 12:** Does `isolate --init` on a box in use by another process fail or clobber it?
+- [ ] **Step 13:** With `postgres: true` a PostgreSQL submission grades; without it, it fails as the notice says.
+- [ ] **Step 14:** `num_boxes` > 1184 would overlap systemd's DynamicUser range (61184–65519) — check isolate's config.
 
 ## Out of this plan
 
 Upgrading the patched host (spec §6) and writing pool-spec revision 3 are separate pieces of work; this plan only leaves the pointer in the handoff.
+
+## Rulings during execution
+
+- `DATASET_OPTION_FIELDS` carries the flag for export and import, instead of a `YAML_KEY` entry.
+- `:refused` needs bash's "Connection refused" as well as isolate's exit 1; other failures are "could not test".
+- PostgreSQL's 127.0.0.1:5432 is an opt-in (`sandbox_network: postgres: true`), not added automatically.
+- A proven result is reused for 60 s (`:refused` only) instead of once per process.
+- The unit file gains `After=` and `PartOf=nftables.service`.
+- API parity added: the dataset API returns `network_access` and accepts it from an admin only.
+- The smoke picker (`engine:smoke SUB=auto`) skips submissions whose dataset has network access.
