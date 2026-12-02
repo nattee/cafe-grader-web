@@ -353,7 +353,7 @@ class ProblemsController < ApplicationController
       render :import and return
     end
 
-    pi = ProblemImporter.new
+    pi = ProblemImporter.new(allow_network_access: @current_user.admin?)
 
     # unzip uploaded file to raw folder
     extracted_path = pi.unzip_to_dir(
@@ -410,7 +410,7 @@ class ProblemsController < ApplicationController
     replacing = params[:import][:target] == 'replace'
     uploaded_file_path = params[:import][:file].to_path
 
-    pi = ProblemImporter.new
+    pi = ProblemImporter.new(allow_network_access: @current_user.admin?)
 
     # unzip uploaded file to raw folder
     extracted_path = pi.unzip_to_dir(

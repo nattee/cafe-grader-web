@@ -235,8 +235,10 @@ class DatasetsController < ApplicationController
     # Only allow a list of trusted parameters through.
     def dataset_params
       params.fetch(:dataset, {})
-      params.require(:dataset).permit(:name, :time_limit, :memory_limit, :score_type, :evaluation_type, :main_filename,
-                                      :checker, :initializer_filename)
+      permitted = %i[name time_limit memory_limit score_type evaluation_type main_filename checker initializer_filename]
+      # network_access is admin-only: for anyone else the parameter is dropped (the stored value stays as it is)
+      permitted << :network_access if current_user.admin?
+      params.require(:dataset).permit(*permitted)
     end
 
     # our 'bs-tab' stimulus controller set the hidden input as the HTML id of the showing tab

@@ -219,7 +219,7 @@ class Api::V1::ProblemsController < Api::V1::BaseController
       render_not_found("Dataset") and return unless dataset
     end
 
-    importer = ProblemImporter.new
+    importer = ProblemImporter.new(allow_network_access: @current_user.admin?)
     extracted_path = importer.unzip_to_dir(
       file.tempfile.path,
       @problem.name,

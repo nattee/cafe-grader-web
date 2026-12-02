@@ -4,7 +4,10 @@ class ProblemImporter
   RESERVED_DATASETS_DIRNAME = 'datasets'
 
   require 'open3'
-  def initialize
+  # allow_network_access: honour a `network_access: true` key in config.yml. Only an admin caller may
+  # pass true; rake/console callers keep the default, so an imported dataset never gets network by accident.
+  def initialize(allow_network_access: false)
+    @allow_network_access = allow_network_access
     @got = []
     @log = []
     @options = {}
@@ -133,6 +136,7 @@ class ProblemImporter
     # live dataset fields
     d_options = OptionConst::DATASET_OPTION_FIELDS
     d_options.each do |opt|
+      next if opt == :network_access && !@allow_network_access
       if @options.has_key? opt
         @log << "dataset.#{opt} is set to '#{@options[opt]}' by options file"
         # Through the writer, not write_attribute: Dataset#evaluation_type=

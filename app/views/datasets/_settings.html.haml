@@ -31,4 +31,12 @@
         -# in the Files tab. Mirrors initializer_filename below.
         = f.input :main_filename, collection: ds.managers.joins(:blob).pluck(:filename), include_blank: '-- Upload a manager file first --', wrapper: :horizontal_select, disabled: ds.managers.blank?, wrapper_html: {data: {'dataset-mode-toggle-target': 'hideForSelfContained'}}
         = f.input :initializer_filename, collection: ds.initializers.joins(:blob).pluck(:filename), include_blank: '-- No initializers --', wrapper: :horizontal_select, disabled: ds.initializers.blank?
+        -# network_access: admin-only (see DatasetsController#dataset_params). Others only see a badge when it is on.
+        - if @current_user.admin?
+          = f.input :network_access, wrapper: :horizontal_boolean, label: 'Allow network access for submissions', hint: 'Programs can reach only the addresses listed on the judge host.'
+        - elsif ds.network_access?
+          .mb-3
+            %span.badge.text-bg-warning
+              %span.mi lan
+              network
         = f.button :submit, class: 'btn-primary'

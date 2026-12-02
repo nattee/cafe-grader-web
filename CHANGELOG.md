@@ -10,6 +10,17 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ## [Unreleased]
 
+### Added
+
+- **A per-dataset "Allow network access for submissions" setting** (rev 2345).
+  Off by default. Only an admin can turn it on or off (a group editor sees a
+  "network" badge when it is on and cannot change it); every change is
+  audited. Export writes `network_access: true` into `config.yml` only when
+  the flag is on, and an import honours it only when run by an admin, so a
+  copy made by anyone else starts with it off. Later releases read this flag
+  to decide whether a submission may reach the addresses allowed on the
+  judge host.
+
 ### Changed
 
 - **A busy judge host no longer times out a run that was under its time
