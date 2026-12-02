@@ -176,4 +176,97 @@ class SandboxNetworkTest < ActiveSupport::TestCase
     assert_equal :error, SandboxNetwork.probe(box_id: 98, isolate_cmd: fake_isolate('echo "Time limit exceeded (wall clock)" >&2; exit 1').path)
     assert_equal :error, SandboxNetwork.probe(box_id: 98, isolate_cmd: '/nonexistent/isolate')
   end
+
+  # --- engine:netgate pieces ---
+
+  UNIT_GOLDEN = <<~UNIT
+    [Unit]
+    Description=cafe-grader sandbox network gate
+    After=network-pre.target
+
+    [Service]
+    Type=oneshot
+    RemainAfterExit=yes
+    ExecStart=/usr/sbin/nft -f /etc/cafe-sandbox.nft
+
+    [Install]
+    WantedBy=multi-user.target
+  UNIT
+
+  test 'unit_file matches the golden text' do
+    assert_equal UNIT_GOLDEN, SandboxNetwork.unit_file
+  end
+
+  test 'postgres_endpoint is nil when the key is absent or false' do
+    assert_nil SandboxNetwork.postgres_endpoint({})
+    assert_nil SandboxNetwork.postgres_endpoint({ sandbox_network: { allow: ['192.0.2.10:443'] } })
+    assert_nil SandboxNetwork.postgres_endpoint({ sandbox_network: { postgres: false } })
+    assert_nil SandboxNetwork.postgres_endpoint({ sandbox_network: { postgres: 'true' } })
+  end
+
+  test 'postgres_endpoint is the local pair when the key is true, and is not in allow_list' do
+    conf = { sandbox_network: { postgres: true } }
+    assert_equal ['127.0.0.1', 5432], SandboxNetwork.postgres_endpoint(conf)
+    assert_equal [], SandboxNetwork.allow_list(conf)
+  end
+
+  test 'write_install_files writes the rule and the unit into the directory' do
+    Dir.mktmpdir do |dir|
+      conf = { sandbox_network: { allow: ['192.0.2.10:443', '192.0.2.11:8080'] } }
+      rule, unit = SandboxNetwork.write_install_files(File.join(dir, 'out'), conf, uids: 60000..60999)
+      assert_equal ['cafe-sandbox.nft', 'cafe-sandbox-netgate.service'], [rule, unit].map { |f| File.basename(f) }
+      assert_equal GOLDEN, File.read(rule)
+      assert_equal UNIT_GOLDEN, File.read(unit)
+    end
+  end
+
+  test 'the ruleset has the PostgreSQL accept line only when opted in' do
+    Dir.mktmpdir do |dir|
+      with = File.read(SandboxNetwork.write_install_files(dir, { sandbox_network: { allow: ['192.0.2.10:443'], postgres: true } }, uids: 60000..60999).first)
+      without = File.read(SandboxNetwork.write_install_files(dir, { sandbox_network: { allow: ['192.0.2.10:443'] } }, uids: 60000..60999).first)
+      line = "ip daddr 127.0.0.1 tcp dport 5432 accept"
+      assert_includes with, line
+      assert_not_includes without, line
+    end
+  end
+
+  test 'an empty list with postgres true still writes a ruleset: the accept line and the reject' do
+    Dir.mktmpdir do |dir|
+      rule, = SandboxNetwork.write_install_files(dir, { sandbox_network: { postgres: true } }, uids: 60000..60999)
+      text = File.read(rule)
+      assert_includes text, 'tcp dport 5432 accept'
+      assert_includes text, 'reject'
+    end
+  end
+
+  test 'no duplicate accept line when the list already has the PostgreSQL pair' do
+    conf = { sandbox_network: { allow: ['127.0.0.1:5432'], postgres: true } }
+    assert_equal [['127.0.0.1', 5432]], SandboxNetwork.rule_pairs(conf)
+    Dir.mktmpdir do |dir|
+      text = File.read(SandboxNetwork.write_install_files(dir, conf, uids: 60000..60999).first)
+      assert_equal 1, text.scan('tcp dport 5432 accept').size
+    end
+  end
+
+  test 'write_install_files raises BadEntry for a malformed list and writes nothing' do
+    Dir.mktmpdir do |dir|
+      assert_raises(SandboxNetwork::BadEntry) do
+        SandboxNetwork.write_install_files(File.join(dir, 'out'), { sandbox_network: { allow: ['db.example.org:5432'] } })
+      end
+      assert_not File.exist?(File.join(dir, 'out'))
+    end
+  end
+
+  test 'check_line gives the three-way result and not configured for an empty list' do
+    assert_equal [:not_configured, 'not configured'], without_isolate { with_allow_list([]) { SandboxNetwork.check_line(box_id: 98) } }
+    { refused: :proven, connected: :missing, error: :error }.each do |probe, verdict|
+      got = without_isolate do
+        with_allow_list(['192.0.2.10:443']) do
+          SandboxNetwork.stub(:probe, ->(**) { probe }) { SandboxNetwork.check_line(box_id: 98) }
+        end
+      end
+      assert_equal verdict, got.first
+    end
+    assert_equal 'gate proven', SandboxNetwork::CHECK_TEXT[:proven]
+  end
 end

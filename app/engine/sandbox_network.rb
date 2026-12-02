@@ -13,6 +13,7 @@
 require 'ipaddr'
 require 'socket'
 require 'open3'
+require 'fileutils'
 
 module SandboxNetwork
   class BadEntry < ArgumentError; end
@@ -20,11 +21,84 @@ module SandboxNetwork
   ISOLATE_CONFIG = '/usr/local/etc/isolate'.freeze
   DEFAULT_UIDS = (60000..60999)
 
+  # Where the PostgreSQL language's student programs connect. Hard-coded the
+  # same way in app/engine/compiler/postgres.rb (`psql postgres://...@127.0.0.1/`,
+  # default port); keep the two together. The self-test's own listener uses an
+  # ephemeral port (TCPServer.new('127.0.0.1', 0), far above 5432), so it can
+  # never coincide with this pair.
+  POSTGRES_ENDPOINT = ['127.0.0.1', 5432].freeze
+  RULE_FILE = 'cafe-sandbox.nft'.freeze
+  UNIT_FILE = 'cafe-sandbox-netgate.service'.freeze
+
   module_function
 
   # -> [[ip, port], ...] from worker.yml `sandbox_network: allow:`
   def allow_list(conf = Rails.configuration.worker)
     Array(conf.dig(:sandbox_network, :allow)).map { |entry| parse_entry(entry) }
+  end
+
+  # -> POSTGRES_ENDPOINT when worker.yml has `sandbox_network: postgres: true`
+  # (opt-in: always opening it would let every network-dataset program reach
+  # the host's local PostgreSQL), nil otherwise. It is not part of allow_list
+  # and does not make a gate proven by itself.
+  def postgres_endpoint(conf = Rails.configuration.worker)
+    POSTGRES_ENDPOINT if conf.dig(:sandbox_network, :postgres) == true
+  end
+
+  # The pairs the ruleset accepts: the allow list plus the PostgreSQL pair
+  # when opted in, without a duplicate when the list already has it.
+  def rule_pairs(conf = Rails.configuration.worker)
+    (allow_list(conf) + [postgres_endpoint(conf)].compact).uniq
+  end
+
+  def unit_file
+    <<~UNIT
+      [Unit]
+      Description=cafe-grader sandbox network gate
+      After=network-pre.target
+
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      ExecStart=/usr/sbin/nft -f /etc/cafe-sandbox.nft
+
+      [Install]
+      WantedBy=multi-user.target
+    UNIT
+  end
+
+  # Writes the rule file and the systemd unit into dir for an operator to
+  # install; -> [rule path, unit path]. Raises BadEntry on a malformed list.
+  def write_install_files(dir, conf = Rails.configuration.worker, uids: uid_range)
+    text = ruleset(allow: rule_pairs(conf), uids: uids)
+    FileUtils.mkdir_p(dir)
+    rule = File.join(dir, RULE_FILE)
+    unit = File.join(dir, UNIT_FILE)
+    File.write(rule, text)
+    File.write(unit, unit_file)
+    [rule, unit]
+  end
+
+  # Runs the self-test in a fresh box: :proven, :missing or :error.
+  def check(box_id:)
+    { refused: :proven, connected: :missing }.fetch(probe_in_fresh_box(box_id), :error)
+  end
+
+  CHECK_TEXT = {
+    proven: 'gate proven',
+    missing: 'gate MISSING: a sandboxed program reached an address that is not on the list',
+    error: 'could not test: the self-test could not run (isolate failed, timed out, or there is no bash in the box)'
+  }.freeze
+
+  # One line with the three-way result for the host's list (engine:netgate
+  # CHECK=1 and the closing line of engine:langcheck); [verdict, text].
+  def check_line(box_id:)
+    return [:not_configured, 'not configured'] if allow_list.empty?
+
+    verdict = check(box_id: box_id)
+    [verdict, CHECK_TEXT[verdict]]
+  rescue BadEntry => e
+    [:error, "could not test: #{e.message}"]
   end
 
   # The uids isolate gives its boxes: first_uid ... first_uid + num_boxes - 1.

@@ -64,6 +64,8 @@ shared:
   # sandbox_network:
   #   allow:
   #     - 192.0.2.10:443
+  #   # let PostgreSQL datasets reach this host's local PostgreSQL (127.0.0.1:5432) once the rule is installed
+  #   postgres: true
 
 development:
   server_key: c2f7966dee

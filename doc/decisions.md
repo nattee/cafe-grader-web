@@ -3,6 +3,43 @@
 Major, hard-to-reverse decisions and their reasoning. Newest first.
 (Deferred work goes in `backlog.md`; this file is for decisions already made.)
 
+## 2026-12-02 — Sandbox network: a per-worker list of addresses, enforced by a firewall rule a person installs
+
+**Decision.** A dataset may switch on `network_access` (admin only). A
+submission of such a dataset gets the host network only on a judge host whose
+`worker.yml` lists the `ip:port` pairs it may reach (`sandbox_network: allow:`)
+and whose firewall rule passed a self-test at grader start-up. The rule
+(`bin/rails engine:netgate`) lets isolate's uid range connect to exactly those
+pairs and rejects everything else from them. The app never runs anything as
+root: the task writes `tmp/netgate/` and prints the sudo commands.
+
+**Why a list per worker.** Which services a judge host can reach is a fact
+about that host's network, not about a problem; the same problem must be
+refusable on a host that cannot vouch for the gate. An absent list means no
+network dataset runs there.
+
+**Why addresses only.** A rule on host names would need DNS from inside the
+gate and could change under it; IPv6 and port-less entries would widen what a
+line means. An entry that is not IPv4 `ip:port` is an error that names it.
+
+**Why PostgreSQL keeps its built-in network, and is opt-in in the rule.** The
+PostgreSQL language has always run with `--share-net` and connects to
+127.0.0.1:5432 (hard-coded in `app/engine/compiler/postgres.rb`; there is no
+config to read). Once a gate is installed that connection must be accepted or
+those datasets break, but always accepting it would let every network-dataset
+program reach the host's local PostgreSQL, which holds the testcase tables. So
+`sandbox_network: postgres: true` is an explicit opt-in: set only on a host
+that grades PostgreSQL datasets, it adds that one pair to the rule. It is not
+part of the allow list and does not by itself make a host run network
+datasets. A host with no gate is unchanged.
+
+**Cost accepted.** The self-test cannot see a list edited but not reinstalled;
+the symptom is refused connections in student runs, so `engine:netgate` ends
+by saying to rerun it after every change. A grader remembers its self-test for
+its lifetime and must be restarted after the rule changes.
+
+Spec: `docs/superpowers/specs/2026-12-02-sandbox-network-gate-design.md`.
+
 ## 2026-11-14 — Host-dependent sandbox options are written config, never detected while grading
 
 **Decision.** What a language needs from isolate is split in two. The part

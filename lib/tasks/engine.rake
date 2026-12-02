@@ -138,6 +138,42 @@ namespace :engine do
     puts "#{results.count { |r| r.verdict == :pass }} pass, #{failed} fail, " \
          "#{results.count { |r| r.verdict == :not_configured }} not configured (box #{box}); " \
          'not covered: digital, postgres, archive, text'
+    puts "  sandbox network: #{SandboxNetwork.check_line(box_id: box).last}"
     exit 1 if failed.positive? || config_problems.any?
+  end
+
+  desc 'Write the firewall rule that limits sandboxed programs to worker.yml `sandbox_network: allow:`. CHECK=1 tests the installed rule [BOX=99]'
+  task netgate: :environment do
+    if ENV['CHECK'] == '1'
+      verdict, text = SandboxNetwork.check_line(box_id: Integer(ENV.fetch('BOX', '99')))
+      puts text
+      exit 1 unless verdict == :proven
+      next
+    end
+
+    begin
+      SandboxNetwork.rule_pairs
+      rule, unit = SandboxNetwork.write_install_files(Rails.root.join('tmp', 'netgate'))
+    rescue SandboxNetwork::BadEntry => e
+      puts e.message
+      exit 1
+    end
+    if SandboxNetwork.postgres_endpoint
+      puts "added #{SandboxNetwork::POSTGRES_ENDPOINT.join(':')} for PostgreSQL datasets (sandbox_network: postgres: true)"
+    else
+      puts 'PostgreSQL datasets will not run on this host once the rule is installed; ' \
+           'set `sandbox_network: postgres: true` in worker.yml if this host grades them.'
+    end
+    puts "wrote #{rule} and #{unit}", '', File.read(rule), 'Install it (needs root, run by a person):'
+    puts <<~CMDS
+      sudo install -m 644 tmp/netgate/cafe-sandbox.nft /etc/cafe-sandbox.nft
+      sudo install -m 644 tmp/netgate/cafe-sandbox-netgate.service /etc/systemd/system/cafe-sandbox-netgate.service
+      sudo systemctl daemon-reload
+      sudo systemctl enable --now cafe-sandbox-netgate.service
+      sudo systemctl restart cafe-sandbox-netgate.service
+      bin/rails engine:netgate CHECK=1
+    CMDS
+    puts 'Then restart the graders: a running grader keeps the result of its start-up self-test.',
+         'Rerun this task and these commands after every change of the list.'
   end
 end

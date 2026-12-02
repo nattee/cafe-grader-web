@@ -12,6 +12,13 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ### Added
 
+- **`bin/rails engine:netgate` and the `sandbox_network:` block of
+  `worker.yml`** (rev 2349). The operator lists the `ip:port` pairs a sandbox
+  may reach under `sandbox_network: allow:` (and `postgres: true` on a host
+  that grades PostgreSQL datasets); the task writes the firewall rule and a
+  systemd unit to `tmp/netgate/` and prints the sudo commands to install
+  them, and `engine:netgate CHECK=1` tests the installed rule.
+  `engine:langcheck` ends with a line giving the same result.
 - **Network datasets run only behind a proven firewall rule** (rev 2347). A
   submission of a dataset with network access runs with the host network only
   on a judge host whose rule (`bin/rails engine:netgate`) passed a self-test:
