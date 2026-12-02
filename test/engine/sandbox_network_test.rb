@@ -145,8 +145,19 @@ class SandboxNetworkTest < ActiveSupport::TestCase
   end
 
   test 'probe says refused for bash exiting 1 under isolate with nothing accepted' do
-    fake = fake_isolate('echo "Exited with error status 1" >&2; exit 1')
+    fake = fake_isolate('echo "/bin/bash: connect: Connection refused" >&2; echo "Exited with error status 1" >&2; exit 1')
     assert_equal :refused, SandboxNetwork.probe(box_id: 98, isolate_cmd: fake.path)
+  end
+
+  test 'probe says error when bash failed for a reason other than a refused connection' do
+    [
+      '/bin/bash: connect: Network is unreachable',
+      '/bin/bash: connect: Permission denied',
+      '/bin/bash: /dev/tcp/127.0.0.1/1: No such file or directory' # bash without /dev/tcp support
+    ].each do |line|
+      fake = fake_isolate("echo '#{line}' >&2; echo 'Exited with error status 1' >&2; exit 1")
+      assert_equal :error, SandboxNetwork.probe(box_id: 98, isolate_cmd: fake.path), line
+    end
   end
 
   test 'probe says connected when bash exits 0' do

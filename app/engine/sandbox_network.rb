@@ -70,17 +70,21 @@ module SandboxNetwork
   def probe(box_id:, isolate_cmd: Rails.configuration.worker[:isolate_path])
     server = TCPServer.new('127.0.0.1', 0)
     port = server.addr[1]
-    cmd = [isolate_cmd.to_s, '--run', '-b', box_id.to_s, '--share-net', '-w', '5', '--',
+    cmd = [isolate_cmd.to_s, '--run', '-b', box_id.to_s, '--share-net', '-w', '5', '-E', 'LC_ALL=C', '--',
            '/bin/bash', '-c', "exec 3<>/dev/tcp/127.0.0.1/#{port}"]
     _out, err, status, timed_out = bounded_runner.run_bounded(cmd, timeout: PROBE_BOUND)
     return :error if timed_out
 
     return :connected if accepted?(server) || status.success?
 
-    # isolate exits 1 for a program failure ("Exited with error status N",
-    # meta status RE); any other failure (bad box, no bash: exit 2 or a
-    # sandbox error) is not evidence the gate works.
-    status.exitstatus == 1 && err.include?('Exited with error status') ? :refused : :error
+    # Refused needs positive evidence of a refusal, not just a failed bash:
+    # a bash built without /dev/tcp, "Network is unreachable" or "Permission
+    # denied" also exit 1 under isolate and say nothing about the gate. So
+    # all of: exit 1, isolate's "Exited with error status" line, and bash's
+    # own "Connection refused" (C locale is forced above so it is not
+    # translated). Anything else is :error, never a proven gate.
+    refusal = status.exitstatus == 1 && err.include?('Exited with error status') && err.include?('Connection refused')
+    refusal ? :refused : :error
   rescue StandardError, SystemCallError
     :error
   ensure
