@@ -57,6 +57,14 @@ shared:
   # compiler_options:
   #   pas: "-Fu/usr/lib/x86_64-linux-gnu/fpc/3.2.2/units/x86_64-linux/*"
 
+  # The ip:port pairs (IPv4, TCP) a sandbox may connect to when a dataset has
+  # network access switched on. An absent list means no network dataset runs
+  # on this host. After EVERY change here, rerun `bin/rails engine:netgate`
+  # and reinstall the ruleset it prints; the list is not enforced until then.
+  # sandbox_network:
+  #   allow:
+  #     - 192.0.2.10:443
+
 development:
   server_key: c2f7966dee
   worker_id: 1
