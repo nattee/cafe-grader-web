@@ -73,7 +73,8 @@ module Replay
       Dir.mktmpdir("replay") do |dump|
         ProblemExporter.new.export_problem_to_dir(problem, base_dir: dump, zip: false)
         exported = File.join(dump, problem.name.parameterize)
-        pi = ProblemImporter.new
+        # console-only tool copying an existing problem as-is: keep its network_access flag
+        pi = ProblemImporter.new(allow_network_access: true)
         pi.import_dataset_from_dir(exported, "#{RC_PREFIX}#{SecureRandom.hex(6)}",
                                    full_name: "replay of #{problem.name}", user: replay_bot,
                                    do_solutions: false)

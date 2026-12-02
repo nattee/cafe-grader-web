@@ -233,6 +233,8 @@ class Api::V1::ProblemsController < Api::V1::BaseController
     # importing replaces files workers may have cached
     dataset&.invalidate_worker
 
+    network_before = dataset&.network_access
+
     # one semantic audit row instead of a per-testcase cascade
     AuditLog.paused do
       importer.import_dataset_from_dir(
@@ -249,12 +251,14 @@ class Api::V1::ProblemsController < Api::V1::BaseController
       )
     end
     result_dataset = importer.dataset
-    AuditLog.record!(auditable: @problem,
-                     action: "import_testcases",
-                     object_changes: {
-                       "dataset" => [nil, result_dataset&.name],
-                       "testcases" => [nil, result_dataset&.testcases&.count]
-                     })
+    changes = {
+      "dataset" => [nil, result_dataset&.name],
+      "testcases" => [nil, result_dataset&.testcases&.count]
+    }
+    network_after = result_dataset&.network_access
+    # the importer only turns the flag on or leaves it, so "changed" = newly on
+    changes["network_access"] = [network_before || false, true] if network_after && !network_before
+    AuditLog.record!(auditable: @problem, action: "import_testcases", object_changes: changes)
 
     render json: {
       problem_id: @problem.id,

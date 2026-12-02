@@ -35,8 +35,28 @@ datasets. A host with no gate is unchanged.
 
 **Cost accepted.** The self-test cannot see a list edited but not reinstalled;
 the symptom is refused connections in student runs, so `engine:netgate` ends
-by saying to rerun it after every change. A grader remembers its self-test for
-its lifetime and must be restarted after the rule changes.
+by saying to rerun it after every change. The graders read `worker.yml` only at
+start, so they must be restarted after a list change. The self-test result is
+not kept for the process: a `:refused` result is reused for 60 seconds and any
+other result is never reused, so a rule that vanishes later (an
+`nftables.service` restart runs `flush ruleset`) stops network datasets within
+a minute; the unit file is ordered after and `PartOf=` `nftables.service`, so
+it reloads with it. The self-test runs in the grader's own box before
+`setup_isolate`.
+
+**Every host needs the gate.** The legacy job queue does not route a job by
+host, so every judge host serving a database that contains network datasets
+needs the rule installed; on a host without it those submissions get the
+grader error (until the pool worker's `requires: net` routes them).
+
+**What the gate does not cover.** `--share-net` puts the sandbox in the host's
+network namespace. The rule filters TCP/IP (the listed pairs only); it does not
+see abstract-namespace Unix sockets of host daemons, which a sandboxed program
+can still connect to, and `/proc/net` and netlink show the host's connection
+tables. This was already true for PostgreSQL datasets. The operator checks
+`sudo ss -xlp | grep -F ' @'` when installing (`engine:netgate` prints the
+reminder). A `--share-net` written into `worker.yml` `isolate_options:` bypasses
+the gate altogether; the task and the grader log warn about it.
 
 Spec: `docs/superpowers/specs/2026-12-02-sandbox-network-gate-design.md`.
 

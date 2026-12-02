@@ -55,6 +55,13 @@ class EngineSmokePickerTest < ActiveSupport::TestCase
     assert_nil @picker.pick
   end
 
+  test 'skips a submission whose live dataset has network access' do
+    done_sub
+    assert_not_nil @picker.pick
+    problems(:prob_add).live_dataset.update_columns(network_access: true)
+    assert_nil @picker.pick
+  end
+
   test 'skips a submission graded before its live dataset last changed' do
     done_sub(graded_at: STALE)
     assert_nil @picker.pick

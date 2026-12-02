@@ -142,7 +142,7 @@ namespace :engine do
     exit 1 if failed.positive? || config_problems.any?
   end
 
-  desc 'Write the firewall rule that limits sandboxed programs to worker.yml `sandbox_network: allow:`. CHECK=1 tests the installed rule [BOX=99]'
+  desc 'Write the firewall rule that limits sandboxed programs to worker.yml `sandbox_network: allow:`. CHECK=1 tests the installed rule [BOX=99, a box no running grader uses]'
   task netgate: :environment do
     if ENV['CHECK'] == '1'
       verdict, text = SandboxNetwork.check_line(box_id: Integer(ENV.fetch('BOX', '99')))
@@ -152,7 +152,6 @@ namespace :engine do
     end
 
     begin
-      SandboxNetwork.rule_pairs
       rule, unit = SandboxNetwork.write_install_files(Rails.root.join('tmp', 'netgate'))
     rescue SandboxNetwork::BadEntry => e
       puts e.message
@@ -166,14 +165,16 @@ namespace :engine do
     end
     puts "wrote #{rule} and #{unit}", '', File.read(rule), 'Install it (needs root, run by a person):'
     puts <<~CMDS
-      sudo install -m 644 tmp/netgate/cafe-sandbox.nft /etc/cafe-sandbox.nft
-      sudo install -m 644 tmp/netgate/cafe-sandbox-netgate.service /etc/systemd/system/cafe-sandbox-netgate.service
+      sudo install -m 644 #{rule} /etc/cafe-sandbox.nft
+      sudo install -m 644 #{unit} /etc/systemd/system/cafe-sandbox-netgate.service
       sudo systemctl daemon-reload
       sudo systemctl enable --now cafe-sandbox-netgate.service
       sudo systemctl restart cafe-sandbox-netgate.service
       bin/rails engine:netgate CHECK=1
     CMDS
-    puts 'Then restart the graders: a running grader keeps the result of its start-up self-test.',
-         'Rerun this task and these commands after every change of the list.'
+    puts 'Then restart the graders: they read worker.yml only at start.',
+         'Rerun this task and these commands after every change of the list.',
+         'Check once: `sudo ss -xlp | grep -F \' @\'` lists local sockets a network program can also reach.'
+    SandboxNetwork.share_net_warnings.each { |w| puts "WARNING: #{w}" }
   end
 end

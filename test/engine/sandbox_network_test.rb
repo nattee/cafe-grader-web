@@ -86,9 +86,20 @@ class SandboxNetworkTest < ActiveSupport::TestCase
     end
   end
 
-  # gate_proven? sets up its own box through isolate; keep isolate out of it
-  def without_isolate(&block)
-    Open3.stub(:capture3, ->(*) { ['', '', Struct.new(:success?).new(true)] }, &block)
+  FakeStatus = Struct.new(:success)
+  class FakeStatus
+    def success? = success
+  end
+
+  # gate_proven? sets up its own box through isolate; keep isolate out of it.
+  # `commands` collects every isolate command line run through run_bounded.
+  def without_isolate(init_ok: true, commands: [], &block)
+    runner = Object.new
+    runner.define_singleton_method(:run_bounded) do |cmd, timeout:|
+      commands << cmd
+      ['', '', FakeStatus.new(init_ok), false]
+    end
+    SandboxNetwork.stub(:bounded_runner, runner, &block)
   end
 
   test 'gate_proven? is false for an empty list and never probes' do
@@ -111,28 +122,92 @@ class SandboxNetworkTest < ActiveSupport::TestCase
     end
   end
 
-  test 'gate_proven? is false when the box cannot be initialised' do
+  test 'gate_proven? is false when the box cannot be initialised, and cleans nothing up' do
     SandboxNetwork.reset!
+    commands = []
     with_allow_list(['192.0.2.10:443']) do
-      Open3.stub(:capture3, ->(*) { ['', '', Struct.new(:success?).new(false)] }) do
+      without_isolate(init_ok: false, commands: commands) do
         SandboxNetwork.stub(:probe, ->(**) { flunk 'probe must not run' }) do
           assert_equal false, SandboxNetwork.gate_proven?(box_id: 98)
         end
       end
     end
+    assert_equal ['--init'], commands.map { |c| c[1] }
   end
 
-  test 'gate_proven? probes once per process' do
+  test 'a successful init is followed by a cleanup' do
+    commands = []
+    assert_equal [true, 1], without_isolate(commands: commands) { gate_proven_with(['192.0.2.10:443'], :refused) }
+    assert_equal %w[--init --cleanup], commands.map { |c| c[1] }
+  end
+
+  # a controllable monotonic clock; the suite never sleeps
+  def with_clock(start = 1000.0)
+    now = start
+    SandboxNetwork.stub(:monotonic_now, -> { now }) { yield ->(secs) { now += secs } }
+  end
+
+  test 'a refused result is reused for 60 seconds, then probed again' do
     SandboxNetwork.reset!
     calls = 0
     with_allow_list(['192.0.2.10:443']) do
       without_isolate do
-        SandboxNetwork.stub(:probe, ->(**) { calls += 1; :refused }) do
-          2.times { assert SandboxNetwork.gate_proven?(box_id: 98) }
+        with_clock do |advance|
+          SandboxNetwork.stub(:probe, ->(**) { calls += 1; :refused }) do
+            assert SandboxNetwork.gate_proven?(box_id: 98)
+            advance.call(59)
+            assert SandboxNetwork.gate_proven?(box_id: 98)
+            assert_equal 1, calls
+            advance.call(2)
+            assert SandboxNetwork.gate_proven?(box_id: 98)
+            assert_equal 2, calls
+          end
         end
       end
     end
-    assert_equal 1, calls
+  end
+
+  test 'connected and error results are never reused, and drop an earlier proof' do
+    SandboxNetwork.reset!
+    results = [:refused, :connected, :error, :refused]
+    calls = 0
+    with_allow_list(['192.0.2.10:443']) do
+      without_isolate do
+        with_clock do |advance|
+          SandboxNetwork.stub(:probe, ->(**) { calls += 1; results.shift }) do
+            assert SandboxNetwork.gate_proven?(box_id: 98)
+            advance.call(61)
+            assert_not SandboxNetwork.gate_proven?(box_id: 98) # :connected
+            assert_not SandboxNetwork.gate_proven?(box_id: 98) # :error, probes again
+            assert SandboxNetwork.gate_proven?(box_id: 98)
+            assert_equal 4, calls
+          end
+        end
+      end
+    end
+  end
+
+  test 'a probe that is not refused is logged with the result' do
+    lines = []
+    logger = Object.new
+    logger.define_singleton_method(:add) { |_sev, msg, _tag = nil| lines << msg }
+    JudgeLogger.stub(:logger, logger) do
+      without_isolate { gate_proven_with(['192.0.2.10:443'], :connected) }
+      without_isolate { gate_proven_with(['192.0.2.10:443'], :error) }
+      without_isolate { gate_proven_with(['192.0.2.10:443'], :refused) }
+    end
+    assert_equal 2, lines.size
+    assert_match(/:connected/, lines.first)
+    assert_match(/:error/, lines.last)
+  end
+
+  test 'an empty list never probes, whatever the clock says' do
+    SandboxNetwork.reset!
+    with_allow_list([]) do
+      SandboxNetwork.stub(:probe, ->(**) { flunk 'must not probe' }) do
+        assert_not SandboxNetwork.gate_proven?(box_id: 98)
+      end
+    end
   end
 
   # probe itself, against a fake isolate script
@@ -182,7 +257,8 @@ class SandboxNetworkTest < ActiveSupport::TestCase
   UNIT_GOLDEN = <<~UNIT
     [Unit]
     Description=cafe-grader sandbox network gate
-    After=network-pre.target
+    After=network-pre.target nftables.service
+    PartOf=nftables.service
 
     [Service]
     Type=oneshot
@@ -259,14 +335,118 @@ class SandboxNetworkTest < ActiveSupport::TestCase
 
   test 'check_line gives the three-way result and not configured for an empty list' do
     assert_equal [:not_configured, 'not configured'], without_isolate { with_allow_list([]) { SandboxNetwork.check_line(box_id: 98) } }
-    { refused: :proven, connected: :missing, error: :error }.each do |probe, verdict|
+    expected = {
+      refused: [:proven, 'gate proven'],
+      connected: [:missing, 'gate MISSING: a sandboxed program reached an address that is not on the list'],
+      error: [:error, 'could not test: the self-test could not run (isolate failed, timed out, or there is no bash in the box)']
+    }
+    expected.each do |probe, line|
       got = without_isolate do
         with_allow_list(['192.0.2.10:443']) do
           SandboxNetwork.stub(:probe, ->(**) { probe }) { SandboxNetwork.check_line(box_id: 98) }
         end
       end
-      assert_equal verdict, got.first
+      assert_equal line, got, probe
     end
-    assert_equal 'gate proven', SandboxNetwork::CHECK_TEXT[:proven]
+  end
+
+  test 'check_line reports a malformed list as could not test, naming the entry' do
+    verdict, text = with_allow_list(['db.example.org:5432']) { SandboxNetwork.check_line(box_id: 98) }
+    assert_equal :error, verdict
+    assert_includes text, 'db.example.org:5432'
+  end
+
+  # --- worker.yml shapes (a bad block must never crash a grader's start) ---
+
+  test 'a sandbox_network block that is a list or a scalar is a BadEntry' do
+    [['192.0.2.10:443'], 'yes', 5].each do |block|
+      assert_raises(SandboxNetwork::BadEntry, block.inspect) { SandboxNetwork.allow_list({ sandbox_network: block }) }
+      assert_raises(SandboxNetwork::BadEntry, block.inspect) { SandboxNetwork.postgres_endpoint({ sandbox_network: block }) }
+    end
+  end
+
+  test 'allow must be a list' do
+    ['192.0.2.10:443', { a: 1 }, 7].each do |allow|
+      assert_raises(SandboxNetwork::BadEntry, allow.inspect) { SandboxNetwork.allow_list({ sandbox_network: { allow: allow } }) }
+    end
+  end
+
+  test 'a non-string entry is a BadEntry naming it (YAML reads 1:30 as 5400)' do
+    error = assert_raises(SandboxNetwork::BadEntry) { SandboxNetwork.allow_list({ sandbox_network: { allow: [5400] } }) }
+    assert_includes error.message, '5400'
+    assert_raises(SandboxNetwork::BadEntry) { SandboxNetwork.allow_list({ sandbox_network: { allow: [nil] } }) }
+  end
+
+  test 'whitespace around an entry is stripped and accepted' do
+    assert_equal [['192.0.2.10', 443]], SandboxNetwork.allow_list({ sandbox_network: { allow: ['  192.0.2.10:443 '] } })
+  end
+
+  test 'uid_range falls back to the default for non-positive values' do
+    Tempfile.create('isolate') do |f|
+      f.write("first_uid = 50000\nnum_boxes = 0\n")
+      f.flush
+      assert_equal 60000..60999, SandboxNetwork.uid_range(f.path)
+    end
+    Tempfile.create('isolate') do |f|
+      f.write("first_uid = 0\nnum_boxes = 10\n")
+      f.flush
+      assert_equal 60000..60999, SandboxNetwork.uid_range(f.path)
+    end
+  end
+
+  test 'uid_range tries /etc/isolate after /usr/local/etc/isolate' do
+    readable = ->(path) { path == '/etc/isolate' }
+    File.stub(:readable?, readable) do
+      File.stub(:foreach, ->(path, &blk) { assert_equal '/etc/isolate', path; blk.call("first_uid = 50000\n"); blk.call("num_boxes = 5\n") }) do
+        assert_equal 50000..50004, SandboxNetwork.uid_range
+      end
+    end
+  end
+
+  test 'the self-test skips a local port that the rule list accepts' do
+    unlucky = Struct.new(:closed) do
+      def addr = ['AF_INET', 40001, '127.0.0.1', '127.0.0.1']
+      def close = (self.closed = true)
+    end.new(false)
+    servers = [unlucky]
+    real = TCPServer.method(:new)
+    SandboxNetwork.stub(:rule_pairs, [['127.0.0.1', 40001], ['192.0.2.10', 443]]) do
+      TCPServer.stub(:new, ->(host, port) { servers.shift || real.call(host, port) }) do
+        server = SandboxNetwork.send(:free_listener)
+        assert unlucky.closed
+        assert_not_equal 40001, server.addr[1]
+        server.close
+      end
+    end
+  end
+
+  test 'share_net_warnings names each language whose isolate_options carries --share-net' do
+    conf = { isolate_options: { python: '-d /x --share-net', java: '-d /y' } }
+    assert_equal ['worker.yml isolate_options gives python network outside the sandbox network gate'],
+                 SandboxNetwork.share_net_warnings(conf)
+    assert_equal [], SandboxNetwork.share_net_warnings({})
+  end
+
+  test 'Grader#sandbox_network_summary covers not configured, proven, not proven and a bad block' do
+    grader = Grader.allocate
+    grader.instance_variable_set(:@box_id, 98)
+    summary = ->(list, probe) { without_isolate { with_allow_list(list) { SandboxNetwork.stub(:probe, ->(**) { probe }) { grader.sandbox_network_summary } } } }
+    assert_equal '0 address(es) allowed, gate not configured', summary.call([], :refused)
+    assert_equal '1 address(es) allowed, gate proven', summary.call(['192.0.2.10:443'], :refused)
+    assert_equal '1 address(es) allowed, gate NOT proven', summary.call(['192.0.2.10:443'], :connected)
+    assert_match(/gate NOT proven \(.*db\.example\.org:5432/, summary.call(['db.example.org:5432'], :refused))
+    SandboxNetwork.reset!
+    saved = Rails.configuration.worker[:sandbox_network]
+    Rails.configuration.worker[:sandbox_network] = ['192.0.2.10:443']
+    begin
+      assert_match(/gate NOT proven \(sandbox_network must be a mapping/, grader.sandbox_network_summary)
+    ensure
+      saved.nil? ? Rails.configuration.worker.delete(:sandbox_network) : Rails.configuration.worker[:sandbox_network] = saved
+    end
+  end
+
+  test 'the compiler run options for cpp carry no --share-net' do
+    options = Compiler.new('test-worker', 'test-box').send(:isolate_options_by_lang, 'cpp')
+    assert_not_includes options, '--share-net'
   end
 end

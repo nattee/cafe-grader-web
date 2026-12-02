@@ -255,9 +255,9 @@ Round-2 verification thread (this repo, new session), first message:
 > at rev 2262. Here is review round 2: [paste]. Verify every point against
 > the code and the local prod copy as round 1 was verified, tell me which are
 > real, fold the real ones into the spec as revision 3 together with what
-> revs 2278–2286 change for the agent
-> and fold `docs/superpowers/specs/2026-12-02-sandbox-network-gate-design.md`
-> §4.5 into revision 3, commit on master, and append the round-2 table to this handoff §2.
+> revs 2278–2286 change for the agent and §4.5 of
+> `docs/superpowers/specs/2026-12-02-sandbox-network-gate-design.md`, commit
+> on master, and append the round-2 table to this handoff §2.
 
 Phase-0 planning thread, first message (only after the spec is approved):
 > Read `doc/judge-worker-handoff-2026-10-04.md`, then the approved spec. Use

@@ -136,6 +136,7 @@ class ProblemImporter
     # live dataset fields
     d_options = OptionConst::DATASET_OPTION_FIELDS
     d_options.each do |opt|
+      # dropped, not forced off: a non-admin replace-import keeps the existing dataset's flag
       next if opt == :network_access && !@allow_network_access
       if @options.has_key? opt
         @log << "dataset.#{opt} is set to '#{@options[opt]}' by options file"

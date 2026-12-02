@@ -84,6 +84,21 @@ class ProblemsImportExportControllerTest < ActionDispatch::IntegrationTest
     assert_equal "Mary Updated", @problem.reload.full_name
   end
 
+  test "a group editor's import of a package that says network_access: true makes a dataset with the flag off" do
+    group = Group.create!(name: "net_import_group", enabled: true)
+    GroupUser.create!(group: group, user: users(:mary), role: :editor)
+    zip = network_zip
+
+    sign_in_as("mary", "mary")
+    do_import("net_by_mary", zip, group)
+    assert_equal false, Problem.find_by!(name: "net_by_mary").live_dataset.network_access
+
+    # the package does carry the flag: an admin's import keeps it
+    sign_in_as("admin", "admin")
+    do_import("net_by_admin", zip, group)
+    assert_equal true, Problem.find_by!(name: "net_by_admin").live_dataset.network_access
+  end
+
   test "download_archive on a problem without live dataset redirects with alert" do
     bare = Problem.create!(name: "no_live_ds", full_name: "Bare")
     get download_archive_problem_path(bare)
@@ -135,6 +150,24 @@ class ProblemsImportExportControllerTest < ActionDispatch::IntegrationTest
   end
 
   private
+
+  def do_import(name, zip, group)
+    post do_import_problems_path, params: {
+      problem: { name: name, full_name: name, file: zip, groups: group.id,
+                 input_pattern: "*.in", sol_pattern: "*.sol", time_limit: 1, memory_limit: 64 }
+    }, as: :turbo_stream
+    assert_response :success
+  end
+
+  # a testcase pair plus a config.yml that asks for network access
+  def network_zip
+    dir = Dir.mktmpdir
+    File.write(File.join(dir, "9.in"), "9\n")
+    File.write(File.join(dir, "9.sol"), "34\n")
+    File.write(File.join(dir, "config.yml"), "network_access: true\n")
+    system("zip", "-q", "-r", "net.zip", ".", "-x", "net.zip", chdir: dir) or raise "zip failed"
+    Rack::Test::UploadedFile.new(File.join(dir, "net.zip"), "application/zip")
+  end
 
   # A zip whose root has 9.in, 9.sol, and attachment/sneaky.txt — the
   # attachment/ dir lets the second test prove the testcases-only flow

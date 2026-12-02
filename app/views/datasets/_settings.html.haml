@@ -33,7 +33,7 @@
         = f.input :initializer_filename, collection: ds.initializers.joins(:blob).pluck(:filename), include_blank: '-- No initializers --', wrapper: :horizontal_select, disabled: ds.initializers.blank?
         -# network_access: admin-only (see DatasetsController#dataset_params). Others only see a badge when it is on.
         - if @current_user.admin?
-          = f.input :network_access, wrapper: :horizontal_boolean, label: 'Allow network access for submissions', hint: 'Programs can reach only the addresses listed on the judge host.'
+          = f.input :network_access, wrapper: :horizontal_boolean, label: 'Allow network access for submissions', hint: 'Programs can make TCP/IP connections only to the addresses listed on the judge host.'
         - elsif ds.network_access?
           .mb-3
             %span.badge.text-bg-warning

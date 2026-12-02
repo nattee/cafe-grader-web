@@ -157,6 +157,15 @@ class EvaluatorCheckerFlowTest < ActiveSupport::TestCase
     assert_includes ev.seen_args.last.join(' '), '--share-net'
   end
 
+  test 'a database without the network_access column still grades (no NoMethodError)' do
+    ds = @tc.dataset
+    ds.define_singleton_method(:has_attribute?) { |name| name.to_s == 'network_access' ? false : super(name) }
+    ds.define_singleton_method(:network_access?) { raise NoMethodError, 'network_access?' }
+    ev = recording_evaluator
+    SandboxNetwork.stub(:gate_proven?, ->(**) { flunk 'the gate must not be asked' }) { ev.execute(@sub, @tc) }
+    assert_not_includes ev.seen_args.last.join(' '), '--share-net'
+  end
+
   test 'an ordinary dataset runs without --share-net and never asks about the gate' do
     ev = recording_evaluator
     SandboxNetwork.stub(:gate_proven?, ->(**) { flunk 'the gate must not be asked' }) { ev.execute(@sub, @tc) }

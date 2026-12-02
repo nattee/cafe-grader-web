@@ -26,7 +26,8 @@ class Evaluator
 
     # a network dataset runs with the host network only behind a proven gate;
     # checked before the box is set up, so a refusal leaves nothing to clean
-    network = @working_dataset.network_access?
+    # (has_attribute?: a host running this code on a not-yet-migrated database must still grade)
+    network = @working_dataset.has_attribute?(:network_access) && @working_dataset.network_access?
     if network && !SandboxNetwork.gate_proven?(box_id: @box_id)
       raise GraderError.new("This judge host does not allow network access for submissions: " \
                             "worker.yml has no usable `sandbox_network: allow:` list or the firewall rule is not installed " \

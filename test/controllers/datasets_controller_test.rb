@@ -73,6 +73,14 @@ class DatasetsControllerTest < ActionDispatch::IntegrationTest
     assert_not ds.network_access?
   end
 
+  test "admin can turn network_access off" do
+    ds = editor_dataset(network_access: true)
+    sign_in_as("admin", "admin")
+    patch dataset_path(ds), params: { dataset: { network_access: "0" } }, as: :turbo_stream
+    assert_response :success
+    assert_not ds.reload.network_access?
+  end
+
   test "group editor saving other settings leaves a network dataset on" do
     ds = editor_dataset(network_access: true)
     sign_in_as("mary", "mary")
@@ -97,6 +105,7 @@ class DatasetsControllerTest < ActionDispatch::IntegrationTest
     get settings_dataset_path(ds), as: :turbo_stream
     assert_response :success
     assert_select "input[type=checkbox][name='dataset[network_access]']", 1
+    assert_select ".hint, .form-text", text: 'Programs can make TCP/IP connections only to the addresses listed on the judge host.'
     assert_select ".badge.text-bg-warning", 0
 
     sign_in_as("mary", "mary")

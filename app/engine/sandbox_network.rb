@@ -18,23 +18,48 @@ require 'fileutils'
 module SandboxNetwork
   class BadEntry < ArgumentError; end
 
-  ISOLATE_CONFIG = '/usr/local/etc/isolate'.freeze
+  ISOLATE_CONFIGS = ['/usr/local/etc/isolate', '/etc/isolate'].freeze
   DEFAULT_UIDS = (60000..60999)
 
   # Where the PostgreSQL language's student programs connect. Hard-coded the
   # same way in app/engine/compiler/postgres.rb (`psql postgres://...@127.0.0.1/`,
   # default port); keep the two together. The self-test's own listener uses an
-  # ephemeral port (TCPServer.new('127.0.0.1', 0), far above 5432), so it can
-  # never coincide with this pair.
+  # ephemeral port, and `probe` skips any port that is a 127.0.0.1 pair of the
+  # rule list, so it cannot coincide with an accepted pair.
   POSTGRES_ENDPOINT = ['127.0.0.1', 5432].freeze
   RULE_FILE = 'cafe-sandbox.nft'.freeze
   UNIT_FILE = 'cafe-sandbox-netgate.service'.freeze
+  # A :refused self-test result is reused this long (seconds, monotonic clock);
+  # any other result is never reused, so the next network evaluation probes again.
+  PROOF_REUSE = 60
 
   module_function
 
   # -> [[ip, port], ...] from worker.yml `sandbox_network: allow:`
   def allow_list(conf = Rails.configuration.worker)
-    Array(conf.dig(:sandbox_network, :allow)).map { |entry| parse_entry(entry) }
+    list = network_block(conf)[:allow]
+    return [] if list.nil?
+    raise BadEntry, "sandbox_network allow must be a list of ip:port strings, not #{list.inspect}" unless list.is_a?(Array)
+
+    list.map { |entry| parse_entry(entry) }
+  end
+
+  # worker.yml `sandbox_network:`: nil (absent) or a Hash; anything else is a
+  # BadEntry, so a grader reports "not proven" instead of failing to start.
+  def network_block(conf)
+    block = conf[:sandbox_network]
+    return {} if block.nil?
+    raise BadEntry, "sandbox_network must be a mapping (allow: [...], postgres: true), not #{block.inspect}" unless block.is_a?(Hash)
+
+    block
+  end
+
+  # Warnings for worker.yml `isolate_options` values that carry --share-net:
+  # that gives the language the host network outside the gate.
+  def share_net_warnings(conf = Rails.configuration.worker)
+    (conf[:isolate_options] || {}).to_h.select { |_lang, opts| opts.to_s.split.include?('--share-net') }.keys.map do |lang|
+      "worker.yml isolate_options gives #{lang} network outside the sandbox network gate"
+    end
   end
 
   # -> POSTGRES_ENDPOINT when worker.yml has `sandbox_network: postgres: true`
@@ -42,7 +67,7 @@ module SandboxNetwork
   # the host's local PostgreSQL), nil otherwise. It is not part of allow_list
   # and does not make a gate proven by itself.
   def postgres_endpoint(conf = Rails.configuration.worker)
-    POSTGRES_ENDPOINT if conf.dig(:sandbox_network, :postgres) == true
+    POSTGRES_ENDPOINT if network_block(conf)[:postgres] == true
   end
 
   # The pairs the ruleset accepts: the allow list plus the PostgreSQL pair
@@ -55,7 +80,8 @@ module SandboxNetwork
     <<~UNIT
       [Unit]
       Description=cafe-grader sandbox network gate
-      After=network-pre.target
+      After=network-pre.target nftables.service
+      PartOf=nftables.service
 
       [Service]
       Type=oneshot
@@ -102,20 +128,27 @@ module SandboxNetwork
   end
 
   # The uids isolate gives its boxes: first_uid ... first_uid + num_boxes - 1.
-  def uid_range(config_path = ISOLATE_CONFIG)
+  # Reads the first readable of /usr/local/etc/isolate and /etc/isolate (or the
+  # given path); a non-positive value falls back to the default range.
+  def uid_range(config_path = nil)
     first = DEFAULT_UIDS.first
     count = DEFAULT_UIDS.size
-    if File.readable?(config_path)
-      File.foreach(config_path) do |line|
+    path = (config_path ? [config_path] : ISOLATE_CONFIGS).find { |f| File.readable?(f) }
+    if path
+      File.foreach(path) do |line|
         case line
         when /\A\s*first_uid\s*=\s*(\d+)/ then first = $1.to_i
         when /\A\s*num_boxes\s*=\s*(\d+)/ then count = $1.to_i
         end
       end
     end
+    return DEFAULT_UIDS if first < 1 || count < 1
+
     first..(first + count - 1)
   end
 
+  # Trusts its arguments: allow_list / rule_pairs are the only producers of
+  # `allow`, and they validate every entry.
   def ruleset(allow:, uids:)
     owner = "meta skuid #{uids.first}-#{uids.last}"
     lines = allow.map { |ip, port| "    #{owner} ip daddr #{ip} tcp dport #{port} accept\n" }
@@ -134,15 +167,15 @@ module SandboxNetwork
   PROBE_BOUND = 10 # seconds for the whole isolate command, including its own kill
 
   # The self-test: from inside a sandbox that shares the host network, try to
-  # connect to a listener of ours on 127.0.0.1 (an address that is never in the
-  # allow list). With the gate installed the sandbox uid is rejected, so the
+  # connect to a listener of ours on 127.0.0.1 at an ephemeral port that is not
+  # a 127.0.0.1 pair of the rule list. With the gate installed the sandbox uid is rejected, so the
   # connection is refused; with no gate it succeeds. The caller owns the box:
   # `isolate --init` before, `--cleanup` after (gate_proven? does both).
   #   :refused   bash ran, could not connect (isolate status RE), nothing arrived
   #   :connected bash exited 0, or our listener accepted a connection
   #   :error     anything else: isolate failed, timed out, no bash in the box
   def probe(box_id:, isolate_cmd: Rails.configuration.worker[:isolate_path])
-    server = TCPServer.new('127.0.0.1', 0)
+    server = free_listener
     port = server.addr[1]
     cmd = [isolate_cmd.to_s, '--run', '-b', box_id.to_s, '--share-net', '-w', '5', '-E', 'LC_ALL=C', '--',
            '/bin/bash', '-c', "exec 3<>/dev/tcp/127.0.0.1/#{port}"]
@@ -159,7 +192,7 @@ module SandboxNetwork
     # translated). Anything else is :error, never a proven gate.
     refusal = status.exitstatus == 1 && err.include?('Exited with error status') && err.include?('Connection refused')
     refusal ? :refused : :error
-  rescue StandardError, SystemCallError
+  rescue StandardError
     :error
   ensure
     server&.close
@@ -167,41 +200,70 @@ module SandboxNetwork
 
   # True only when the allow list is usable and the self-test saw the sandbox
   # refused. Anything else, including a self-test that could not run, is
-  # "not proven". Memoized per process (a grader serves one box).
+  # "not proven". A :refused result is reused for PROOF_REUSE seconds (a
+  # firewall flush must not leave a grader running unconfined for long);
+  # :connected and :error are never reused. Logged whenever not :refused.
   def gate_proven?(box_id:)
-    return @gate_proven if defined?(@gate_proven)
+    return false if allow_list.empty?
+    return true if @refused_at && monotonic_now - @refused_at < PROOF_REUSE
 
-    @gate_proven = begin
-      allow_list.any? && probe_in_fresh_box(box_id) == :refused
-    rescue BadEntry
+    @refused_at = nil
+    result = probe_in_fresh_box(box_id)
+    if result == :refused
+      @refused_at = monotonic_now
+      true
+    else
+      JudgeLogger.logger.add(Logger::WARN, "sandbox network self-test result #{result.inspect}: gate not proven", 'SandboxNetwork')
       false
     end
+  rescue BadEntry
+    false
   end
 
   def reset!
-    remove_instance_variable(:@gate_proven) if defined?(@gate_proven)
+    @refused_at = nil
   end
 
-  def probe_in_fresh_box(box_id)
-    isolate = Rails.configuration.worker[:isolate_path]
-    _o, _e, init = Open3.capture3(isolate.to_s, '--init', '-b', box_id.to_s)
-    return :error unless init.success?
+  def monotonic_now
+    Process.clock_gettime(Process::CLOCK_MONOTONIC)
+  end
 
-    probe(box_id: box_id, isolate_cmd: isolate)
+  # Throwaway box: `--init`, the probe, `--cleanup` only after a successful
+  # `--init` (a failed init may mean another process holds the box).
+  def probe_in_fresh_box(box_id)
+    isolate = Rails.configuration.worker[:isolate_path].to_s
+    _o, _e, init, timed_out = bounded_runner.run_bounded([isolate, '--init', '-b', box_id.to_s], timeout: PROBE_BOUND)
+    return :error if timed_out || !init.success?
+
+    begin
+      probe(box_id: box_id, isolate_cmd: isolate)
+    ensure
+      begin
+        bounded_runner.run_bounded([isolate, '--cleanup', '-b', box_id.to_s], timeout: PROBE_BOUND)
+      rescue SystemCallError
+        nil
+      end
+    end
   rescue SystemCallError
     :error
-  ensure
-    begin
-      Open3.capture3(isolate.to_s, '--cleanup', '-b', box_id.to_s)
-    rescue SystemCallError
-      nil
-    end
   end
 
   # JudgeBase#run_bounded (own process group, bounded wait, KILL on expiry)
   # on a throwaway object, since this is a module.
   def bounded_runner
     Object.new.extend(JudgeBase)
+  end
+
+  # A 127.0.0.1 listener on an ephemeral port that the ruleset does not accept.
+  def free_listener
+    taken = rule_pairs.select { |ip, _| ip == '127.0.0.1' }.map(&:last)
+    10.times do
+      server = TCPServer.new('127.0.0.1', 0)
+      return server unless taken.include?(server.addr[1])
+
+      server.close
+    end
+    raise 'no free local port for the self-test'
   end
 
   def accepted?(server)
@@ -212,10 +274,12 @@ module SandboxNetwork
   rescue IO::WaitReadable, SystemCallError
     false
   end
-  private_class_method :probe_in_fresh_box, :bounded_runner, :accepted?
+  private_class_method :probe_in_fresh_box, :bounded_runner, :accepted?, :free_listener, :network_block
 
   def parse_entry(entry)
-    text = entry.to_s.strip
+    raise BadEntry, "sandbox_network allow entry #{entry.inspect} is not a string (quote it: \"192.0.2.10:443\")" unless entry.is_a?(String)
+
+    text = entry.strip
     ip, port = text.split(':', 2)
     raise BadEntry, "sandbox_network allow entry #{text.inspect} is not ip:port" unless ip && port&.match?(/\A\d+\z/)
 

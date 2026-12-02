@@ -13,17 +13,27 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 ### Added
 
 - **`bin/rails engine:netgate` and the `sandbox_network:` block of
-  `worker.yml`** (rev 2349). The operator lists the `ip:port` pairs a sandbox
+  `worker.yml`** (revs 2349, 2350). The operator lists the `ip:port` pairs a sandbox
   may reach under `sandbox_network: allow:` (and `postgres: true` on a host
   that grades PostgreSQL datasets); the task writes the firewall rule and a
   systemd unit to `tmp/netgate/` and prints the sudo commands to install
   them, and `engine:netgate CHECK=1` tests the installed rule.
-  `engine:langcheck` ends with a line giving the same result.
-- **Network datasets run only behind a proven firewall rule** (rev 2347). A
+  `engine:langcheck` ends with a line giving the same result. The rule lets
+  programs make TCP/IP connections only to the listed addresses; it does not
+  cover local Unix sockets in the abstract namespace or what a program can
+  read of the host's network tables (the task prints a command to check the
+  sockets once). The legacy job queue does not route by host, so every judge
+  host serving a database that has network datasets needs the gate: on a host
+  without it those submissions get the grader error. A `--share-net` written
+  into `isolate_options:` bypasses the gate; the task and the grader log warn.
+- **Network datasets run only behind a proven firewall rule** (revs 2347, 2350). A
   submission of a dataset with network access runs with the host network only
   on a judge host whose rule (`bin/rails engine:netgate`) passed a self-test:
   from inside a sandbox the grader connects to an address that is not on the
-  list and must be refused. On any other host the submission gets a grader
+  list and must be refused. A passing result is reused for 60 seconds, so a
+  rule that disappears (for example `nftables.service` restarting) stops
+  network datasets within a minute; the unit file is ordered after, and
+  restarts with, `nftables.service`. On any other host the submission gets a grader
   error that says so, and every other submission grades as before. The
   grader's start-up log shows `Sandbox network: <n> address(es) allowed, gate
   <proven|NOT proven|not configured>`.
@@ -32,9 +42,12 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
   "network" badge when it is on and cannot change it); every change is
   audited. Export writes `network_access: true` into `config.yml` only when
   the flag is on, and an import honours it only when run by an admin, so a
-  copy made by anyone else starts with it off. Later releases read this flag
-  to decide whether a submission may reach the addresses allowed on the
-  judge host.
+  copy made by anyone else starts with it off.
+- **The dataset API carries `network_access`** (rev 2350). `GET` and the
+  write calls return it; `POST`/`PATCH` accept it from an admin only (for
+  anyone else it is ignored, never forced off), as on the web. The
+  `engine:smoke SUB=auto` picker skips submissions whose dataset has network
+  access.
 
 ### Changed
 

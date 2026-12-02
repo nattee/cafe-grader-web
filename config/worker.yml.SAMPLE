@@ -59,8 +59,9 @@ shared:
 
   # The ip:port pairs (IPv4, TCP) a sandbox may connect to when a dataset has
   # network access switched on. An absent list means no network dataset runs
-  # on this host. After EVERY change here, rerun `bin/rails engine:netgate`
-  # and reinstall the ruleset it prints; the list is not enforced until then.
+  # on this host. After EVERY change here, rerun `bin/rails engine:netgate`,
+  # reinstall the ruleset it prints, and restart the graders (they read this
+  # block only at start); the list is not enforced until then.
   # sandbox_network:
   #   allow:
   #     - 192.0.2.10:443

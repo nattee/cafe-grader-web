@@ -74,6 +74,8 @@ class EngineSmokePicker
     # blank permitted_lang = every language; when_blank skips the Language query
     return false unless sub.problem.get_permitted_lang_as_ids(when_blank: [sub.language_id]).include?(sub.language_id)
     ds = sub.problem.live_dataset
+    # a network dataset needs the host's gate and reaches an outside service
+    return false if ds.has_attribute?(:network_access) && ds.network_access?
     tcs = ds.testcases
     return false if tcs.empty?
     limit_ms = ds.time_limit.to_f * 1000
