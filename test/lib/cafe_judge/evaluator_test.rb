@@ -1,17 +1,19 @@
 require 'test_helper'
 require 'tmpdir'
+require_relative '../../support/checker_box_on_host'
 
 # CafeJudge::Evaluator on a fake sandbox that writes the program's output
 # and answers with a canned meta: what it asks the box to run, how the meta
 # becomes the fields of a TestcaseResult, the network gate. The checker is
-# the real CafeJudge::Checker with the real diff. The same through the
+# the real CafeJudge::Checker with the real diff; an uploaded checker runs
+# through the same fake box (CheckerBoxOnHost). The same through the
 # legacy adapter, per language and with the Evaluation columns, is pinned in
 # test/engine/evaluate_pin_test.rb.
 class CafeJudgeEvaluatorTest < ActiveSupport::TestCase
   class FakeIsolate
     Run = Struct.new(:prog, :input, :output, :time_limit, :cpu_kill, :wall_limit, :mem_limit, :isolate_args, :meta, :cg,
                      keyword_init: true)
-    attr_reader :runs, :chmods, :setups, :cleanups, :seen_output
+    attr_reader :runs, :chmods, :checks, :setups, :cleanups, :seen_output, :events
 
     def initialize(stdout:, meta:, err:, on_run: nil)
       @stdout = stdout
@@ -20,20 +22,36 @@ class CafeJudgeEvaluatorTest < ActiveSupport::TestCase
       @on_run = on_run
       @runs = []
       @chmods = []
+      @checks = []
+      @events = []
       @setups = 0
       @cleanups = 0
     end
 
-    def setup(_cg = false) = @setups += 1
-    def cleanup(_cg = false) = @cleanups += 1
+    def setup(cg = false)
+      @events << [:setup, cg]
+      @setups += 1
+    end
 
+    def cleanup(cg = false)
+      @events << [:cleanup, cg]
+      @cleanups += 1
+    end
+
+    # an uploaded checker in the box (a program under /cj/) really runs, on the host
     def run(prog, input: {}, output: {}, time_limit: 1, cpu_kill: nil, wall_limit: nil, mem_limit: 1024,
-            isolate_args: [], meta: 'meta.json', cg: false, uid: false)
+            isolate_args: [], meta: 'meta.json', cg: false, uid: false, bound: nil, max_output: nil)
       call = Run.new(prog: prog, input: input, output: output, time_limit: time_limit, cpu_kill: cpu_kill,
                      wall_limit: wall_limit, mem_limit: mem_limit, isolate_args: isolate_args, meta: meta, cg: cg)
+      @events << [:run, prog.split.first]
       if prog.start_with?('/usr/bin/chmod')
         @chmods << call
         return ['', '', nil, {}]
+      end
+      if prog.start_with?('/cj/')
+        @checks << call
+        return CheckerBoxOnHost.execute(prog, input: input, output: output, wall_limit: wall_limit, meta: meta,
+                                              max_output: max_output)
       end
       @runs << call
       out_file = Pathname.new(output.values.first.to_s) + 'stdout.txt'
@@ -153,14 +171,14 @@ class CafeJudgeEvaluatorTest < ActiveSupport::TestCase
 
   test 'the run options: the language part, then the host part, the output, stdin and stderr, the output cap' do
     ev = evaluator(language: 'java', isolate_options: '-p -d /etc/alternatives', host_options: { java: '-d /etc/java-21-openjdk' })
-    assert_equal ['-E', 'PATH', '-p -d /etc/alternatives -d /etc/java-21-openjdk', '-o', '/output/stdout.txt',
-                  '--stderr-to-stdout', '-i', '/input/input.txt', '-f 50000'], ev.run_isolate_args
-    assert_equal ['-E', 'PATH', '', '-o', '/output/stdout.txt', '--stderr-to-stdout', '-i', '/input/input.txt', '-f 50000'],
-                 evaluator.run_isolate_args, 'no options at all: still one (empty) element'
+    assert_equal ['-E', 'PATH', '--dir=/dev=', '--dir=/dev:dev:norec', '--dir=/dev/shm:tmp', '-p -d /etc/alternatives -d /etc/java-21-openjdk',
+                  '-o', '/output/stdout.txt', '--stderr-to-stdout', '-i', '/input/input.txt', '-f 50000'], ev.run_isolate_args
+    assert_equal ['-E', 'PATH', '--dir=/dev=', '--dir=/dev:dev:norec', '--dir=/dev/shm:tmp', '', '-o', '/output/stdout.txt', '--stderr-to-stdout', '-i', '/input/input.txt',
+                  '-f 50000'], evaluator.run_isolate_args, 'no options at all: still one (empty) element'
   end
 
   test 'digital reads its input file itself: no stdin, no stderr redirect' do
-    args = evaluator(language: 'digital', isolate_options: '-p -d /etc -d /tmp:rw').run_isolate_args
+    args = evaluator(language: 'digital', isolate_options: '-p -d /etc --dir=/tmp:tmp').run_isolate_args
     assert_not_includes args, '-i'
     assert_not_includes args, '--stderr-to-stdout'
   end
@@ -169,7 +187,7 @@ class CafeJudgeEvaluatorTest < ActiveSupport::TestCase
     ev = evaluator(network_access: true)
     ev.run_testcase(@tc)
     assert_equal 1, @isolate.runs.first.isolate_args.count('--share-net')
-    assert_equal ['-E', 'PATH', '', '--share-net', '-o'], @isolate.runs.first.isolate_args.first(5)
+    assert_equal ['-E', 'PATH', '--dir=/dev=', '--dir=/dev:dev:norec', '--dir=/dev/shm:tmp', '', '--share-net', '-o'], @isolate.runs.first.isolate_args.first(8)
     assert_equal [], @isolate.chmods.first.isolate_args
     assert_equal 1, @gate.asked
     assert_not_includes evaluator.run_isolate_args, '--share-net'
@@ -260,6 +278,21 @@ class CafeJudgeEvaluatorTest < ActiveSupport::TestCase
     r = evaluator(evaluation_type: 'custom_testlib', checker_file: checker).run_testcase(@tc)
     assert_equal "#{'c' * 247}...", r.fields[:result_text]
     assert_equal [:partial, '0.5'], r.fields.values_at(:result, :score), 'the raw score: the sink clamps it'
+  end
+
+  test 'an uploaded checker runs after the run box is cleaned: the same box, set up again without cgroups' do
+    checker = custom_checker('echo 0.5; echo half >&2')
+    r = evaluator(evaluation_type: 'custom_testlib', checker_file: checker, need_cg: true).run_testcase(@tc)
+    assert_equal [:partial, '0.5', 'half'], r.fields.values_at(:result, :score, :result_text)
+    assert_equal [[:setup, true], [:run, '/mybin/a.out'], [:run, '/usr/bin/chmod'], [:cleanup, true],
+                  [:setup, false], [:run, '/cj/checker/checker\\'], [:cleanup, false]], @isolate.events
+    assert_equal({}, @isolate.checks.first.output, 'nothing of the host is writable from the checker box')
+    assert_equal 1, @isolate.runs.size, 'the program ran once'
+  end
+
+  test 'a built-in comparison never sets up the box again' do
+    evaluator(evaluation_type: 'default').run_testcase(@tc)
+    assert_equal [1, 1, []], [@isolate.setups, @isolate.cleanups, @isolate.checks]
   end
 
   test 'a custom type without its checker file raises CafeJudge::Error after the run' do

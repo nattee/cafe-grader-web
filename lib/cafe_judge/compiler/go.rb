@@ -1,10 +1,10 @@
 class CafeJudge::Compiler::Go < CafeJudge::Compiler
   def build_compile_command(source, bin)
     cmd = [
-      "#{@host.compiler(:go)}",
+      q(@host.compiler(:go)),
       "build",
-      "-o #{bin}",
-      source
+      "-o #{q(bin)}",
+      q(source)
     ]
     return cmd.join ' '
   end

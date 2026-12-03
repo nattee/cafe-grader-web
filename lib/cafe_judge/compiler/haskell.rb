@@ -1,11 +1,11 @@
 class CafeJudge::Compiler::Haskell < CafeJudge::Compiler
   def build_compile_command(source, bin)
     cmd = [
-      "#{@host.compiler(:haskell)}",
+      q(@host.compiler(:haskell)),
       "-odir /mybin",
       "-outputdir /mybin",
-      "-o #{bin}",
-      source
+      "-o #{q(bin)}",
+      q(source)
     ]
     return cmd.join ' '
   end

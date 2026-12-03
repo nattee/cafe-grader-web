@@ -3,8 +3,8 @@ require 'fileutils'
 class CafeJudge::Compiler::Python < CafeJudge::Compiler
   def build_compile_command(isolate_source, isolate_bin)
     cmd = [
-      "#{@host.compiler(:python)}",
-      "-c \"import py_compile; py_compile.compile('#{isolate_source}','#{isolate_bin}c')\"",
+      q(@host.compiler(:python)),
+      "-c #{dq("import py_compile; py_compile.compile(#{py_str(isolate_source)},#{py_str("#{isolate_bin}c")})")}",
     ]
     return cmd.join ' '
   end
@@ -27,18 +27,18 @@ class CafeJudge::Compiler::Python < CafeJudge::Compiler
       # in managers modes, we copy all managers and the submission source file
       # as the compiled result and create another script that runs the main file
       Dir.glob(@workspace.manager_dir + '*').each do |fn|
-        FileUtils.cp(fn, @workspace.compile_dir)
+        copy_into_compile_dir(fn)
       end
-      FileUtils.cp(@source_file, @workspace.compile_dir)
+      copy_into_compile_dir(@source_file)
 
       bin_text = "#!/bin/sh\n" +
-        "#{@host.compiler(:python)} #{CafeJudge::BoxPaths::BIN + @envelope.dataset.main_filename}"
-      File.write(@exec_file, bin_text)
+        "#{q(@host.compiler(:python))} #{q(CafeJudge::BoxPaths::BIN + @envelope.dataset.main_filename)}"
+      write_compiled(@exec_file, bin_text)
     else
       # build script with shebang
       source_text = File.read(@source_file)
       bin_text = "#!#{@host.compiler(:python)}\n"+source_text
-      File.write(@exec_file, bin_text)
+      write_compiled(@exec_file, bin_text)
     end
   end
 end

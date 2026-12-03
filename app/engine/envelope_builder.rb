@@ -19,6 +19,12 @@ class EnvelopeBuilder
   PROTOCOL = 1
   BLOB_SHA256 = ->(blob) { blob.open { |f| Digest::SHA256.file(f.path).hexdigest } }
 
+  # A name the judge host makes a file or directory of, or puts on a
+  # command line, must not contain '/', ':' or a control character, be '.'
+  # or '..', or start with '-'.
+  UNUSABLE_NAME = ->(name) { %w[. ..].include?(name) || name.start_with?('-') || name.match?(%r{[/:[:cntrl:]]}) }
+  UNUSABLE_NAME_MESSAGE_FOR_USER = "This problem's dataset has a file name the grader cannot use; ask the staff to fix it."
+
   def initialize(submission, dataset, testcases: nil, files: false, digest: BLOB_SHA256)
     @sub = submission
     @dataset = dataset
@@ -38,6 +44,7 @@ class EnvelopeBuilder
   end
 
   def build
+    check_names!
     {
       'protocol' => PROTOCOL,
       'job' => job_section,
@@ -50,6 +57,34 @@ class EnvelopeBuilder
   private
 
   def problem = @dataset.problem
+
+  # Every name of the dataset the judge host uses (all its testcases, not
+  # only the envelope's: the dataset download prepares every testcase) is
+  # checked before anything is prepared; one unusable name stops the job.
+  def check_names!
+    names_in_use.each do |what, name|
+      next unless UNUSABLE_NAME.call(name)
+
+      raise GraderError.new("Dataset ##{@dataset.id}: the #{what} #{name.inspect} cannot be used on the judge host " \
+                            "(a name must not contain '/', ':' or a control character, be '.' or '..', or start with '-')",
+                            submission_id: @sub.id, message_for_user: UNUSABLE_NAME_MESSAGE_FOR_USER)
+    end
+  end
+
+  def names_in_use
+    names = [['submission file name', source_filename]]
+    names << ['main file name', @dataset.main_filename] if @dataset.main_filename.present?
+    names << ['initializer file name', @dataset.initializer_filename] if @dataset.initializer_filename.present?
+    names << ['dataset name', @dataset.name] if @dataset.name.present? # the dsname_ link of JudgeBase#download_dataset
+    names += @dataset.testcases.pluck(:code_name).select(&:present?).map { |code| ['testcase code name', code] }
+    # each attachment as JudgeBase writes it: the checker by its filename,
+    # the others by base + extension of the stored name
+    names << ['checker file name', @dataset.checker.filename.to_s] if @dataset.checker.attached?
+    { 'manager' => @dataset.managers, 'initializer' => @dataset.initializers, 'data file' => @dataset.data_files }.each do |what, files|
+      names += files.map { |file| ["#{what} file name", file.filename.base + file.filename.extension_with_delimiter] }
+    end
+    names
+  end
 
   # Dataset#set_default (1 s, 512 MB) is not attached to any callback, so
   # a NULL column reaches the legacy engine as nil and fails there

@@ -196,4 +196,134 @@ class SandboxDetectTest < ActiveSupport::TestCase
   test 'the default lookup finds a program on PATH' do
     assert_equal '/bin/sh', CafeJudge::SandboxDetect.new(compilers: {}).instance_variable_get(:@which).call('sh').sub(%r{\A/usr}, '')
   end
+
+  test 'find_on_path takes the first executable on the given path' do
+    assert_nil CafeJudge::SandboxDetect.find_on_path('sh', @root.to_s)
+    assert_equal '/bin/sh', CafeJudge::SandboxDetect.find_on_path('sh', "#{@root}:/bin:/usr/bin")
+  end
+
+  # --- the checker box: interpreters outside the box ---
+
+  def interpreter(relative)
+    file = outside(relative)
+    File.chmod(0o755, file)
+    file.to_s
+  end
+
+  test 'a Ruby outside what the box sees: its installation directory, for the checker box only' do
+    ruby = interpreter('opt/ruby/bin/ruby')
+    d = CafeJudge::SandboxDetect.new(compilers: { ruby: ruby }, which: ->(_) { })
+    mount = "-d #{@root}/opt/ruby"
+    assert_equal ["#{@root}/opt/ruby"], d.interpreter_mounts
+    assert_equal({ 'checker' => mount }, d.options, 'no initializer line until initializers run in a box')
+    assert_equal({ 'checker' => mount }, d.all['isolate_options'])
+    assert_equal [], d.refused
+  end
+
+  test 'a virtualenv Python (a link into /usr) mounts the virtualenv, not what the link resolves to' do
+    venv = @root + 'venv/grader/bin'
+    venv.mkpath
+    File.symlink(File.realpath('/bin/sh'), venv + 'python3')
+    d = CafeJudge::SandboxDetect.new(compilers: { python: (venv + 'python3').to_s }, which: ->(_) { })
+    assert_equal ["#{@root}/venv/grader"], d.interpreter_mounts
+  end
+
+  test 'an interpreter the box already sees, or none configured, needs no mount' do
+    ruby = interpreter('rubies/bin/ruby')
+    assert_equal({}, CafeJudge::SandboxDetect.new(compilers: { ruby: ruby }, visible: [@root.to_s]).options)
+    assert_equal({}, CafeJudge::SandboxDetect.new(compilers: { ruby: '', python: (@root + 'nope/python3').to_s }).options)
+    assert_equal [], CafeJudge::SandboxDetect.new(compilers: { python: '/usr/bin/python3' }).interpreter_mounts
+  end
+
+  test 'Ruby and Python in two places give both mounts, sorted, once each' do
+    d = CafeJudge::SandboxDetect.new(compilers: { ruby: interpreter('opt/ruby/bin/ruby'), python: interpreter('opt/py/bin/python3') })
+    assert_equal "-d #{@root}/opt/py -d #{@root}/opt/ruby", d.options['checker']
+  end
+
+  test 'a mount that is or holds the judge directory, the Rails root or a home directory is refused, with a line saying so' do
+    loose = interpreter('srv/grader/bin/ruby')
+    judge = @root + 'srv/grader/cafe_grader/judge'
+    judge.mkpath
+    d = CafeJudge::SandboxDetect.new(compilers: { ruby: loose }, judge_dir: judge, homes: [])
+    assert_equal [], d.interpreter_mounts
+    assert_equal({}, d.options)
+    assert_equal ["checker: cannot propose a mount for #{loose}: #{@root}/srv/grader is or holds the judge directory; " \
+                  'install the interpreter under a system path or mount it by hand'], d.refused
+    assert_match(/is or holds the application root;/,
+                 CafeJudge::SandboxDetect.new(compilers: { ruby: loose }, rails_root: @root + 'srv/grader/app', homes: []).refused.first)
+    home = @root + 'home/grader'
+    assert_match(/is or holds a home directory;/,
+                 CafeJudge::SandboxDetect.new(compilers: { ruby: interpreter('home/grader/bin/ruby') }, homes: [home]).refused.first)
+    assert_match(/is or holds a home directory;/,
+                 CafeJudge::SandboxDetect.new(compilers: { ruby: interpreter('home/bin/ruby') }, homes: [home]).refused.first,
+                 'a directory above a home directory too')
+    rvm = interpreter('home/grader/.rvm/rubies/ruby-3.4.4/bin/ruby')
+    assert_equal ["#{home}/.rvm/rubies/ruby-3.4.4"],
+                 CafeJudge::SandboxDetect.new(compilers: { ruby: rvm }, homes: [home], judge_dir: home + 'judge').interpreter_mounts,
+                 'the Ruby installation itself, which is inside the home directory but holds none of them'
+  end
+
+  test 'the comparison is on real paths: a judge directory reached through a link still counts' do
+    real_judge = @root + 'data/judge'
+    real_judge.mkpath
+    (@root + 'opt').mkpath
+    File.symlink(real_judge, @root + 'opt/judge')
+    d = CafeJudge::SandboxDetect.new(compilers: { python: interpreter('data/bin/python3') }, judge_dir: @root + 'opt/judge', homes: [])
+    assert_equal [], d.interpreter_mounts
+    assert_match(/is or holds the judge directory/, d.refused.first)
+  end
+
+  test 'the default home directories: /home, /root, every /home/*, and the passwd homes of this user and the judge directory owner' do
+    homes = CafeJudge::SandboxDetect.home_dirs(@root)
+    assert_equal %w[/home /root], homes.first(2)
+    assert_empty Dir.glob('/home/*').select { |dir| File.directory?(dir) } - homes
+    assert_includes homes, Etc.getpwuid(Process.uid).dir
+    assert_equal homes.uniq, homes
+  end
+
+  test 'a home directory outside /home, from the user database, is refused too' do
+    ruby = interpreter('srv/grader/bin/ruby')
+    Etc.stub(:getpwuid, Struct.new(:dir).new((@root + 'srv/grader').to_s)) do
+      d = CafeJudge::SandboxDetect.new(compilers: { ruby: ruby })
+      assert_equal [], d.interpreter_mounts
+      assert_match(/is or holds a home directory;/, d.refused.first)
+    end
+  end
+
+  test "merged_line keeps a person's checker line and adds only the mounts it lacks" do
+    d = CafeJudge::SandboxDetect.new(compilers: {})
+    assert_equal '--env=GEM_PATH=/opt/gems -d /opt/ruby -d /venv/grader',
+                 d.merged_line('--env=GEM_PATH=/opt/gems -d /opt/ruby', '-d /opt/ruby -d /venv/grader')
+    assert_equal '--env=X=1', d.merged_line(' --env=X=1 ', nil), 'nothing detected: the line as it is'
+    assert_equal '-d /opt/ruby', d.merged_line(nil, '-d /opt/ruby')
+    assert_equal '', d.merged_line(nil, nil)
+    assert_equal({ 'isolate_options' => %w[checker] }, CafeJudge::SandboxDetect::SHARED)
+  end
+
+  test 'a checker box without the detected interpreter mount is reported' do
+    d = CafeJudge::SandboxDetect.new(compilers: { ruby: interpreter('opt/ruby/bin/ruby') })
+    found = d.problems(effective: ->(_) { '' }, host: {}, compiler: {})
+    assert_equal ["checker: the sandbox does not mount #{@root}/opt/ruby — run `bin/rails engine:detect WRITE=1`"], found
+    assert_equal [], d.problems(effective: ->(_) { "-d #{@root}/opt/ruby --env=X=1" }, host: {}, compiler: {})
+  end
+
+  test 'a host option that mounts something at /dev or /tmp, or the host /dev or /tmp elsewhere, is reported' do
+    d = detect
+    host = { haskell: '-d /tmp:rw', checker: '--env=X=1 --dir=/dev/shm=/dev/shm:rw', java: '-d /etc/java-21-openjdk',
+             go: '-d /x=/tmp/cache', c: '--dir /dev' }
+    found = d.private_area_problems(host)
+    assert_equal ['haskell: worker.yml `isolate_options:` mounts /tmp:rw; the sandboxes keep their own /dev and /tmp — remove it',
+                  'checker: worker.yml `isolate_options:` mounts /dev/shm=/dev/shm:rw; the sandboxes keep their own /dev and /tmp — remove it',
+                  'go: worker.yml `isolate_options:` mounts /x=/tmp/cache; the sandboxes keep their own /dev and /tmp — remove it',
+                  'c: worker.yml `isolate_options:` mounts /dev; the sandboxes keep their own /dev and /tmp — remove it'], found
+    assert_equal [], d.private_area_problems(java: '-d /etc/java-21-openjdk', go: '-d /gocache:tmp', x: '-d /tmpfoo')
+  end
+
+  test 'a mount in a checker line that is gone is for the operator to remove: detect never removes it' do
+    gone = (@root + 'opt/ruby-old').to_s
+    found = detect.problems(effective: ->(_) { '' }, host: { checker: "--env=X=1 -d #{gone}", java: "-d #{gone}" }, compiler: {})
+    assert_equal ["checker: worker.yml mounts #{gone}, which does not exist on this host — remove it from that line by hand " \
+                  '(engine:detect never removes a mount from a `checker:` line)',
+                  "java: worker.yml mounts #{gone}, which does not exist on this host — run `bin/rails engine:detect WRITE=1`"], found
+  end
 end

@@ -39,6 +39,16 @@ cafe-grader supports four checker invocation styles: **Testlib**, **Testlib raw*
 
 A checker must exit with status `0`. A non-zero exit status is treated as a **grader error**, and the stderr output is captured in the evaluation comment for diagnosis.
 
+## Where the checker runs
+
+The checker runs inside the same kind of sandbox as the submission, after the submission's run. What that means for a checker you write:
+
+- **The paths it receives are inside the sandbox**, e.g. `/cj/tc/input/input.txt`, `/cj/out/stdout.txt` and `/cj/tc/answer.txt`. Open the files by the paths given in the arguments; do not build paths of your own.
+- **It sees only this testcase's input and answer, the submission's output and its own file**, all read-only. Other testcases, the dataset's data files, `/etc`, home directories and the network are not there.
+- **It may write temporary files** in its working directory, `/tmp` or `/dev/shm` (all private to this run, removed after it). Files it writes are limited to 50 MB, what it prints to the first 256 KB of `STDOUT` and of `STDERR`, its memory to 2 GB and its processes and threads to 64; its time to 30 s of CPU time and of wall clock by default; past the time limit the testcase is a grader error (`!`).
+- **A script checker names its interpreter with `#!/usr/bin/env python3` (or `ruby`)** and gets the one installed on the judge host. Packages it imports must be installed for that interpreter system-wide; a package installed only in a user's home directory is not visible. The administrator of the judge host can check this with `bin/rails engine:langcheck` (rows `checker:ruby` and `checker:python`).
+- **A compiled checker** is easiest as a static binary (`g++ -static`); a dynamically linked one needs only libraries under `/usr` or `/lib`.
+
 ---
 
 ## Testlib Style (`custom_testlib`, formerly `custom_cms`)

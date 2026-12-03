@@ -108,9 +108,9 @@ time — it spends its limit faster.
 
 - **Compiling.** A compile has its own CPU limit (10 s; 30 s for Go), bounded
   by the same two-clock rule.
-- **The checker** that compares the output. It runs outside the sandbox with a
-  wall-clock bound of its own (30 s by default); see
-  `doc/dataset-scoring-and-evaluation.md`.
+- **The checker** that compares the output. It has bounds of its own (30 s
+  by default; an uploaded checker runs in a sandbox of its own after the
+  program's); see `doc/dataset-scoring-and-evaluation.md`.
 - **Machine speed.** One second means one second on the host that judged the
   run. A faster host lets slower solutions pass; nothing scales the limit.
 

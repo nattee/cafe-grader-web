@@ -742,11 +742,59 @@ renames it explicitly; the web import path does not.
   checker uploaded as "checker (1)" failed in the shell string). Optional
   hardening left: `${UID}` → `Process.uid` so `run_isolate` can drop the shell. **Separate larger item:**
   move custom checkers inside isolate if checkers are ever accepted from
-  less-trusted authors.
+  less-trusted authors — DONE rev 2375 (`CafeJudge::Checker#check_in_box`);
+  follow-ups under "Uploaded checkers in the sandbox".
 - ✅ FIXED 2026-07-19 — `test/controllers/` and `test/integration/` must not declare
   the same class name (Ruby merges them and cross-contaminates `setup`); the
   integration file is now `report_controller_access_test.rb` /
   `ReportControllerAccessTest`. The rule stands for new test files.
+
+---
+
+## Uploaded checkers in the sandbox — follow-ups (revs 2375–2377, 2026-12-03)
+
+Uploaded checkers run in the job's isolate box (`lib/cafe_judge/checker.rb`,
+`check_in_box`); built-in comparisons stay on the host.
+
+- **Remove `checker_sandbox: false` after one release.** The switch
+  (`CafeJudge::HostConfig#checker_sandbox?`, `Checker#in_box?`, the
+  worker.yml.SAMPLE lines) is the way back for the release that moves the
+  checkers; drop it, with `check_on_host` for uploaded types, in the release
+  after. Small.
+- **What the box inherits from the grader's environment** is PATH and the
+  locale (LANG, LC_ALL, LC_CTYPE; without them Ruby reads files as US-ASCII
+  and a regexp on UTF-8 output raises), plus the one-thread BLAS settings of
+  rev 2342. Not HOME, GEM_PATH or RUBYOPT: a checker that imports a package
+  installed only in a home directory, or a gem only in a gemset, worked on
+  the host and fails in the box (`ERROR IN CHECKER`, exit 1). No script
+  checker in the local copy of the largest server's data imports anything
+  outside the standard library (2026-12-03); `isolate_options: checker:`
+  takes a mount and `--env=` for a host that needs one.
+
+## The compile's chmod run writes `meta.json` in the current directory (found 2026-12-03)
+
+`CafeJudge::Compiler#compile_in_sandbox`: the `chmod -R 0777` run uses
+Isolate's default meta name, so every `engine:smoke` and `engine:langcheck`
+run leaves `meta.json` wherever it was started. Give that run `meta: nil` or
+a path in `compile_result/`; the compile pin's chmod line changes. Small.
+(The other half of this entry, a compile directory left behind by another
+box, was fixed in rev 2378: the directory is emptied before each compile.)
+
+## Judge sandboxes — follow-ups (found 2026-12-03)
+
+- **A compile directory per box.** Two compiles of one submission on two
+  boxes share `isolate_submission/<id>/compile` today; a directory of each
+  box's own would keep them apart and leave nothing of one box's user in
+  another box's way. Medium.
+- **State that outlives a box's cleanup, per box user, should be cleared
+  between jobs.** Kernel-level; needs investigation first.
+- **Compiled files have no bound on size or count** and are read whole into
+  memory on the evaluate host; give them one. Small.
+- **The name rule should also be checked when a dataset or testcase is
+  saved** (`EnvelopeBuilder::UNUSABLE_NAME`, today checked when grading), so
+  staff see a rejected name at once. Small.
+- **The Digital box mounts the host's `/etc` read-only** (its Java needs a
+  part of it); narrow it to what is needed. Small.
 
 ---
 

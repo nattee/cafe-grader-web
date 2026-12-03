@@ -1,4 +1,6 @@
 require 'pathname'
+require 'fileutils'
+require 'shellwords'
 require 'logger'
 
 module CafeJudge
@@ -20,10 +22,17 @@ module CafeJudge
   #   check_compile_result(out, err, status, meta)  MAY: decides the outcome,
   #                         a CompileResult; by default isolate's exit code.
   #   post_compile          MAY: runs after a successful compile, usually to
-  #                         write the run script of a scripting language.
+  #                         write the run script of a scripting language;
+  #                         it writes into compile_dir only through
+  #                         write_compiled / copy_into_compile_dir.
   # In the hooks: @envelope, @host, @workspace, @source_file (the
   # submission's file in source_dir) and @exec_file (the program in
   # compile_dir, set by compile_in_sandbox).
+  #
+  # The compile command reaches the box through a shell (isolate's command
+  # line), so every file name in it goes through q (one word), dq (one
+  # double-quoted word) or, inside a Python string, py_str. Each leaves an
+  # ordinary name as it was.
   class Compiler
     # A post_compile that raised. The legacy adapter tells it apart from the
     # errors before and during the sandbox run: a superseded chain returned
@@ -145,14 +154,16 @@ module CafeJudge
       log "Save contestant file to #{@source_file.cleanpath}"
     end
 
-    # The sandboxed part of a compile: pre_compile, the compiler run, and the
-    # chmod of what it produced. Needs the box set up and the source written.
-    # Returns isolate's [out, err, status, meta]. Kept apart from #compile so
-    # that LangCheck (bin/rails engine:langcheck) runs the very same sandbox
-    # call on a built-in program.
+    # The sandboxed part of a compile: an emptied compile_dir, pre_compile,
+    # the compiler run, the chmod of what it produced, and then only regular
+    # files and directories left in compile_dir. Needs the box set up and
+    # the source written. Returns isolate's [out, err, status, meta]. Kept
+    # apart from #compile so that LangCheck (bin/rails engine:langcheck) runs
+    # the very same sandbox call on a built-in program.
     def compile_in_sandbox(need_cg)
       language = @envelope.language
       @exec_file = @workspace.compile_dir + language.exec_filename
+      empty_compile_dir
       pre_compile
 
       compile_meta = @workspace.compile_result_dir + COMPILE_RESULT_META_FILENAME
@@ -180,18 +191,42 @@ module CafeJudge
 
       # the compiler ran as the box's user; let the host read what it made
       @isolate.run("/usr/bin/chmod -R 0777 #{BoxPaths::BIN}", output: output)
+      keep_files_and_directories(@workspace.compile_dir)
 
       [out, err, status, meta]
     end
 
-    # Options of the compile box: the language's own, then the host's.
+    # Writes data to path in compile_dir as a new file: whatever is at path
+    # (a file, a directory, a link) is removed first (SecureRemove.entry),
+    # and the file is created only if nothing is there by then.
+    def write_compiled(path, data, mode = 0o666)
+      SecureRemove.entry(path)
+      File.open(path, File::WRONLY | File::CREAT | File::EXCL | File::NOFOLLOW | File::BINARY, mode) { |f| f.write(data) }
+    end
+
+    # A copy of the host file src (a manager, the source) as compile_dir/<its name>.
+    def copy_into_compile_dir(src)
+      write_compiled(@workspace.compile_dir + File.basename(src), File.binread(src), File.stat(src).mode & 0o7777)
+    end
+
+    # Options of the compile box: processes, PATH and the box's own /dev
+    # (Isolate::PRIVATE_DEV), then the language's options and the host's.
     def compile_isolate_args
       parts = [@envelope.language.isolate_options, @host.isolate_options_for(@envelope.language.name)]
-      %w[-p -E PATH] + parts.reject { |part| part.nil? || part.match?(WHITESPACE_ONLY) }
+      %w[-p -E PATH] + Isolate::PRIVATE_DEV + parts.reject { |part| part.nil? || part.match?(WHITESPACE_ONLY) }
     end
 
     def build_compile_command(isolate_source, isolate_bin)
     end
+
+    # name as one shell word
+    def q(name) = Shellwords.escape(name.to_s)
+
+    # text as one double-quoted shell word: only $ ` " \ are special there
+    def dq(text) = %("#{text.to_s.gsub(/[$`"\\]/) { |c| "\\#{c}" }}")
+
+    # text as a single-quoted Python string literal
+    def py_str(text) = "'#{text.to_s.gsub(/[\\']/) { |c| "\\#{c}" }}'"
 
     def pre_compile
     end
@@ -212,6 +247,23 @@ module CafeJudge
     def isolate_submission_file = BoxPaths::SOURCE + @envelope.submission.source_filename
 
     def isolate_main_file = BoxPaths::SOURCE_MANAGER + (@envelope.dataset.main_filename || '')
+
+    # What an earlier compile of this submission left (perhaps on another
+    # box, whose user owns it) goes before the next (SecureRemove.contents).
+    def empty_compile_dir
+      SecureRemove.contents(@workspace.compile_dir)
+    end
+
+    # After the box: anything in dir, at any depth, that is neither a
+    # regular file nor a directory is removed (SecureRemove.each_entry).
+    def keep_files_and_directories(dir)
+      SecureRemove.each_entry(dir) do |entry, stat|
+        next if stat.file? || stat.directory?
+
+        File.unlink(entry)
+        log "removed #{File.basename(entry)} (at any depth) from the compile result: not a regular file"
+      end
+    end
 
     def run_post_compile
       post_compile

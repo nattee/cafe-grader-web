@@ -1,4 +1,5 @@
 require 'test_helper'
+require_relative '../../support/checker_box_on_host'
 
 # CafeJudge::LangCheck (bin/rails engine:langcheck) compiles and runs a
 # built-in program per language in the real sandbox. The sandbox itself
@@ -110,6 +111,109 @@ class LangCheckTest < ActiveSupport::TestCase
       assert_equal [:fail, :compile], [result.verdict, result.phase]
       assert_equal 'submission.cpp:1: error: boom', result.detail
       assert_equal 2, runs.size, 'the compile and its chmod; nothing is run'
+    end
+  end
+
+  # ---- the checker box: checker:ruby and checker:python ----
+
+  # which: nil looks the interpreter up on this process's PATH, as `env` in
+  # the fake box (which runs the script on the host) does
+  # prefix: nil asks the interpreter on this host, as the rake task does
+  def checker_langcheck(which: nil, box: CheckerBoxOnHost.new, host: {}, prefix: nil)
+    @box = box
+    conf = Rails.configuration.worker.to_h.merge(host)
+    CafeJudge::LangCheck.new(host: CafeJudge::HostConfig.from_hash(conf, builtin_checker_dir: Rails.root.join('lib/checker')),
+                             languages: ->(_) { flunk 'a checker row compiles nothing' }, which: which, isolate: -> { box },
+                             prefix: prefix)
+  end
+
+  def ruby_here = File.realpath(CafeJudge::SandboxDetect.find_on_path('ruby'))
+  def ruby_prefix_here = File.realpath(RbConfig::CONFIG['prefix'])
+
+  def with_judge_dir
+    Dir.mktmpdir('langcheck-checker-') do |dir|
+      conf = Rails.configuration.worker
+      saved = conf[:directory][:judge_path]
+      conf[:directory][:judge_path] = dir
+      yield Pathname.new(dir)
+    ensure
+      conf[:directory][:judge_path] = saved
+    end
+  end
+
+  test 'the two checker rows come after the languages, each with a script for its interpreter' do
+    assert_equal CafeJudge::LangCheck::PROGRAMS.keys + %w[checker:ruby checker:python], CafeJudge::LangCheck.languages
+    assert_equal ['ruby', '#!/usr/bin/env ruby'], [CafeJudge::LangCheck::CHECKERS['checker:ruby'].first,
+                                                   CafeJudge::LangCheck::CHECKERS['checker:ruby'][1].lines.first.strip]
+    assert_equal '#!/usr/bin/env python3', CafeJudge::LangCheck::CHECKERS['checker:python'][1].lines.first.strip
+  end
+
+  test 'no such interpreter on the host is "not configured"' do
+    r = checker_langcheck(which: ->(_) { }).check('checker:python')
+    assert_equal :not_configured, r.verdict
+    assert_match(/no python3 on this host's PATH/, r.detail)
+    assert_empty @box.calls
+  end
+
+  test 'with a fake box: the Ruby script checker runs in the checker box, on the legacy layout, and passes' do
+    with_judge_dir do |judge|
+      r = checker_langcheck(host: { isolate_options: { checker: '-d /opt/ruby' } }).check('checker:ruby')
+      assert_equal :pass, r.verdict, r.detail
+      assert_equal "ran #{ruby_here} (prefix #{ruby_prefix_here})", r.detail, 'the interpreter the box ran, and its prefix'
+      assert_equal '-d /opt/ruby', r.options
+      run = @box.runs.first
+      assert_equal %w[/cj/checker/checker /cj/tc/input/input.txt /cj/out/stdout.txt /cj/tc/answer.txt], run.prog.shellsplit
+      base = judge + 'isolate_submission/langcheck_checker_ruby'
+      assert_equal({ '/cj/tc': base + 'tc', '/cj/out': base + 'case/output', '/cj/checker': base + 'checker' }, run.input)
+    end
+  end
+
+  test 'with a fake box: an interpreter the box cannot start is a run failure that points at the checker mount' do
+    with_judge_dir do
+      box = CheckerBoxOnHost.new(meta: { 'status' => 'RE', 'exitcode' => 127, 'message' => 'Exited with error status 127' })
+      r = checker_langcheck(box: box, which: ->(program) { "/usr/bin/#{program}" }).check('checker:ruby')
+      assert_equal [:fail, :run], [r.verdict, r.phase]
+      assert_match %r{\Aruby \(/usr/bin/ruby here\), in the checker box: grader_error \| -- status -- exit 127 — }, r.detail
+      assert_match(/isolate_options: checker:/, r.detail)
+    end
+  end
+
+  test 'a box that ran another interpreter than the host PATH gives is a failure naming both' do
+    with_judge_dir do
+      r = checker_langcheck(which: ->(_) { '/bin/sh' }).check('checker:ruby')
+      assert_equal [:fail, :run], [r.verdict, r.phase]
+      assert_equal "in the checker box the script ran #{ruby_here} (prefix #{ruby_prefix_here}), but this host's PATH gives " \
+                   "#{File.realpath('/bin/sh')} (prefix unknown): " \
+                   'mount its installation with `isolate_options: checker:` (bin/rails engine:detect)', r.detail
+    end
+  end
+
+  test 'the same interpreter with another prefix (a virtualenv the box does not see) is a failure' do
+    with_judge_dir do
+      r = checker_langcheck(prefix: ->(_path, _argv) { '/venv/elsewhere' }).check('checker:ruby')
+      assert_equal [:fail, :run], [r.verdict, r.phase]
+      assert_includes r.detail, "this host's PATH gives #{ruby_here} (prefix /venv/elsewhere)"
+    end
+  end
+
+  test 'warnings the interpreter prints on stderr are ignored' do
+    with_judge_dir do
+      box = CheckerBoxOnHost.new
+      box.define_singleton_method(:run) do |*, **|
+        ["1\n", "a warning\ncafe-judge-interpreter\t/opt/py/bin/python3.12\t/opt/py\nanother\n", nil, { 'exitcode' => 0 }, false]
+      end
+      r = checker_langcheck(box: box, which: ->(_) { '/opt/py/bin/python3.12' }, prefix: ->(_path, _argv) { '/opt/py' })
+          .check('checker:python')
+      assert_equal [:pass, 'ran /opt/py/bin/python3.12 (prefix /opt/py)'], [r.verdict, r.detail]
+    end
+  end
+
+  test 'with checker_sandbox: false the row runs the script on the host and says so' do
+    with_judge_dir do
+      r = checker_langcheck(host: { checker_sandbox: false }).check('checker:ruby')
+      assert_equal :pass, r.verdict
+      assert_match(/checker_sandbox: false/, r.detail)
+      assert_empty @box.calls
     end
   end
 

@@ -1,6 +1,8 @@
 require 'bigdecimal'
 require 'bigdecimal/util'
 require 'shellwords'
+require 'fileutils'
+require 'pathname'
 require 'logger'
 
 module CafeJudge
@@ -9,47 +11,100 @@ module CafeJudge
   # an Envelope, the bound and the built-in checker programs from a
   # HostConfig, and the files from a Workspace the caller has filled: the
   # testcase's input, answer and output files (its TestcasePaths) and, for
-  # the custom types, the dataset's checker program (checker_file).
+  # the uploaded types, the dataset's checker program (checker_file).
+  #
+  # Where it runs. A checker staff uploaded (UPLOADED_TYPES) runs inside the
+  # isolate sandbox, in the job's own box, which the caller has cleaned after
+  # the run: it sees this testcase's input and answer, the program's output
+  # and its own directory, all read-only; it can write only to the box's own
+  # /box, /tmp and /dev/shm, which go with the box; no other testcase, no
+  # network, no /etc but /etc/alternatives. Its stdout and stderr come back
+  # through isolate's own (a pipe, cut at READ_LIMIT), so no directory of
+  # the host is writable from the box. The built-in comparisons (diff and
+  # the scripts of lib/checker) are the engine's own code and stay on the
+  # host. A host with `checker_sandbox: false` in worker.yml runs uploaded
+  # checkers on the host too, as before (one release only).
   class Checker
-    CUSTOM_TYPES = %w[custom_testlib custom_testlib_raw custom_cafe cms_comparator].freeze
+    UPLOADED_TYPES = %w[custom_cafe custom_testlib custom_testlib_raw cms_comparator].freeze
+    NOT_REGULAR_OUTPUT = 'output is not a regular file'
+
+    # Mount points of the checker box (BoxPaths are the run box's), all read-only.
+    BOX_TESTCASE = Pathname.new('/cj/tc')     # the directory of input/ and the answer file
+    BOX_OUTPUT = Pathname.new('/cj/out')      # the program's output directory
+    BOX_CHECKER = Pathname.new('/cj/checker') # the checker's directory
+    META_FILE = 'check_meta.txt'              # isolate's meta of the checker run, in the case_dir (not mounted)
+    WRITE_CAP_KB = 50_000                     # -f: what the checker may write to a file
+    READ_LIMIT = 256 * 1024                   # bytes of its stdout, and of its stderr, the grader keeps
+    PROCESS_LIMIT = 64                        # processes and threads of the box
+
+    # Options of the checker box: -s, so isolate's stderr is the checker's
+    # alone (no status line; a fatal error of isolate's is in the meta as
+    # XX); a bounded number of processes (a script's interpreter, its
+    # threads); the host's PATH, so `#!/usr/bin/env python3` finds the
+    # interpreter it finds outside, and the host's locale, without which Ruby
+    # reads every file as US-ASCII and a checker that matches a regexp
+    # against UTF-8 output raises (it does not on the host); one BLAS thread,
+    # as the run box of Python (rev 2342); /etc/alternatives where it exists,
+    # for Debian's links of awk and the like (SandboxDetect counts it as
+    # visible); the /dev every box gets (Isolate::PRIVATE_DEV). Then the
+    # host's options for this box (worker.yml `isolate_options: checker:`,
+    # e.g. the mount of an interpreter outside /usr) and the cap on what it
+    # writes. No --share-net: no network.
+    BOX_OPTIONS = (%W[-s --processes=#{PROCESS_LIMIT} -E PATH -E LANG -E LC_ALL -E LC_CTYPE
+                      --env=OPENBLAS_NUM_THREADS=1 --env=OMP_NUM_THREADS=1 -d /etc/alternatives:maybe] +
+                   Isolate::PRIVATE_DEV).freeze
+
+    # The exit of a checker in the box, from isolate's meta, in the shape
+    # process_result reads from a Process::Status (exitstatus and to_s).
+    BoxStatus = Struct.new(:exitstatus, :text) do
+      def to_s = text
+    end
 
     attr_reader :envelope, :host, :workspace
 
     # log: nil or a callable ->(message, severity = Logger::INFO).
-    def initialize(envelope:, host:, workspace:, log: nil)
+    # isolate: the box of the job (a CafeJudge::Isolate, or a test's fake);
+    # without one every checker runs on the host.
+    def initialize(envelope:, host:, workspace:, log: nil, isolate: nil)
       @envelope = envelope
       @host = host
       @workspace = workspace
       @log = log
+      @isolate = isolate
       @prob_checker_file = workspace.checker_file
     end
 
     # Runs the comparison for one testcase (an Envelope::TestcaseInfo, or
     # anything with id and num), bounded by host.checker_timeout. A checker
-    # that runs past the bound is a grader error on this testcase only (`!`).
+    # that runs past the bound is a grader error on this testcase only (`!`),
+    # and so is a sandbox that fails to run it (isolate's XX).
     # Raises RuntimeError when the output or the answer file is missing, and
-    # CafeJudge::Error when a custom type has no checker file.
+    # CafeJudge::Error when an uploaded type has no checker file.
+    # An output that is not a regular file is a wrong answer, given to no checker.
     def check(testcase)
       @testcase = testcase
       paths = @workspace.testcases.fetch(testcase.id)
       evaluation_type = @envelope.dataset.evaluation_type
-      check_for_required_file(evaluation_type, paths)
-
-      cmd = check_command(evaluation_type, paths.input_file, paths.output_file, paths.answer_file)
-
-      # call the compare command (argv, no shell — see check_command)
-      log "#{tag} check cmd: #{cmd.shelljoin}"
-      timeout = @host.checker_timeout
-      out, err, status, timed_out = cmd.empty? ? ['', '', nil, false] : BoundedRun.call(cmd, timeout: timeout)
-
-      result = if timed_out
-        # this testcase only (`!`); the submission's other testcases still run
-        CheckerResult.grader_error(comment: "(cafe-checker) checker timed out after #{timeout} s")
-      else
-        process_result(evaluation_type, out, err, status)
+      result = CheckerResult.wrong(comment: NOT_REGULAR_OUTPUT) unless regular_or_missing?(paths.output_file)
+      result ||= begin
+        check_for_required_file(evaluation_type, paths)
+        in_box?(evaluation_type) ? check_in_box(evaluation_type, paths) : check_on_host(evaluation_type, paths)
       end
       log "#{tag} check result: #{describe(result)}"
       result
+    end
+
+    # Whether the output is a regular file (lstat). A missing file is left to
+    # check_for_required_file (a RuntimeError, as before).
+    def regular_or_missing?(file)
+      File.lstat(file).file?
+    rescue Errno::ENOENT
+      true
+    end
+
+    # Whether this evaluation type's checker runs in the sandbox here.
+    def in_box?(evaluation_type)
+      !@isolate.nil? && @host.checker_sandbox? && UPLOADED_TYPES.include?(evaluation_type)
     end
 
     # Each branch produces the argv (an Array of Strings, run WITHOUT a shell)
@@ -60,7 +115,11 @@ module CafeJudge
     # argv, not a command string: the custom checker keeps its uploaded
     # filename on the judge host, and a name like "checker (1)" inside a shell
     # string was parsed by the shell and failed every testcase (issue #49).
-    def check_command(evaluation_type, input_file, output_file, ans_file)
+    #
+    # The files are host paths, or the in-box paths of check_in_box; checker
+    # is the uploaded program's path in the same terms. In the box the argv
+    # reaches isolate's command line quoted (shelljoin), one element each.
+    def check_command(evaluation_type, input_file, output_file, ans_file, checker: @prob_checker_file)
       input_file, output_file, ans_file = [input_file, output_file, ans_file].map(&:to_s)
       case evaluation_type
       when 'default'
@@ -85,18 +144,18 @@ module CafeJudge
         # — the order is NOT what CMS itself passes (see 'cms_comparator').
         # Every deployed problem on these types was written to this order
         # (verified 2026-08-29/30, doc/decisions.md) — do NOT change.
-        return [@prob_checker_file.to_s, input_file, output_file, ans_file]
+        return [checker.to_s, input_file, output_file, ans_file]
       when 'cms_comparator'
         # User's checker, CMS-native argv order (input, CORRECT, USER) — this is
         # what CMS itself invokes (cms/grading/steps/trusted.py), swapped from
         # custom_testlib's order. Same result protocol as custom_testlib: exit 0,
         # score on stdout, comment on stderr (see process_result_cms).
-        return [@prob_checker_file.to_s, input_file, ans_file, output_file]
+        return [checker.to_s, input_file, ans_file, output_file]
       when 'custom_cafe'
         # User's checker. Receives <lang> <tc_num> <in> <out> <ans> 10.
         # Output is two lines: line1 CORRECT/INCORRECT/COMMENT:, line2 score
         # (note: score is divided by 10 in process_result_cafe).
-        return [@prob_checker_file.to_s, @envelope.language.name, @testcase.num.to_s, input_file, output_file, ans_file, '10']
+        return [checker.to_s, @envelope.language.name, @testcase.num.to_s, input_file, output_file, ans_file, '10']
       when 'no_check'
         # Reachable here but NOT in the Dataset#evaluation_type enum — see doc.
         return []
@@ -136,7 +195,13 @@ module CafeJudge
       end
     end
 
+    # out and err are the checker's stdout and stderr. A byte sequence that
+    # is not valid in their encoding becomes U+FFFD (String#scrub) before
+    # any parsing, so such output is read like any other; valid output is
+    # unchanged.
     def process_result(evaluation_type, out, err, status)
+      out = out.to_s.scrub
+      err = err.to_s.scrub
       case evaluation_type
       when 'default', 'exact', 'relative'
         # these standard check return 0 when correct
@@ -172,13 +237,102 @@ module CafeJudge
     def check_for_required_file(evaluation_type, paths)
       raise "Output file [#{paths.output_file.cleanpath}] does not exists" unless paths.output_file.exist?
       raise "Answer file [#{paths.answer_file.cleanpath}] does not exists" unless paths.answer_file.exist?
-      if CUSTOM_TYPES.include?(evaluation_type) &&
+      if UPLOADED_TYPES.include?(evaluation_type) &&
           (@prob_checker_file.nil? || @prob_checker_file.exist? == false)
         raise CafeJudge::Error, "Checker file does not exists"
       end
     end
 
     private
+
+    # The checker on the judge host, as every checker ran before the sandbox:
+    # the argv with host paths, bounded by BoundedRun.
+    def check_on_host(evaluation_type, paths)
+      cmd = check_command(evaluation_type, paths.input_file, paths.output_file, paths.answer_file)
+
+      # call the compare command (argv, no shell — see check_command)
+      log "#{tag} check cmd: #{cmd.shelljoin}"
+      out, err, status, timed_out = cmd.empty? ? ['', '', nil, false] : BoundedRun.call(cmd, timeout: @host.checker_timeout)
+      return timed_out_result if timed_out
+
+      process_result(evaluation_type, out, err, status)
+    end
+
+    # The uploaded checker in the job's box: today's argv with in-box paths,
+    # its stdout and stderr through isolate's, the verdict from those and
+    # isolate's meta. Sets the box up and cleans it.
+    def check_in_box(evaluation_type, paths)
+      testcase_dir = paths.answer_file.dirname.cleanpath
+      meta_file = (paths.case_dir || paths.output_dir.dirname).cleanpath + META_FILE
+      cmd = check_command(evaluation_type,
+                          in_box(paths.input_file, testcase_dir, BOX_TESTCASE),
+                          in_box(paths.output_file, paths.output_dir, BOX_OUTPUT),
+                          in_box(paths.answer_file, testcase_dir, BOX_TESTCASE),
+                          checker: BOX_CHECKER + @prob_checker_file.basename)
+      log "#{tag} check cmd in the sandbox: #{cmd.shelljoin}"
+      timeout = @host.checker_timeout
+      FileUtils.rm_f(meta_file)
+
+      @isolate.setup(false)
+      begin
+        out, err, _status, meta, timed_out =
+          @isolate.run(cmd.shelljoin,
+                       input: { "#{BOX_TESTCASE}": testcase_dir, "#{BOX_OUTPUT}": paths.output_dir.cleanpath,
+                                "#{BOX_CHECKER}": @prob_checker_file.dirname.cleanpath },
+                       output: {}, isolate_args: box_isolate_args, meta: meta_file,
+                       time_limit: timeout, cpu_kill: timeout, wall_limit: timeout,
+                       mem_limit: @host.checker_memory_mb, cg: false, bound: timeout + 10, max_output: READ_LIMIT)
+      ensure
+        @isolate.cleanup(false)
+      end
+      box_result(evaluation_type, meta || {}, timed_out, out.to_s, err.to_s)
+    end
+
+    # BOX_OPTIONS, the host's own, the cap on what the checker writes
+    def box_isolate_args
+      args = BOX_OPTIONS.dup
+      host_options = @host.isolate_options_for('checker')
+      args << host_options unless Text.blank_string?(host_options)
+      args + ["-f #{WRITE_CAP_KB}"]
+    end
+
+    # isolate's meta decides: TO (the box's limit) or the outer bound is
+    # today's timeout; XX, or no meta at all, is the sandbox's failure, on
+    # this testcase only; anything else is the checker's own exit, with its
+    # stdout and stderr (isolate's, under -s).
+    def box_result(evaluation_type, meta, timed_out, out, err)
+      status = meta['status'].to_s
+      return timed_out_result if timed_out || status == 'TO'
+      if status == 'XX' || meta.empty?
+        message = meta['message'] || err.lines.map(&:strip).reject(&:empty?).first || 'isolate wrote no meta file'
+        return CheckerResult.grader_error(comment: "(cafe-checker) sandbox failed: #{message}")
+      end
+
+      process_result(evaluation_type, out, err, box_status(meta))
+    end
+
+    def box_status(meta)
+      if meta['exitcode']
+        BoxStatus.new(meta['exitcode'].to_i, "exit #{meta['exitcode'].to_i}")
+      elsif meta['exitsig']
+        BoxStatus.new(nil, "signal #{meta['exitsig'].to_i}")
+      else
+        BoxStatus.new(nil, "#{meta['status']} #{meta['message']}".strip)
+      end
+    end
+
+    # this testcase only (`!`); the submission's other testcases still run
+    def timed_out_result
+      CheckerResult.grader_error(comment: "(cafe-checker) checker timed out after #{@host.checker_timeout} s")
+    end
+
+    # path (on the host, inside host_dir) as the box sees it under box_dir
+    def in_box(path, host_dir, box_dir)
+      relative = path.cleanpath.relative_path_from(host_dir.cleanpath)
+      raise ArgumentError, "#{path} is not inside #{host_dir}, which the checker box mounts" if relative.to_s.start_with?('..')
+
+      box_dir + relative
+    end
 
     def tag = "Sub ##{@envelope.submission.id} Testcase: #{@testcase.id}"
 

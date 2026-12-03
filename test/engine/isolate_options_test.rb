@@ -39,10 +39,10 @@ class IsolateOptionsTest < ActiveSupport::TestCase
 
   test 'digital gets its /my_lib mount exactly once, as before the host config split' do
     jar = Rails.configuration.worker[:compiler][:digital]
-    expected = "-p -d /etc -d /tmp:rw -d /my_lib=#{Pathname.new(jar).dirname}"
+    expected = "-p -d /etc --dir=/tmp:tmp -d /my_lib=#{Pathname.new(jar).dirname}"
     assert_equal expected, @judge.isolate_options_by_lang('digital')
     @worker_conf[:isolate_options] = { digital: '-d /my_lib=/x' }
-    assert_equal '-p -d /etc -d /tmp:rw -d /my_lib=/x', @judge.isolate_options_by_lang('digital')
+    assert_equal '-p -d /etc --dir=/tmp:tmp -d /my_lib=/x', @judge.isolate_options_by_lang('digital')
     @worker_conf[:isolate_options] = { digital: '-d /etc/foo' }
     assert_equal "#{expected} -d /etc/foo", @judge.isolate_options_by_lang('digital')
   end

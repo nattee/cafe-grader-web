@@ -24,9 +24,9 @@ class CafeJudge::Compiler::Java < CafeJudge::Compiler
 
   def build_compile_command(source, bin)
     cmd = [
-      "#{@host.compiler(:javac)}",
+      q(@host.compiler(:javac)),
       "-encoding utf8",
-      CafeJudge::BoxPaths::SOURCE + "#{@classname}.java",
+      q(CafeJudge::BoxPaths::SOURCE + "#{@classname}.java"),
       "-d #{CafeJudge::BoxPaths::BIN}",
     ]
     return cmd.join ' '
@@ -35,6 +35,6 @@ class CafeJudge::Compiler::Java < CafeJudge::Compiler
   # build a script that runs the java file
   def post_compile
     bin_text = "#!/bin/sh\njava -cp #{CafeJudge::BoxPaths::BIN} #{@classname}"
-    File.write(@exec_file, bin_text)
+    write_compiled(@exec_file, bin_text)
   end
 end

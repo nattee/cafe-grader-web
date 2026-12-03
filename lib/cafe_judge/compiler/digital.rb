@@ -17,9 +17,9 @@ class CafeJudge::Compiler::Digital < CafeJudge::Compiler
       "CLI test " +
       "-circ #{CafeJudge::BoxPaths::BIN}/#{SUBMIT_DIGITAL_FILENAME} " +
       "-tests #{CafeJudge::BoxPaths::INPUT_FILE}\n"
-    File.write(@exec_file, bin_text)
+    write_compiled(@exec_file, bin_text)
 
     # the submitted file
-    FileUtils.cp(@source_file, @workspace.compile_dir + SUBMIT_DIGITAL_FILENAME)
+    write_compiled(@workspace.compile_dir + SUBMIT_DIGITAL_FILENAME, File.binread(@source_file), File.stat(@source_file).mode & 0o7777)
   end
 end

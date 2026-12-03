@@ -96,7 +96,7 @@ class CafeJudgeCompilerTest < ActiveSupport::TestCase
     call = @isolate.runs.first
     assert_equal "#{@bin}/g++ -o /mybin/a.out -iquote /source -iquote /source_manager -DEVAL -std=gnu++17 -O2 -pipe -s -static " \
                  '/source/main.cpp', call.prog
-    assert_equal %w[-p -E PATH], call.isolate_args
+    assert_equal %w[-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp], call.isolate_args
     assert_equal [10, 10.2, 21, 1024, false], [call.time_limit, call.cpu_kill, call.wall_limit, call.mem_limit, call.cg]
     assert_equal({ '/mybin': @workspace.compile_dir }, call.output)
     assert_equal({ '/source': @workspace.source_dir, '/source_manager': @workspace.manager_dir }, call.input)
@@ -111,7 +111,8 @@ class CafeJudgeCompilerTest < ActiveSupport::TestCase
     c = compiler_for('java', source: 'public class A {}', host: host(compilers: { javac: 'javac' },
                                                                       isolate_options: { java: '-d /etc/java-21-openjdk' }))
     c.compile
-    assert_equal ['-p', '-E', 'PATH', '-p -d /etc/alternatives', '-d /etc/java-21-openjdk'], @isolate.runs.first.isolate_args
+    assert_equal ['-p', '-E', 'PATH', '--dir=/dev=', '--dir=/dev:dev:norec', '--dir=/dev/shm:tmp', '-p -d /etc/alternatives', '-d /etc/java-21-openjdk'],
+                 @isolate.runs.first.isolate_args
     assert_equal "#{@bin}/javac -encoding utf8 /source/A.java -d /mybin", @isolate.runs.first.prog
     assert @isolate.runs.first.cg
     assert_equal 'public class A {}', File.read(@workspace.source_dir + 'A.java')
@@ -121,7 +122,7 @@ class CafeJudgeCompilerTest < ActiveSupport::TestCase
   test 'pascal: the host compiler option is on the command line' do
     compiler_for('pas', host: host(compilers: { pas: 'fpc' }, compiler_options: { pas: '-Fu/units/*' })).compile
     assert_equal "#{@bin}/fpc -O1 -XS -dCONTEST -Fu/units/* -o/mybin/submission /source/main.pas", @isolate.runs.first.prog
-    assert_equal ['-p', '-E', 'PATH', '-d /etc/alternatives'], @isolate.runs.first.isolate_args
+    assert_equal ['-p', '-E', 'PATH', '--dir=/dev=', '--dir=/dev:dev:norec', '--dir=/dev/shm:tmp', '-d /etc/alternatives'], @isolate.runs.first.isolate_args
   end
 
   test 'go compiles with 30 s' do
@@ -221,5 +222,128 @@ class CafeJudgeCompilerTest < ActiveSupport::TestCase
       assert_not_equal CafeJudge::Compiler::Blank, klass, lang
     end
     assert_equal [CafeJudge::Compiler::Blank] * 2, %w[archive text].map { |lang| CafeJudge::Compiler.for(lang) }
+  end
+
+  # ---- file names on the compile command line ----
+
+  # Characters a shell gives a meaning to; none is rejected at envelope build.
+  SHELL_CHARACTERS = %w[$ ` " ' ; & | ( ) * ? [ ] < > \\ ~ # ! { } = %].join
+
+  # A stand-in for every compiler: prints the arguments it got, NUL-separated.
+  def printing_compilers(keys)
+    printer = @bin + 'print args'
+    File.write(printer, "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\0' \"$a\"; done\n")
+    File.chmod(0o755, printer)
+    CafeJudge::HostConfig.from_hash({ compiler: keys.to_h { |key| [key, printer.to_s] }, isolate_path: '/usr/local/bin/isolate' },
+                                    builtin_checker_dir: '/c')
+  end
+
+  # The command line through a real shell; [argv, stderr]
+  def through_shell(line)
+    out, err, status = Open3.capture3('/bin/sh', '-c', line, chdir: @dir.to_s)
+    assert status.success?, err
+    [out.split("\0"), err]
+  end
+
+  def odd_envelope(lang, exec, ext, with_managers: false)
+    name = "n #{SHELL_CHARACTERS} x.#{ext}"
+    CafeJudge::Envelope.new(
+      'protocol' => 1, 'job' => { 'kind' => 'grade', 'requires' => [] },
+      'submission' => { 'id' => 42, 'language' => lang, 'source' => { 'inline' => '', 'filename' => name } },
+      'language' => { 'name' => lang, 'pretty_name' => lang, 'exec_filename' => exec, 'need_cg' => false,
+                      'isolate_options' => '', 'compile_timeout_s' => 10, 'compile_wall_s' => 21 },
+      'dataset' => { 'id' => 5, 'problem_id' => 7, 'problem_name' => 'demo', 'time_limit' => 1.0, 'cpu_kill_s' => 1.2,
+                     'wall_limit_s' => 3.0, 'memory_limit' => 256, 'network_access' => false,
+                     'evaluation_type' => 'default', 'score_type' => 'sum',
+                     'compilation_type' => with_managers ? 'with_managers' : 'self_contained',
+                     'main_filename' => with_managers ? "m #{SHELL_CHARACTERS}.#{ext}" : nil, 'initializer_filename' => nil,
+                     'testcases' => [] })
+  end
+
+  ODD = { 'cpp' => [:cpp, 'a.out', 'cpp'], 'c' => [:c, 'submission', 'c'], 'go' => [:go, 'submission', 'go'],
+          'haskell' => [:haskell, 'submission', 'hs'], 'pas' => [:pas, 'submission', 'pas'], 'php' => [:php, 'submission', 'php'],
+          'rust' => [:rust, 'submission', 'rs'], 'ruby' => [:ruby, 'submission', 'rb'] }.freeze
+
+  test 'every file name on a compile command line reaches the compiler as one argument, and nothing else runs' do
+    ODD.each do |lang, (key, exec, ext)|
+      envelope = odd_envelope(lang, exec, ext)
+      c = CafeJudge::Compiler.for(lang).new(envelope: envelope, host: printing_compilers([key]), workspace: @workspace, box_id: 7,
+                                            isolate: FakeIsolate.new)
+      source = "/source/#{envelope.submission.source_filename}"
+      argv, err = through_shell(c.build_compile_command(CafeJudge::BoxPaths::SOURCE + envelope.submission.source_filename,
+                                                        CafeJudge::BoxPaths::BIN + exec))
+      assert_includes argv, source, lang
+      assert_equal '', err, lang
+    end
+    assert_equal %w[bin compile compile_result source source_manager], Dir.children(@dir).sort, 'nothing else was created'
+  end
+
+  test 'cpp with managers: the main file and every manager file are one argument each' do
+    envelope = odd_envelope('cpp', 'a.out', 'cpp', with_managers: true)
+    File.write(@workspace.manager_dir + "k #{SHELL_CHARACTERS}.cpp", '')
+    c = CafeJudge::Compiler.for('cpp').new(envelope: envelope, host: printing_compilers([:cpp]), workspace: @workspace, box_id: 7,
+                                           isolate: FakeIsolate.new)
+    argv, = through_shell(c.build_compile_command(CafeJudge::BoxPaths::SOURCE_MANAGER + envelope.dataset.main_filename,
+                                                  CafeJudge::BoxPaths::BIN + 'a.out'))
+    assert_equal ["/source_manager/#{envelope.dataset.main_filename}", "/source_manager/k #{SHELL_CHARACTERS}.cpp"], argv.last(2)
+  end
+
+  test 'python: the file names are Python strings inside one shell word' do
+    envelope = odd_envelope('python', 'cafe_code.py', 'py')
+    c = CafeJudge::Compiler.for('python').new(envelope: envelope, host: printing_compilers([:python]), workspace: @workspace,
+                                              box_id: 7, isolate: FakeIsolate.new)
+    source = CafeJudge::BoxPaths::SOURCE + envelope.submission.source_filename
+    argv, = through_shell(c.build_compile_command(source, CafeJudge::BoxPaths::BIN + 'cafe_code.py'))
+    assert_equal '-c', argv[0]
+    assert_equal 2, argv.size
+    python = %w[/usr/bin/python3 /bin/python3].find { |p| File.executable?(p) }
+    skip 'no python3 to read the Python string literals back' unless python
+    literals, = Open3.capture2(python, '-c', "import ast, sys\nc = ast.parse(sys.argv[1]).body[1].value\n" \
+                                             "print('\\0'.join(a.value for a in c.args), end='')", argv[1])
+    assert_equal [source.to_s, '/mybin/cafe_code.pyc'], literals.split("\0")
+  end
+
+  # ---- writing into the compile directory ----
+
+  test 'write_compiled replaces a link, a fifo or a directory at its path and never writes through a link' do
+    c = compiler_for('ruby', host: host(compilers: { ruby: 'ruby' }))
+    scratch = @dir + 'scratch.txt'
+    File.write(scratch, "scratch\n")
+    target = @workspace.compile_dir + 'submission'
+    [-> { File.symlink(scratch, target) }, -> { File.mkfifo(target) }, -> { (target + 'inner').mkpath }].each_with_index do |plant, i|
+      plant.call
+      c.write_compiled(target, "script #{i}\n")
+      assert_equal ["script #{i}\n", true], [File.read(target), File.lstat(target).file?], i
+      FileUtils.rm_f(target)
+    end
+    assert_equal "scratch\n", File.read(scratch)
+  end
+
+  test 'copy_into_compile_dir writes a new file of the same name and mode' do
+    c = compiler_for('ruby', host: host(compilers: { ruby: 'ruby' }))
+    src = @workspace.manager_dir + 'helper.py'
+    File.write(src, "x = 1\n")
+    File.chmod(0o640, src)
+    File.symlink(@dir + 'elsewhere', @workspace.compile_dir + 'helper.py')
+    c.copy_into_compile_dir(src)
+    copy = @workspace.compile_dir + 'helper.py'
+    assert_equal ["x = 1\n", true, 0o640], [File.read(copy), File.lstat(copy).file?, File.stat(copy).mode & 0o777]
+    assert_not File.exist?(@dir + 'elsewhere')
+  end
+
+  test 'after the box only regular files and directories stay in the compile directory, at any depth' do
+    scratch = @dir + 'scratch.txt'
+    File.write(scratch, "scratch\n")
+    leave = lambda do |_prog, output|
+      mybin = Pathname.new(output.values.first.to_s)
+      File.write(mybin + 'a.out', 'BINARY')
+      (mybin + 'sub').mkpath
+      File.symlink(scratch, mybin + 'sub/linked')
+      File.mkfifo(mybin + 'fifo')
+      ['compiled', '', nil, { 'exitcode' => 0 }]
+    end
+    compiler_for('cpp', host: host(compilers: { cpp: 'g++' }), isolate: FakeIsolate.new(&leave)).compile
+    assert_equal %w[a.out sub], Dir.glob('**/*', base: @workspace.compile_dir.to_s).sort
+    assert_equal "scratch\n", File.read(scratch)
   end
 end

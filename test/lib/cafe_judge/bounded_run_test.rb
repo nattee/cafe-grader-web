@@ -38,4 +38,24 @@ class CafeJudgeBoundedRunTest < ActiveSupport::TestCase
     assert_operator now - started, :<, 5
     assert status
   end
+
+  test 'max_bytes keeps that much of each stream, reads the rest, and drops a character cut in two' do
+    out, err, status, timed_out = CafeJudge::BoundedRun.call(
+      ['sh', '-c', "printf 'ab\\342\\202\\254cd'; head -c 300000 /dev/zero | tr '\\0' e >&2"], timeout: 5, max_bytes: 4
+    )
+    assert_equal ['ab', Encoding::UTF_8, 'eeee', 0, false], [out, out.encoding, err, status.exitstatus, timed_out]
+    out, = CafeJudge::BoundedRun.call(['printf', 'abc'], timeout: 5, max_bytes: 10)
+    assert_equal ['abc', Encoding::UTF_8], [out, out.encoding]
+  end
+
+  test 'at the limit only a character cut in two is dropped, other bytes stay as they were' do
+    cut = ->(bytes) { CafeJudge::BoundedRun.without_cut_character(bytes.b.force_encoding(Encoding::UTF_8)).b }
+    euro = "\u20AC".b # 3 bytes
+    assert_equal 'ab'.b, cut.call("ab#{euro[0, 2]}")
+    assert_equal 'ab'.b, cut.call("ab#{euro[0, 1]}")
+    assert_equal "ab#{euro}".b, cut.call("ab#{euro}"), 'a whole character stays'
+    assert_equal "\xFFab".b, cut.call("\xFFab"), 'an invalid byte before the end stays'
+    assert_equal "a\xFF".b, cut.call("a\xFF"), 'a byte that starts no character is not a cut one'
+    assert_equal 'a'.b, cut.call("a#{"\u{1F600}".b[0, 3]}"), 'four-byte character cut after three'
+  end
 end

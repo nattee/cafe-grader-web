@@ -83,6 +83,7 @@ class CompilePinTest < ActiveSupport::TestCase
     @sub = submissions(:add1_by_admin)
     @dataset = datasets(:ds_add)
     @uploads = []
+    @collected = []
     @prepared = []
   end
 
@@ -133,11 +134,12 @@ class CompilePinTest < ActiveSupport::TestCase
     ->(_prog, _kw) { [out, err, nil, {'exitcode' => 1, 'status' => 'RE', 'message' => 'Exited with error status 1'}] }
   end
 
-  def compile!(on_run: ok, managers: {}, pg_config: nil, chain_id: nil, upload: nil, dataset: @dataset)
+  def compile!(on_run: ok, managers: {}, pg_config: nil, chain_id: nil, upload: nil, dataset: @dataset, before_collect: nil)
     @fake = FakeIsolate.new(CafeJudge::Isolate.new(path: ISOLATE, box_id: BOX), on_run)
     fake = @fake
     prepared = @prepared
     uploads = @uploads
+    collected = @collected
     compiler = Compiler.get_compiler(@sub).new('test-worker', BOX)
     compiler.define_singleton_method(:prepare_worker_dataset) do |ds, type|
       prepared << type
@@ -146,7 +148,9 @@ class CompilePinTest < ActiveSupport::TestCase
       File.write(@prob_config_file, pg_config) if pg_config
     end
     compiler.define_singleton_method(:upload_compiled_files) do
+      before_collect&.call(@compile_path)
       uploads << Dir.children(@compile_path).sort
+      collected << compiled_files.map { |f| File.basename(f.path).tap { f.close } }.sort
       upload&.call
     end
     CafeJudge::Isolate.stub(:new, ->(path:, box_id:, log: nil) { fake.attach(path, box_id) }) do
@@ -188,7 +192,7 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_compiled(result)
     assert_equal [[:setup, false],
                   "#{ISOLATE} --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 -m 1048576 " \
-                  '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager -p -E PATH -- ' \
+                  '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager -p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -- ' \
                   'BIN/g++ -o /mybin/a.out -iquote /source -iquote /source_manager -DEVAL -std=gnu++17 -O2 -pipe -s -static /source/submission.cpp',
                   chmod_run, [:cleanup, false]], calls
     assert_equal({'submission.cpp' => "int main() { return 0; }\n"}, tree("#{sub_dir}/source"))
@@ -214,7 +218,7 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_compiled(result)
     assert_equal [[:setup, false],
                   "#{ISOLATE} --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 -m 1048576 " \
-                  '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager -p -E PATH -- ' \
+                  '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager -p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -- ' \
                   'BIN/gcc -o /mybin/submission -iquote /source -iquote /source_manager -DEVAL -std=gnu17 -O2 -pipe -s -static /source/submission.c',
                   chmod_run, [:cleanup, false]], calls
     assert_equal({'submission.c' => "int main(void) { return 0; }\n"}, tree("#{sub_dir}/source"))
@@ -228,7 +232,7 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_equal [[:setup, true],
                   "#{ISOLATE} --cg --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 --cg-mem 1048576 " \
                   '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager ' \
-                  '-p -E PATH -p -d /venv -E HOME -d /etc/alternatives --env=OPENBLAS_NUM_THREADS=1 --env=OMP_NUM_THREADS=1 -- ' \
+                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -p -d /venv -E HOME -d /etc/alternatives --env=OPENBLAS_NUM_THREADS=1 --env=OMP_NUM_THREADS=1 -- ' \
                   "BIN/python3 -c \"import py_compile; py_compile.compile('/source/submission.py','/mybin/cafe_code.pyc')\"",
                   chmod_run, [:cleanup, true]], calls
     assert_equal({'submission.py' => "print(int(input()) + 1)\n"}, tree("#{sub_dir}/source"))
@@ -257,13 +261,82 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_equal({}, tree("#{sub_dir}/compile"))
   end
 
+  # ---- what the compile leaves is a regular file or it is not used ----
+
+  # A compiler run that leaves, beside its program, a link to a scratch
+  # file outside the compile directory and a fifo.
+  def leaves_special_entries(program)
+    lambda do |_prog, kw|
+      mybin = kw[:output].values.first.to_s
+      File.write(File.join(mybin, program), 'BINARY')
+      File.symlink(@scratch, File.join(mybin, 'linked'))
+      File.mkfifo(File.join(mybin, 'fifo'))
+      [+'compiled', '', nil, {'exitcode' => 0, 'time' => BigDecimal('0.5')}]
+    end
+  end
+
+  def scratch!
+    @scratch = File.join(@dir, 'scratch.txt')
+    File.write(@scratch, "scratch\n")
+  end
+
+  test 'only regular files are kept from the compile directory and collected for the upload' do
+    scratch!
+    use('c', "int main(void) { return 0; }\n")
+    assert_compiled(compile!(on_run: leaves_special_entries('submission')))
+    assert_equal [['submission']], @uploads, 'the link and the fifo are gone before the upload'
+    assert_equal [['submission']], @collected
+    assert_equal "scratch\n", File.read(@scratch)
+  end
+
+  test 'a run script is written as a new file, whatever the box left at its name' do
+    scratch!
+    use('ruby', "puts gets.to_i + 1\n")
+    plant = lambda do |_prog, kw|
+      File.symlink(@scratch, File.join(kw[:output].values.first.to_s, 'submission'))
+      [+'compiled', '', nil, {'exitcode' => 0}]
+    end
+    assert_compiled(compile!(on_run: plant))
+    assert_equal({'submission' => "#!BIN/ruby\nputs gets.to_i + 1\n"}, tree("#{sub_dir}/compile"))
+    assert File.lstat("#{sub_dir}/compile/submission").file?
+    assert_equal "scratch\n", File.read(@scratch)
+  end
+
+  test 'only regular files are collected for the upload: a directory, or a link made after the check, is not' do
+    scratch!
+    use('c', "int main(void) { return 0; }\n")
+    plant = ->(compile_path) { File.symlink(@scratch, File.join(compile_path, 'late')) }
+    assert_compiled(compile!(on_run: lambda { |_prog, kw|
+      mybin = kw[:output].values.first.to_s
+      File.write(File.join(mybin, 'submission'), 'BINARY')
+      FileUtils.mkdir_p(File.join(mybin, 'subdir'))
+      [+'compiled', '', nil, {'exitcode' => 0}]
+    }, before_collect: plant))
+    assert_equal [%w[late subdir submission]], @uploads
+    assert_equal [['submission']], @collected
+  end
+
+  test 'the compile directory is emptied before the compile' do
+    use('c', "int main(void) { return 0; }\n")
+    FileUtils.mkdir_p("#{sub_dir}/compile/old")
+    File.write("#{sub_dir}/compile/stale", 'old')
+    seen = nil
+    plain = ok(produces: ['submission'])
+    assert_compiled(compile!(on_run: lambda { |prog, kw|
+      seen = Dir.children(kw[:output].values.first.to_s)
+      plain.call(prog, kw)
+    }))
+    assert_equal [], seen
+    assert_equal [['submission']], @uploads
+  end
+
   test 'ruby' do
     use('ruby', "puts gets.to_i + 1\n")
     result = compile!
     assert_compiled(result)
     assert_equal [[:setup, false],
                   "#{ISOLATE} --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 -m 1048576 " \
-                  '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager -p -E PATH -- ' \
+                  '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager -p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -- ' \
                   'BIN/ruby -c "/source/submission.rb"',
                   chmod_run, [:cleanup, false]], calls
     assert_equal({'submission' => "#!BIN/ruby\nputs gets.to_i + 1\n"}, tree("#{sub_dir}/compile"))
@@ -277,7 +350,7 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_equal [[:setup, true],
                   "#{ISOLATE} --cg --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 --cg-mem 1048576 " \
                   '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager ' \
-                  '-p -E PATH -p -d /etc/alternatives -d /etc/java-21-openjdk -- ' \
+                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -p -d /etc/alternatives -d /etc/java-21-openjdk -- ' \
                   'BIN/javac -encoding utf8 /source/Main.java -d /mybin',
                   chmod_run, [:cleanup, true]], calls
     assert_equal({'Main.java' => "public class Main {\n\n  public static void main(String[] args) {}\n\n}\n",
@@ -306,7 +379,7 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_equal [[:setup, true],
                   "#{ISOLATE} --cg --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 --cg-mem 1048576 " \
                   '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager ' \
-                  '-p -E PATH -p -d /etc -d /tmp:rw -d /my_lib=BIN -- /usr/bin/echo ',
+                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -p -d /etc --dir=/tmp:tmp -d /my_lib=BIN -- /usr/bin/echo ',
                   chmod_run, [:cleanup, true]], calls
     assert_equal '/usr/bin/echo ', calls[1].split(' -- ', 2).last
     assert_equal({'run.sh' => "#!/bin/sh\njava -cp /my_lib/Digital.jar CLI test -circ /mybin/submitted.dig -tests /input/input.txt\n",
@@ -322,7 +395,7 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_equal [[:setup, false],
                   "#{ISOLATE} --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 -m 1048576 " \
                   '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager ' \
-                  '-p -E PATH -p -d /var/lib/ghc -d /tmp:rw -- ' \
+                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -p -d /var/lib/ghc --dir=/tmp:tmp -- ' \
                   'BIN/ghc -odir /mybin -outputdir /mybin -o /mybin/submission /source/submission.hs',
                   chmod_run, [:cleanup, false]], calls
     assert_equal [['submission']], @uploads
@@ -335,7 +408,7 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_equal [[:setup, false],
                   "#{ISOLATE} --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 -m 1048576 " \
                   '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager ' \
-                  '-p -E PATH -d /etc/alternatives -- BIN/php -l /source/submission.php',
+                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -d /etc/alternatives -- BIN/php -l /source/submission.php',
                   chmod_run, [:cleanup, false]], calls
     assert_equal({'submission' => "#!BIN/php\n<?php echo 1;\n"}, tree("#{sub_dir}/compile"))
     assert_equal [['submission']], @uploads
@@ -354,7 +427,7 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_equal [[:setup, false],
                   "#{ISOLATE} --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 -m 1048576 " \
                   '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager ' \
-                  '-p -E PATH -d /etc/alternatives -- BIN/fpc -O1 -XS -dCONTEST -Fu/units/* -o/mybin/submission /source/submission.pas',
+                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -d /etc/alternatives -- BIN/fpc -O1 -XS -dCONTEST -Fu/units/* -o/mybin/submission /source/submission.pas',
                   chmod_run, [:cleanup, false]], calls
     @conf[:compiler_options] = {}
     compile!(on_run: ok(produces: ['submission']))
@@ -368,7 +441,7 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_equal [[:setup, false],
                   "#{ISOLATE} --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 -m 1048576 " \
                   '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager ' \
-                  '-p -E PATH -p -d /etc/alternatives -- BIN/rustc -o /mybin/submission -O /source/submission.rs',
+                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -p -d /etc/alternatives -- BIN/rustc -o /mybin/submission -O /source/submission.rs',
                   chmod_run, [:cleanup, false]], calls
   end
 
@@ -379,7 +452,7 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_equal [[:setup, true],
                   "#{ISOLATE} --cg --run -b 99 --meta=SUB/compile_result/compile_meta -t 30 -x 30.2 -w 61 --cg-mem 1048576 " \
                   '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager ' \
-                  '-p -E PATH -p -d /gocache:tmp --env=GOCACHE=/gocache --open-files=1024 -- ' \
+                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -p -d /gocache:tmp --env=GOCACHE=/gocache --open-files=1024 -- ' \
                   'BIN/go build -o /mybin/submission /source/submission.go',
                   chmod_run, [:cleanup, true]], calls
   end
@@ -393,7 +466,7 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_equal [[:setup, false],
                   "#{ISOLATE} --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 -m 1048576 " \
                   '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager ' \
-                  '-p -E PATH -p --share-net -- /usr/bin/echo ',
+                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -p --share-net -- /usr/bin/echo ',
                   chmod_run, [:cleanup, false]], calls
     assert_equal({'explain.sql' => "\\set ON_ERROR_STOP\nEXPLAIN SELECT name FROM emp;", 'submission.sql' => 'SELECT name FROM emp;'},
                  tree("#{sub_dir}/source"))
@@ -441,7 +514,7 @@ class CompilePinTest < ActiveSupport::TestCase
       ext = LANGS[lang][1]
       assert_equal [[:setup, false],
                     "#{ISOLATE} --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 -m 1048576 " \
-                    '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager -p -E PATH -- /usr/bin/echo ',
+                    '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager -p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -- /usr/bin/echo ',
                     chmod_run, [:cleanup, false]], calls
       assert_equal({"submission.#{ext}" => "some text\n"}, tree("#{sub_dir}/source"))
       assert_equal [[]], @uploads

@@ -20,12 +20,12 @@ class CafeJudge::Compiler::C < CafeJudge::Compiler
     end
 
     cmd = [
-      "#{@host.compiler(:c)}",
-      "-o #{bin}",
+      q(@host.compiler(:c)),
+      "-o #{q(bin)}",
       "-iquote #{CafeJudge::BoxPaths::SOURCE}",
       "-iquote #{CafeJudge::BoxPaths::SOURCE_MANAGER}",
       "-DEVAL -std=gnu17 -O2 -pipe -s -static",
-      sources.join(' ')
+      sources.map { |file| q(file) }.join(' ')
     ]
     return cmd.join ' '
   end

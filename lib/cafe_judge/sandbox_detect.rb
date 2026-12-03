@@ -1,4 +1,5 @@
 require 'pathname'
+require 'etc'
 
 # Works out the options that depend on this HOST rather than on the language
 # — extra isolate options (worker.yml `isolate_options:`) and extra compiler
@@ -22,6 +23,18 @@ require 'pathname'
 # it fpc stops with "Can't find unit system used by Program". The unit
 # directory is passed as an -Fu flag instead; it depends on the fpc version,
 # the CPU and the distribution's library layout.
+#
+# Uploaded checkers (isolate options of the pseudo-language `checker`). They
+# run in a box of their own, and a script among them names its interpreter
+# as `#!/usr/bin/env ruby` or `python3`, found through the grader's PATH. An
+# interpreter installed outside what the box sees (a Ruby under /opt, a
+# Python virtualenv) is mounted there: its installation directory, the
+# parent of its bin/. Never a directory that is or holds a home directory,
+# the Rails root or the judge directory: those are reported (refused)
+# instead. The line is the operator's too (an extra mount, an environment
+# variable): detection only adds a mount it lacks, never removes or rewrites
+# one (SHARED). Dataset initializers get the same line once they run in a
+# box of their own (`initializer`, added to UPLOADED_BOXES then).
 module CafeJudge
   class SandboxDetect
     # What a sandbox sees without any host option: isolate's default rules plus
@@ -31,6 +44,35 @@ module CafeJudge
     # worker.yml section => the languages engine:detect owns a line for in it.
     # A line for any other language is a person's and is never touched.
     OWNED = { 'isolate_options' => %w[java], 'compiler_options' => %w[pas], 'compiler' => %w[php] }.freeze
+
+    # The boxes that run uploaded programs, and the `compiler:` keys of the
+    # interpreters an uploaded script may ask for.
+    UPLOADED_BOXES = %w[checker].freeze
+    INTERPRETER_KEYS = %i[ruby python].freeze
+
+    # worker.yml section => lines detection adds its mounts to, which a person
+    # may also write: an existing line keeps everything it has (merged_line).
+    SHARED = { 'isolate_options' => UPLOADED_BOXES }.freeze
+
+    # Home directories, which no proposed mount may be or hold: /home, /root,
+    # every /home/*, and from the user database the home of the user running
+    # this and of the grader's user (the owner of the judge directory),
+    # wherever they are.
+    def self.home_dirs(judge_dir = nil)
+      users = [Process.uid]
+      users << File.stat(judge_dir.to_s).uid if judge_dir && File.exist?(judge_dir.to_s)
+      from_passwd = users.uniq.filter_map do |uid|
+        Etc.getpwuid(uid)&.dir
+      rescue ArgumentError
+        nil
+      end
+      (['/home', '/root'] + Dir.glob('/home/*').select { |dir| File.directory?(dir) } + from_passwd).uniq
+    end
+
+    # The first executable called program on path (a PATH-style list), or nil.
+    def self.find_on_path(program, path = ENV.fetch('PATH', ''))
+      path.split(':').map { |dir| File.join(dir, program) }.find { |f| File.file?(f) && File.executable?(f) }
+    end
 
     # `compiler:` key => the program it names. A key listed here is added to
     # worker.yml when the file has no line for it and the program is installed;
@@ -43,13 +85,20 @@ module CafeJudge
 
     # fpc_query runs the configured fpc with one info switch (-iV, -iTP, -iTO,
     # -PB) and returns its output; tests pass a lambda.
+    # judge_dir (worker.yml's judge_path), rails_root, homes: an interpreter
+    # mount that is or holds one of them (the judge directory holds every
+    # testcase's answer, the Rails root the grader's configuration) is never
+    # proposed; see #refused. homes defaults to SandboxDetect.home_dirs.
     def initialize(compilers:, visible: VISIBLE,
-                   fpc_config: FPC_CONFIG, fpc_query: nil, which: nil)
-      @compilers = compilers
-      @which = which || ->(program) { ENV.fetch('PATH', '').split(':').map { |dir| File.join(dir, program) }.find { |f| File.file?(f) && File.executable?(f) } }
+                   fpc_config: FPC_CONFIG, fpc_query: nil, which: nil, judge_dir: nil, rails_root: nil, homes: nil)
+      @compilers = compilers.to_h.transform_keys(&:to_sym)
+      @which = which || ->(program) { self.class.find_on_path(program) }
       @visible = visible
       @fpc_config = fpc_config
       @fpc_query = fpc_query || ->(switch) { IO.popen([@compilers[:pas].to_s, switch], err: File::NULL, &:read).to_s.strip }
+      @protected = (homes || self.class.home_dirs(judge_dir)).map { |dir| ['a home directory', real(dir)] }
+      @protected << ['the application root', real(rails_root)] if rails_root
+      @protected << ['the judge directory', real(judge_dir)] if judge_dir
     end
 
     # { section => { language => option string } } — everything engine:detect
@@ -58,10 +107,42 @@ module CafeJudge
       { 'isolate_options' => options, 'compiler_options' => compiler_options, 'compiler' => compiler_paths }.reject { |_, langs| langs.empty? }
     end
 
-    # { language name => option string }, only for languages that need one.
+    # { language name => option string }, only for languages that need one;
+    # the two boxes of uploaded programs count as languages here.
     def options
+      found = {}
       java = java_mounts
-      java.empty? ? {} : { 'java' => java.map { |dir| "-d #{dir}" }.join(' ') }
+      found['java'] = java.map { |dir| "-d #{dir}" }.join(' ') unless java.empty?
+      interpreters = interpreter_mounts
+      UPLOADED_BOXES.each { |box| found[box] = interpreters.map { |dir| "-d #{dir}" }.join(' ') } unless interpreters.empty?
+      found
+    end
+
+    # Installation directories of the configured Ruby and Python
+    # (`compiler: ruby:` / `python:`) that the sandbox does not see, as the
+    # path is written and as it resolves: /opt/ruby for /opt/ruby/bin/ruby,
+    # /venv/grader for a virtualenv's bin/python3 (a link to /usr/bin).
+    # Without those #refused names.
+    def interpreter_mounts
+      interpreter_roots.reject { |_, _, why| why }.map { |_, dir, _| dir }.uniq.sort
+    end
+
+    # One line per interpreter whose installation directory would have to
+    # be mounted but may not be.
+    def refused
+      interpreter_roots.select { |_, _, why| why }.map do |path, dir, why|
+        "#{UPLOADED_BOXES.join(', ')}: cannot propose a mount for #{path}: #{dir} is or holds #{why}; " \
+          'install the interpreter under a system path or mount it by hand'
+      end.uniq
+    end
+
+    # The line worker.yml should have for a SHARED key: the current line,
+    # with every mount of `wanted` it does not have appended. The current
+    # line as it is when nothing is missing (also when nothing is wanted).
+    def merged_line(current, wanted)
+      current = current.to_s.strip
+      missing = mount_sources(wanted) - mount_sources(current)
+      ([current] + missing.map { |dir| "-d #{dir}" }).reject(&:empty?).join(' ')
     end
 
     # Directories outside the sandbox that the JDK behind the configured javac
@@ -137,9 +218,25 @@ module CafeJudge
       host.each do |lang, opts|
         gone = mount_sources(opts.to_s).reject { |dir| File.exist?(dir) }
         next if gone.empty?
-        found << "#{lang}: worker.yml mounts #{gone.join(', ')}, which does not exist on this host — run `bin/rails engine:detect WRITE=1`"
+        fix = if OWNED['isolate_options'].include?(lang.to_s)
+          'run `bin/rails engine:detect WRITE=1`'
+        else
+          "remove it from that line by hand (engine:detect never removes a mount from a `#{lang}:` line)"
+        end
+        found << "#{lang}: worker.yml mounts #{gone.join(', ')}, which does not exist on this host — #{fix}"
       end
       found
+    end
+
+    # The boxes have a /dev and a /tmp of their own; a host option that
+    # mounts something there (or mounts the host's /dev or /tmp elsewhere)
+    # undoes that. One line per such option.
+    def private_area_problems(host)
+      host.to_h.flat_map do |lang, opts|
+        mount_rules(opts.to_s).select { |rule| private_area?(rule) }.map do |rule|
+          "#{lang}: worker.yml `isolate_options:` mounts #{rule}; the sandboxes keep their own /dev and /tmp — remove it"
+        end
+      end
     end
 
     private
@@ -158,6 +255,52 @@ module CafeJudge
 
     def visible?(path)
       @visible.any? { |dir| path == dir || path.start_with?("#{dir}/") }
+    end
+
+    # [interpreter path, directory to mount, nil or why it may not be] for
+    # each configured interpreter the box does not see.
+    def interpreter_roots
+      INTERPRETER_KEYS.flat_map do |key|
+        path = @compilers[key].to_s.strip
+        next [] if path.empty? || !File.exist?(path)
+
+        [File.expand_path(path), File.realpath(path)].filter_map do |p|
+          dir = interpreter_root(p)
+          dir && [path, dir, forbidden(dir)]
+        end
+      end
+    end
+
+    # <root> for <root>/bin/<interpreter>, else the interpreter's own
+    # directory; nil when the box sees the path already.
+    def interpreter_root(path)
+      return nil if visible?(path)
+
+      dir = File.dirname(path)
+      File.basename(dir) == 'bin' ? File.dirname(dir) : dir
+    end
+
+    # What a mount of dir would expose that it must not, or nil; real paths
+    # on both sides.
+    def forbidden(dir)
+      dir = real(dir)
+      return 'the whole file system' if dir == '/'
+
+      @protected.find { |_, p| p == dir || p.start_with?("#{dir}/") }&.first
+    end
+
+    def real(dir)
+      File.exist?(dir.to_s) ? File.realpath(dir.to_s) : File.expand_path(dir.to_s)
+    end
+
+    # Every `-d` / `--dir` rule of an option string, as written after the flag.
+    def mount_rules(option_string)
+      option_string.to_s.scan(/(?:-d\s+|--dir[=\s])(\S+)/).flatten
+    end
+
+    def private_area?(rule)
+      path, = rule.split(':')
+      path.to_s.split('=', 2).any? { |dir| %w[/dev /tmp].any? { |area| dir == area || dir.start_with?("#{area}/") } }
     end
 
     # Host-side directories of every `-d` / `--dir` rule in an option string:

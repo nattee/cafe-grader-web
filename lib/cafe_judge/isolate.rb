@@ -1,4 +1,5 @@
 require 'open3'
+require 'shellwords'
 require 'logger'
 require 'bigdecimal'
 require 'bigdecimal/util'
@@ -23,9 +24,19 @@ module CafeJudge
   # verdict does not depend on it. The wall-clock formula is the one CMS uses.
   #
   # `log` is nil or a callable ->(message, severity = Logger::INFO).
+  #
+  # Every command line goes through a shell, so every host path in it (the
+  # isolate binary, the meta file, the outside half of each mount) is
+  # shell-quoted: a directory name is one argument whatever it contains.
+  # Quoting leaves an ordinary path as it is.
   class Isolate
     EXTRA_TIME = 0.2
     META_FILENAME = 'meta.json'
+
+    # The /dev of every box that runs a program: the host's device nodes
+    # only, and a /dev/shm of the box's own. Compile, run and checker boxes
+    # put it right after `-E PATH`.
+    PRIVATE_DEV = %w[--dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp].freeze
 
     def self.wall_limit_for(time_limit)
       2 * time_limit + 1
@@ -68,7 +79,7 @@ module CafeJudge
     end
 
     def setup(cg = false)
-      cmd = "#{@path} --init #{'--cg' if cg} -b #{@box_id}"
+      cmd = "#{quoted_path} --init #{'--cg' if cg} -b #{@box_id}"
       log "ISOLATE setup command: #{cmd}"
       Open3.capture3(cmd)
     end
@@ -79,12 +90,21 @@ module CafeJudge
     # Hash{inside_path => outside_path}. uid: true runs as the current user
     # (only possible when isolate itself runs as root).
     # Returns [out, err, status, meta_hash].
+    #
+    # bound: seconds of wall clock after which isolate itself is killed
+    # (BoundedRun), a backstop for a box whose own limits did not end the
+    # run. With a bound the result has a fifth element, timed_out; when it is
+    # true the meta is {}. A meta file isolate did not write (it could not
+    # start) is {} too, instead of an exception. max_output (bytes, with a
+    # bound only): how much of isolate's stdout and stderr is kept.
     def run(prog, input: {}, output: {}, time_limit: 1, cpu_kill: nil, wall_limit: nil, mem_limit: 1024,
-            isolate_args: [], meta: META_FILENAME, cg: false, uid: false)
+            isolate_args: [], meta: META_FILENAME, cg: false, uid: false, bound: nil, max_output: nil)
       cmd = command_for(prog, input: input, output: output, time_limit: time_limit, cpu_kill: cpu_kill,
                               wall_limit: wall_limit, mem_limit: mem_limit, isolate_args: isolate_args,
                               meta: meta, cg: cg, uid: uid)
       log "ISOLATE run command: #{cmd}"
+      return bounded_run(cmd, meta, bound, max_output) if bound
+
       out, err, status = Open3.capture3(cmd)
       log "ISOLATE run completed: status #{status}, stdout size = #{out.length}"
 
@@ -92,7 +112,7 @@ module CafeJudge
     end
 
     def cleanup(cg = false)
-      cmd = "#{@path} --cleanup -b #{@box_id} #{'--cg' if cg}"
+      cmd = "#{quoted_path} --cleanup -b #{@box_id} #{'--cg' if cg}"
       log "ISOLATE cleanup command: #{cmd}"
       system(cmd)
     end
@@ -104,17 +124,27 @@ module CafeJudge
       wall_limit ||= self.class.wall_limit_for(time_limit)
 
       dir_args = []
-      output.each { |k, v| dir_args << ['-d', "#{k}=#{v}:rw"] } # mounted read/write
-      input.each { |k, v| dir_args << ['-d', "#{k}=#{v}"] }     # mounted read-only
+      output.each { |k, v| dir_args << ['-d', "#{k}=#{Shellwords.escape(v.to_s)}:rw"] } # mounted read/write
+      input.each { |k, v| dir_args << ['-d', "#{k}=#{Shellwords.escape(v.to_s)}"] }     # mounted read-only
 
       limit_arg = "-t #{time_limit} -x #{cpu_kill} -w #{wall_limit} #{cg ? '--cg-mem' : '-m'} #{mem_limit * 1024}"
       all_arg = "#{limit_arg} #{dir_args.join ' '} #{isolate_args.join ' '}"
       all_arg += ' --as-uid=${UID}' if uid == true
 
-      "#{@path} #{'--cg' if cg} --run -b #{@box_id} #{"--meta=#{meta}" if meta} #{all_arg} -- #{prog}"
+      "#{quoted_path} #{'--cg' if cg} --run -b #{@box_id} #{"--meta=#{Shellwords.escape(meta.to_s)}" if meta} #{all_arg} -- #{prog}"
     end
 
     private
+
+    def quoted_path = Shellwords.escape(@path.to_s)
+
+    # The command line through a shell, as Open3.capture3(cmd) runs it.
+    def bounded_run(cmd, meta, bound, max_output)
+      out, err, status, timed_out = BoundedRun.call(['/bin/sh', '-c', cmd], timeout: bound, max_bytes: max_output)
+      log "ISOLATE run completed: status #{status}#{", killed after #{bound} s" if timed_out}"
+      meta_hash = timed_out || meta.nil? || !File.exist?(meta.to_s) ? {} : self.class.parse_meta(meta)
+      [out, err, status, meta_hash, timed_out]
+    end
 
     def log(message, severity = Logger::DEBUG)
       @log&.call(message, severity)

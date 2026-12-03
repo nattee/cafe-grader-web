@@ -34,11 +34,18 @@ shared:
     web: http://localhost
 
   # wall-clock bounds (seconds) for a dataset's checker (per testcase) and
-  # initializer (per dataset per worker). Defaults live in JudgeBase; uncomment
-  # only on a host that needs a different value.
+  # initializer (per dataset per worker), and the memory (MB) of the sandbox
+  # an uploaded checker runs in. Defaults live in CafeJudge::HostConfig;
+  # uncomment only on a host that needs a different value.
   # limits:
   #   checker_timeout: 30
   #   initializer_timeout: 120
+  #   checker_memory_mb: 2048
+
+  # Uploaded checkers (custom_cafe, custom_testlib, custom_testlib_raw,
+  # cms_comparator) run inside the sandbox. One release only: falls back to
+  # running uploaded checkers outside the sandbox, on this host, as before.
+  # checker_sandbox: false
 
   # extra isolate options THIS host needs, per language, added after the
   # built-in ones (JudgeBase#builtin_isolate_options) for both compiling and
@@ -47,8 +54,21 @@ shared:
   # restart the graders and run `bin/rails engine:langcheck`. Today only Java
   # needs one, where the OS package keeps the JDK's conf files in /etc
   # (Debian/Ubuntu: /etc/java-<N>-openjdk); rerun detect after a JDK upgrade.
+  #
+  # `checker:` is the sandbox of uploaded checkers. A script checker finds
+  # its interpreter through `#!/usr/bin/env ruby` (or python3) on the
+  # grader's PATH; an interpreter installed outside /usr (a Ruby under /opt,
+  # a Python virtualenv) must be mounted there. detect adds the mount of the
+  # `compiler: ruby:` / `python:` installation, but never a directory that is
+  # or holds a home directory, the Rails root or the judge directory (it
+  # says "cannot propose": install the interpreter under a system path).
+  # Unlike the java line this one may also be extended by hand (another
+  # mount, `--env=NAME=value`): detect only ever adds a mount it lacks, and a
+  # mount that no longer exists is removed by hand. `engine:langcheck` runs
+  # a Ruby and a Python checker in the box (checker:ruby, checker:python).
   # isolate_options:
   #   java: "-d /etc/java-21-openjdk"
+  #   checker: "-d /opt/ruby-3.4"
 
   # extra compiler command-line options THIS host needs, per language. Same
   # rule: written by `bin/rails engine:detect WRITE=1`, not by hand. Today only

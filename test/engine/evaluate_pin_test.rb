@@ -1,5 +1,6 @@
 require 'test_helper'
 require 'tmpdir'
+require_relative '../support/checker_box_on_host'
 
 # Pins what evaluating one testcase does today, as literal values: the box
 # calls (set-up, the run command line per language with its limits, mounts,
@@ -10,14 +11,18 @@ require 'tmpdir'
 # through the app's entry point
 # (Evaluator.get_evaluator(sub).new(...).execute(sub, testcase)), whose
 # signature the move of run-and-check into lib/cafe_judge keeps, so this file
-# passes unchanged before and after it.
+# passed unchanged before and after it. Since the uploaded checkers moved
+# into the sandbox (Task 9 of the judge-pool phase 0) their command line is
+# the checker box's isolate line; every result is as before, and the old
+# on-host line is pinned under `checker_sandbox: false`.
 #
 # Fakes: the sandbox (CafeJudge::Isolate), the dataset download
 # (prepare_worker_dataset), the binary download (prepare_executable), and,
 # for the network gate's self-test, isolate's own commands under
 # CafeJudge::BoundedRun.call. The checkers are real programs: diff, the two
 # scripts of lib/checker, and shell scripts standing in for uploaded
-# checkers. Command lines are compared byte for byte.
+# checkers, which the fake box runs on the host with its mounts mapped back
+# (CheckerBoxOnHost). Command lines are compared byte for byte.
 class EvaluatePinTest < ActiveSupport::TestCase
   ISOLATE = '/usr/local/bin/isolate'.freeze
   BOX = 99
@@ -25,13 +30,14 @@ class EvaluatePinTest < ActiveSupport::TestCase
   # Records every box call; `run` records the exact command line the real
   # CafeJudge::Isolate would execute and answers through on_run.
   class FakeIsolate
-    attr_reader :path, :box_id, :calls, :attached
+    attr_reader :path, :box_id, :calls, :attached, :bounds
 
     def initialize(real, on_run)
       @real = real
       @on_run = on_run
       @calls = []
       @attached = []
+      @bounds = []
     end
 
     def attach(path, box_id)
@@ -51,9 +57,13 @@ class EvaluatePinTest < ActiveSupport::TestCase
       true
     end
 
-    def run(prog, **kw)
+    # bound, max_output: only the checker box has them (the outer BoundedRun
+    # of CafeJudge::Isolate#run); they are not part of the command line
+    def run(prog, bound: nil, max_output: nil, **kw)
       @calls << [:run, @real.command_for(prog, **kw)]
+      @bounds << bound
       return ['', '', nil, {}] if prog.start_with?('/usr/bin/chmod')
+      return CheckerBoxOnHost.execute(prog, max_output: max_output, **kw) if prog.start_with?('/cj/')
 
       @on_run.call(prog, kw)
     end
@@ -73,14 +83,14 @@ class EvaluatePinTest < ActiveSupport::TestCase
   setup do
     @dir = Dir.mktmpdir('evaluate-pin-')
     @conf = Rails.configuration.worker
-    @saved = @conf.to_h.slice(:compiler, :isolate_path, :isolate_options, :compiler_options, :limits, :sandbox_network)
-                  .transform_values(&:dup)
+    @saved = @conf.to_h.slice(:compiler, :isolate_path, :isolate_options, :compiler_options, :limits, :sandbox_network,
+                              :checker_sandbox).transform_values(&:dup)
     @saved_judge_path = @conf[:directory][:judge_path]
     @conf[:directory][:judge_path] = "#{@dir}/judge"
     @conf[:compiler] = { digital: "#{@dir}/bin/Digital.jar" }
     @conf[:isolate_path] = ISOLATE
     @conf[:isolate_options] = { java: '-d /etc/java-21-openjdk' }
-    %i[compiler_options limits sandbox_network].each { |key| @conf.delete(key) }
+    %i[compiler_options limits sandbox_network checker_sandbox].each { |key| @conf.delete(key) }
 
     @sub = submissions(:add1_by_admin)
     @tc = testcases(:tc_add_1)
@@ -93,7 +103,7 @@ class EvaluatePinTest < ActiveSupport::TestCase
   end
 
   teardown do
-    %i[compiler isolate_path isolate_options compiler_options limits sandbox_network].each do |key|
+    %i[compiler isolate_path isolate_options compiler_options limits sandbox_network checker_sandbox].each do |key|
       @saved.key?(key) ? @conf[key] = @saved[key] : @conf.delete(key)
     end
     @conf[:directory][:judge_path] = @saved_judge_path
@@ -200,7 +210,7 @@ class EvaluatePinTest < ActiveSupport::TestCase
     assert_equal [[:setup, false],
                   "#{ISOLATE}  --run -b 99 --meta=SUB/add_1/meta.txt -t 1.0 -x 1.2 -w 3.0 -m 262144 " \
                   "-d /output=SUB/add_1/output:rw -d /input=PROB/#{@tc.id}/input -d /data=DS/data -d /mybin=SUB/bin/99 " \
-                  "-E PATH  -o /output/stdout.txt --stderr-to-stdout -i /input/input.txt -f 50000 -- /mybin/a.out #{@tc.id}",
+                  "-E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp  -o /output/stdout.txt --stderr-to-stdout -i /input/input.txt -f 50000 -- /mybin/a.out #{@tc.id}",
                   "#{ISOLATE}  --run -b 99  -t 1 -x 1.2 -w 3 -m 1048576 -d /output=SUB/add_1/output:rw  -- " \
                   '/usr/bin/chmod 0666 /output/stdout.txt',
                   [:cleanup, false]], calls
@@ -222,8 +232,8 @@ class EvaluatePinTest < ActiveSupport::TestCase
                  'cafe_code.py'],
     'ruby' => [false, '', true, 'submission'],
     'java' => [true, '-p -d /etc/alternatives -d /etc/java-21-openjdk', true, 'run.sh'],
-    'digital' => [true, '-p -d /etc -d /tmp:rw -d /my_lib=BIN', false, 'run.sh'],
-    'haskell' => [false, '-p -d /var/lib/ghc -d /tmp:rw', true, 'submission'],
+    'digital' => [true, '-p -d /etc --dir=/tmp:tmp -d /my_lib=BIN', false, 'run.sh'],
+    'haskell' => [false, '-p -d /var/lib/ghc --dir=/tmp:tmp', true, 'submission'],
     'php' => [false, '-d /etc/alternatives', true, 'submission'],
     'pas' => [false, '-d /etc/alternatives', true, 'submission'],
     'rust' => [false, '-p -d /etc/alternatives', true, 'submission'],
@@ -241,7 +251,7 @@ class EvaluatePinTest < ActiveSupport::TestCase
       run = "#{ISOLATE} #{'--cg' if cg} --run -b 99 --meta=SUB/add_1/meta.txt -t 1.0 -x 1.2 -w 3.0 " \
             "#{cg ? '--cg-mem' : '-m'} 262144 " \
             "-d /output=SUB/add_1/output:rw -d /input=PROB/#{@tc.id}/input -d /data=DS/data -d /mybin=SUB/bin/99 " \
-            "-E PATH #{options} -o /output/stdout.txt#{' --stderr-to-stdout -i /input/input.txt' if redirect} " \
+            "-E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp #{options} -o /output/stdout.txt#{' --stderr-to-stdout -i /input/input.txt' if redirect} " \
             "-f 50000 -- /mybin/#{program} #{@tc.id}"
       assert_equal [[:setup, cg], run, chmod_line(cg: cg), [:cleanup, cg]], calls, lang
     end
@@ -338,6 +348,8 @@ class EvaluatePinTest < ActiveSupport::TestCase
 
   def evaluation_type(type) = @dataset.update_columns(evaluation_type: Dataset.evaluation_types.fetch(type))
 
+  # @runs: the checker commands run on the host; box_checks: the argv of
+  # each checker run in the box
   def judged(stdout, checker: nil)
     with_checker_runs do |runs|
       assert_equal success, evaluate!(on_run: run_ok(stdout: stdout), checker: checker)
@@ -345,6 +357,13 @@ class EvaluatePinTest < ActiveSupport::TestCase
     end
     row.slice('result', 'score', 'result_text')
   end
+
+  def box_checks = calls.grep(String).grep(/ -- \/cj\//).map { |line| line.split(' -- ', 2).last.shellsplit }
+
+  def in_box(*argv) = [['/cj/checker/checker (1)', *argv]]
+  def box_in = '/cj/tc/input/input.txt'
+  def box_out = '/cj/out/stdout.txt'
+  def box_ans = '/cj/tc/answer.txt'
 
   test 'default: diff ignoring whitespace amounts and blank lines' do
     assert_equal({ 'result' => 'correct', 'score' => '1.0', 'result_text' => '' }, judged("3  \n\n"))
@@ -384,7 +403,8 @@ class EvaluatePinTest < ActiveSupport::TestCase
     custom(:custom_testlib)
     assert_equal({ 'result' => 'partial', 'score' => '0.5', 'result_text' => 'half' },
                  judged("3\n", checker: script('echo 0.5; echo half >&2')))
-    assert_equal [[['DS/checker/checker (1)', in_file, out_file, ans_file], 30]], @runs
+    assert_equal in_box(box_in, box_out, box_ans), box_checks
+    assert_empty @runs, 'nothing runs on the host'
     assert_equal({ 'result' => 'correct', 'score' => '1.0', 'result_text' => '' },
                  judged("3\n", checker: script('echo 1; echo translate:success >&2')))
     assert_equal({ 'result' => 'wrong', 'score' => '0.0', 'result_text' => '' },
@@ -398,7 +418,7 @@ class EvaluatePinTest < ActiveSupport::TestCase
     custom(:custom_testlib_raw)
     assert_equal({ 'result' => 'partial', 'score' => '-3.5', 'result_text' => 'raw' },
                  judged("3\n", checker: script('echo -3.5; echo raw >&2')))
-    assert_equal [[['DS/checker/checker (1)', in_file, out_file, ans_file], 30]], @runs
+    assert_equal in_box(box_in, box_out, box_ans), box_checks
     assert_equal({ 'result' => 'partial', 'score' => '1000000000.0', 'result_text' => '' },
                  judged("3\n", checker: script('echo 1000000000000')))
     assert_equal({ 'result' => 'partial', 'score' => '1.0', 'result_text' => '' }, judged("3\n", checker: script('echo 1')))
@@ -407,13 +427,13 @@ class EvaluatePinTest < ActiveSupport::TestCase
   test 'cms_comparator: argv input, answer, output' do
     custom(:cms_comparator)
     assert_equal({ 'result' => 'wrong', 'score' => '0.0', 'result_text' => 'no' }, judged("3\n", checker: script('echo 0; echo no >&2')))
-    assert_equal [[['DS/checker/checker (1)', in_file, ans_file, out_file], 30]], @runs
+    assert_equal in_box(box_in, box_ans, box_out), box_checks
   end
 
   test 'custom_cafe: argv language, testcase number, files, 10; two lines of output' do
     custom(:custom_cafe)
     assert_equal({ 'result' => 'correct', 'score' => '1.0', 'result_text' => '' }, judged("3\n", checker: script('echo CORRECT; echo 10')))
-    assert_equal [[['DS/checker/checker (1)', 'c', '1', in_file, out_file, ans_file, '10'], 30]], @runs
+    assert_equal in_box('c', '1', box_in, box_out, box_ans, '10'), box_checks
     assert_equal({ 'result' => 'wrong', 'score' => '0.0', 'result_text' => '' }, judged("3\n", checker: script('echo incorrect; echo 0')))
     assert_equal({ 'result' => 'partial', 'score' => '0.7', 'result_text' => 'nice one' },
                  judged("3\n", checker: script('echo "COMMENT:nice one"; echo 7')))
@@ -423,11 +443,20 @@ class EvaluatePinTest < ActiveSupport::TestCase
                  judged("3\n", checker: script('echo maybe; echo 5')))
   end
 
+  test 'checker output that is not valid UTF-8 gives the normal verdict, the comment cleaned' do
+    custom(:custom_testlib)
+    assert_equal({ 'result' => 'partial', 'score' => '0.5', 'result_text' => "ok\uFFFD" },
+                 judged("3\n", checker: script("echo 0.5; printf 'ok\\377' >&2")))
+    @conf[:checker_sandbox] = false
+    assert_equal({ 'result' => 'partial', 'score' => '0.5', 'result_text' => "ok\uFFFD" },
+                 judged("3\n", checker: script("echo 0.5; printf 'ok\\377' >&2")), 'on the host too')
+  end
+
   test 'a custom checker that fails is a grader error on this testcase, with its stderr and status' do
     custom(:custom_testlib)
     got = judged("3\n", checker: script('echo bad >&2; exit 1'))
     assert_equal ['grader_error', nil], got.values_at('result', 'score')
-    assert_match(/\AERROR IN CHECKER!!!\n-- stderr --\nbad\n-- status -- pid \d+ exit 1\z/, got['result_text'])
+    assert_equal "ERROR IN CHECKER!!!\n-- stderr --\nbad\n-- status -- exit 1", got['result_text']
   end
 
   test 'a custom checker that hangs is cut off at the configured bound' do
@@ -435,7 +464,48 @@ class EvaluatePinTest < ActiveSupport::TestCase
     custom(:custom_testlib)
     assert_equal({ 'result' => 'grader_error', 'score' => nil, 'result_text' => '(cafe-checker) checker timed out after 1 s' },
                  judged("3\n", checker: script('sleep 30')))
-    assert_equal [[['DS/checker/checker (1)', in_file, out_file, ans_file], 1]], @runs
+    assert_includes calls[5], ' -t 1 -x 1 -w 1 -m 2097152 '
+    assert_equal [nil, nil, 11], @fake.bounds, 'isolate itself is killed 10 s past the bound'
+  end
+
+  # The box sequence of an uploaded checker, and its isolate line byte for
+  # byte: the run's box cleaned, the same box set up again without cgroups,
+  # the testcase directory, the output and the checker read-only and
+  # nothing of the host writable, its streams through isolate's (-s), 64
+  # processes, 30 s CPU and wall clock, 2 GB, its own /dev/shm, no network.
+  test 'an uploaded checker: the box calls and the checker box command line' do
+    custom(:custom_testlib)
+    judged("3\n", checker: script('echo 1'))
+    assert_equal [[:setup, false], :run, :chmod, [:cleanup, false], [:setup, false],
+                  "#{ISOLATE}  --run -b 99 --meta=SUB/add_1/check_meta.txt -t 30 -x 30 -w 30 -m 2097152 " \
+                  "-d /cj/tc=PROB/#{@tc.id} -d /cj/out=SUB/add_1/output -d /cj/checker=DS/checker " \
+                  '-s --processes=64 -E PATH -E LANG -E LC_ALL -E LC_CTYPE --env=OPENBLAS_NUM_THREADS=1 --env=OMP_NUM_THREADS=1 ' \
+                  '-d /etc/alternatives:maybe --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -f 50000 -- ' \
+                  '/cj/checker/checker\\ \\(1\\) /cj/tc/input/input.txt /cj/out/stdout.txt /cj/tc/answer.txt',
+                  [:cleanup, false]],
+                 calls.each_with_index.map { |c, i| [1, 2].include?(i) ? %i[run chmod][i - 1] : c }
+    assert_equal [nil, nil, 40], @fake.bounds
+    assert_equal [[:setup, false], [:cleanup, false]], @fake.calls.values_at(0, 3)
+    assert_not File.exist?("#{sub_dir}/add_1/check"), 'no result directory: nothing the box writes reaches the host'
+  end
+
+  test "a host's isolate_options: checker: joins the checker box only" do
+    @conf[:isolate_options] = { checker: '-d /opt/ruby' }
+    custom(:custom_testlib)
+    judged("3\n", checker: script('echo 1'))
+    assert_includes calls[5], ' --dir=/dev/shm:tmp -d /opt/ruby -f 50000 -- '
+    assert_not_includes calls[1], '/opt/ruby'
+  end
+
+  test 'checker_sandbox: false runs the uploaded checker on the host, as before' do
+    @conf[:checker_sandbox] = false
+    custom(:custom_testlib)
+    assert_equal({ 'result' => 'partial', 'score' => '0.5', 'result_text' => 'half' },
+                 judged("3\n", checker: script('echo 0.5; echo half >&2')))
+    assert_equal [[['DS/checker/checker (1)', in_file, out_file, ans_file], 30]], @runs
+    assert_equal [:setup, :run, :run, :cleanup], @fake.calls.map(&:first), 'no checker box'
+    got = judged("3\n", checker: script('echo bad >&2; exit 1'))
+    assert_match(/\AERROR IN CHECKER!!!\n-- stderr --\nbad\n-- status -- pid \d+ exit 1\z/, got['result_text'])
   end
 
   test 'the checker comment is cut to 250 characters' do
@@ -480,6 +550,50 @@ class EvaluatePinTest < ActiveSupport::TestCase
     assert_equal [[:setup, false], :run, [:cleanup, false]], calls.map { |c| c.is_a?(String) ? :run : c }
     assert_equal BEFORE, row
     assert_not File.exist?("#{sub_dir}/add_1/stderr.txt")
+  end
+
+  # ---- an output that is not a regular file ----
+
+  # The program's run leaves something other than a regular file where its
+  # output goes: a wrong answer (`-`, score 0), no checker of any kind runs,
+  # and the job completes (no grader error, no retry).
+  def not_regular(type = nil, &plant)
+    custom(type) if type
+    lambda do |_prog, kw|
+      plant.call(Pathname.new(kw[:output][:'/output'].to_s) + 'stdout.txt')
+      ['', "OK\n", nil, CLEAN]
+    end
+  end
+
+  def assert_not_regular_is_wrong(on_run, checker: nil)
+    with_checker_runs do |runs|
+      assert_equal success, evaluate!(on_run: on_run, checker: checker)
+      assert_empty runs, 'no checker runs on the host'
+    end
+    assert_empty calls.grep(String).grep(%r{ -- /cj/}), 'no checker box'
+    assert_equal({ 'result' => 'wrong', 'score' => '0.0', 'result_text' => 'output is not a regular file' },
+                 row.slice('result', 'score', 'result_text'))
+  end
+
+  def scratch_file
+    path = File.join(@dir, 'scratch.txt')
+    File.write(path, "3\n")
+    path
+  end
+
+  test 'output that is not a regular file is a wrong answer, for a built-in and an uploaded checker' do
+    assert_not_regular_is_wrong(not_regular { |out| File.symlink(scratch_file, out) })
+    assert_not_regular_is_wrong(not_regular(:custom_testlib) { |out| File.symlink(scratch_file, out) }, checker: script('echo 1'))
+  end
+
+  test 'output that is not a regular file, of other kinds: also a wrong answer' do
+    assert_not_regular_is_wrong(not_regular { |out| File.mkfifo(out) })
+    assert_not_regular_is_wrong(not_regular { |out| Dir.mkdir(out) })
+  end
+
+  test 'with checker_sandbox: false the same' do
+    @conf[:checker_sandbox] = false
+    assert_not_regular_is_wrong(not_regular(:custom_cafe) { |out| File.mkfifo(out) }, checker: script('echo CORRECT; echo 10'))
   end
 
   test 'a stale stdout.txt is gone before the program runs' do
@@ -527,6 +641,27 @@ class EvaluatePinTest < ActiveSupport::TestCase
       assert_equal "3\n", File.read("#{sub_dir}/1/output/stdout.txt"), code.inspect
       assert_equal 'correct', row['result']
     end
+  end
+
+  # The case directory is named after the code name, and its path reaches
+  # isolate's command line. The line is run through a real shell here, with
+  # a script in place of isolate that prints the arguments it got.
+  test 'a testcase code name is one argument on the command line whatever characters it holds' do
+    code = "t #{%w[$ ` " ' ; & | ( ) * ? [ ] < > \\ ~ # ! { } = %].join}"
+    @tc.update_columns(code_name: code)
+    assert_equal success, evaluate!
+    printer = Pathname.new(@dir) + 'print args'
+    File.write(printer, "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\0' \"$a\"; done\n")
+    File.chmod(0o755, printer)
+    run_line = @fake.calls[1].last
+    out, _err, status = Open3.capture3(run_line.sub(ISOLATE, Shellwords.escape(printer.to_s)))
+    assert status.success?
+    argv = out.split("\0")
+    assert_includes argv, "--meta=#{sub_dir}/#{code}/meta.txt"
+    assert_includes argv, "/output=#{sub_dir}/#{code}/output:rw"
+    assert_equal ['--', '/mybin/submission', @tc.id.to_s], argv.last(3)
+    assert_equal "3\n", File.read("#{sub_dir}/#{code}/output/stdout.txt")
+    assert_equal ['judge', 'print args'], Dir.children(@dir).sort, 'nothing else was created'
   end
 
   test 'a superseded chain writes no evaluation' do
@@ -607,7 +742,7 @@ class EvaluatePinTest < ActiveSupport::TestCase
                   "#{ISOLATE} --cleanup -b 99"], probes
     assert_equal "#{ISOLATE}  --run -b 99 --meta=SUB/add_1/meta.txt -t 1.0 -x 1.2 -w 3.0 -m 262144 " \
                  "-d /output=SUB/add_1/output:rw -d /input=PROB/#{@tc.id}/input -d /data=DS/data -d /mybin=SUB/bin/99 " \
-                 "-E PATH  --share-net -o /output/stdout.txt --stderr-to-stdout -i /input/input.txt -f 50000 -- /mybin/a.out #{@tc.id}",
+                 "-E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp  --share-net -o /output/stdout.txt --stderr-to-stdout -i /input/input.txt -f 50000 -- /mybin/a.out #{@tc.id}",
                  calls[1]
     assert_equal chmod_line, calls[2], 'the chmod run has no network'
     assert_equal 'correct', row['result']
@@ -633,10 +768,10 @@ class EvaluatePinTest < ActiveSupport::TestCase
     @conf[:isolate_options] = { cpp: '--share-net' }
     use('cpp')
     evaluate!
-    assert_includes calls[1], ' -E PATH --share-net -o /output/stdout.txt '
+    assert_includes calls[1], ' -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp --share-net -o /output/stdout.txt '
     @dataset.update_columns(network_access: true)
     with_proven_gate { evaluate! }
-    assert_includes calls[1], ' -E PATH --share-net -o /output/stdout.txt '
+    assert_includes calls[1], ' -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp --share-net -o /output/stdout.txt '
     assert_equal 1, calls[1].scan('--share-net').size
   end
 
@@ -644,7 +779,7 @@ class EvaluatePinTest < ActiveSupport::TestCase
     @dataset.update_columns(network_access: true)
     use('postgres')
     with_proven_gate { evaluate! }
-    assert_includes calls[1], ' -E PATH -p --share-net -o /output/stdout.txt '
+    assert_includes calls[1], ' -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -p --share-net -o /output/stdout.txt '
     assert_equal 1, calls[1].scan('--share-net').size
   end
 end

@@ -88,9 +88,9 @@ class Compiler
     files = []
 
     # load files
-    Dir.glob(@compile_path + '*').each do |fn|
-      files << ['compiled_files[]', File.open(fn)]
-      judge_log "Bundling compiled files #{fn}"
+    compiled_files.each do |file|
+      files << ['compiled_files[]', file]
+      judge_log "Bundling compiled files #{file.path}"
     end
 
     # upload compiled files to server
@@ -104,6 +104,23 @@ class Compiler
         # raise the exception
         resp.value
       end
+    end
+  end
+
+  # What the compile left in @compile_path, opened for the upload: every
+  # entry is opened without following a link (and without waiting on a
+  # fifo), and only a regular file, by fstat of what was opened, is kept.
+  def compiled_files
+    Dir.glob(@compile_path + '*').filter_map do |fn|
+      file = File.open(fn, File::RDONLY | File::NOFOLLOW | File::NONBLOCK)
+      next file if file.stat.file?
+
+      file.close
+      judge_log "Not bundling #{fn}: not a regular file"
+      nil
+    rescue SystemCallError => e
+      judge_log "Not bundling #{fn}: #{e.class}"
+      nil
     end
   end
 

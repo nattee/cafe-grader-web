@@ -1,5 +1,6 @@
 require 'test_helper'
 require 'tmpdir'
+require_relative '../support/checker_box_on_host'
 
 # The grading path the unit tests never crossed: the app's Evaluator#execute
 # preparing the judge directories and running a testcase through the library
@@ -30,7 +31,8 @@ class EvaluatorCheckerFlowTest < ActiveSupport::TestCase
 
   # A sandbox that "runs" the program by writing program_stdout where isolate
   # would have (the host dir bound to /output) and reports a clean run; it
-  # remembers the isolate args of each program run.
+  # remembers the isolate args of each program run. An uploaded checker (a
+  # program under /cj/) really runs, on the host (CheckerBoxOnHost).
   class FakeBox
     attr_reader :seen_args
 
@@ -42,8 +44,9 @@ class EvaluatorCheckerFlowTest < ActiveSupport::TestCase
     def setup(_cg = false) = nil
     def cleanup(_cg = false) = nil
 
-    def run(prog, output: {}, isolate_args: [], **)
+    def run(prog, output: {}, isolate_args: [], bound: nil, **kw)
       return ['', '', nil, {}] if prog.start_with?('/usr/bin/chmod')   # the post-run chmod step
+      return CheckerBoxOnHost.execute(prog, output: output, isolate_args: isolate_args, **kw) if prog.start_with?('/cj/')
 
       @seen_args << isolate_args
       File.write(Pathname.new(output.values.first.to_s) + 'stdout.txt', @program_stdout)
@@ -121,7 +124,8 @@ class EvaluatorCheckerFlowTest < ActiveSupport::TestCase
 
   # A custom checker that never returns used to hold the grader box, and the
   # job, forever (Open3.capture3 has no bound). Now that testcase alone is a
-  # grader error and the evaluate job completes.
+  # grader error and the evaluate job completes — in the checker box (its
+  # wall limit) and, with `checker_sandbox: false`, on the host (BoundedRun).
   test 'a checker that hangs is cut off at the bound and marks only this testcase' do
     @worker_conf[:limits] = {checker_timeout: 1}
     dataset = @tc.dataset
@@ -140,8 +144,14 @@ class EvaluatorCheckerFlowTest < ActiveSupport::TestCase
     assert_equal :success, result.status, 'the evaluate job itself completes'
     assert_equal 'grader_error', evaluation.result
     assert_equal '(cafe-checker) checker timed out after 1 s', evaluation.result_text
+
+    @worker_conf[:checker_sandbox] = false
+    Evaluation.where(submission: @sub).delete_all
+    assert_equal :success, ev.execute(@sub, @tc).status
+    assert_equal ['grader_error', '(cafe-checker) checker timed out after 1 s'], [evaluation.result, evaluation.result_text]
   ensure
     @worker_conf.delete(:limits)
+    @worker_conf.delete(:checker_sandbox)
   end
 
   # --- the network gate ---

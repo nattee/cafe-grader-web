@@ -109,7 +109,7 @@ class IsolateCommandPinTest < ActiveSupport::TestCase
     assert_equal '-p -d /venv -E HOME -d /etc/alternatives --env=OPENBLAS_NUM_THREADS=1 --env=OMP_NUM_THREADS=1',
                  r.builtin_isolate_options('python')
     assert_equal '-p -d /gocache:tmp --env=GOCACHE=/gocache --open-files=1024', r.builtin_isolate_options('go')
-    assert_equal '-p -d /var/lib/ghc -d /tmp:rw', r.builtin_isolate_options('haskell')
+    assert_equal '-p -d /var/lib/ghc --dir=/tmp:tmp', r.builtin_isolate_options('haskell')
     assert_equal '', r.builtin_isolate_options('c')
   end
 

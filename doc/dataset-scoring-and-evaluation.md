@@ -92,11 +92,33 @@ data-collection problems, surface it via the enum first.
   of 2 × limit + 1 s stops a program that waits instead of computing. The
   rule, worked examples and what a timed-out testcase shows are in
   `doc/Execution-Time-Limits.md`.
-- Every checker, built-in or uploaded, runs on the judge host outside
-  isolate with a wall-clock bound of 30 s per testcase
-  (`JudgeBase#run_bounded`; a host overrides it in `worker.yml` under
-  `limits: checker_timeout`). Past it the checker and anything it started are
-  killed and the testcase is a grader error (`!`, comment "checker timed out
-  after N s"). A dataset initializer gets 120 s (`initializer_timeout`);
-  past it the submission gets a grading error and the next job on that
-  worker runs the initializer again.
+- An uploaded checker (`custom_cafe`, `custom_testlib`, `custom_testlib_raw`,
+  `cms_comparator`) runs inside the isolate sandbox, in the job's own box
+  after the program's run (`CafeJudge::Checker#check_in_box`). It sees this
+  testcase's input and answer (`/cj/tc/input/input.txt`, `/cj/tc/answer.txt`),
+  the program's output (`/cj/out/stdout.txt`) and its own directory
+  (`/cj/checker/`), all read-only, and may write only to its working
+  directory, `/tmp` and `/dev/shm`, which belong to its box and go with it;
+  it does not see other testcases, the dataset's data files, `/etc` (but
+  `/etc/alternatives`) or the network. The argv order of each type is as
+  described above, with those paths. Its stdout and stderr come back
+  through isolate, the first 256 KB of each. It gets at most 64 processes,
+  30 s of CPU time and of wall clock and 2,048 MB of memory
+  (`limits: checker_timeout` / `checker_memory_mb` in `worker.yml`). A script finds its interpreter through `#!/usr/bin/env` on
+  the grader's PATH; one installed outside `/usr` needs
+  `isolate_options: checker:` (`bin/rails engine:detect`,
+  `bin/rails engine:langcheck`). For one release a host can set
+  `checker_sandbox: false` to run uploaded checkers on the host as before.
+- Before any comparison the output must be a regular file; anything else
+  is a wrong answer on that testcase ("output is not a regular file") and
+  no checker is given it.
+- The built-in comparisons (`default`, `exact`, `relative`, `postgres`) run
+  on the judge host outside isolate with a wall-clock bound of 30 s per
+  testcase (a host overrides it in `worker.yml` under
+  `limits: checker_timeout`).
+- Either way, a checker past its bound is killed with anything it started
+  and the testcase is a grader error (`!`, comment "checker timed out after
+  N s"); a sandbox that fails to start the checker is a grader error on that
+  testcase too ("sandbox failed: ..."). A dataset initializer gets 120 s
+  (`initializer_timeout`); past it the submission gets a grading error and
+  the next job on that worker runs the initializer again.

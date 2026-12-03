@@ -86,9 +86,9 @@ module JudgeBase
       # isolate allows a single process/thread without it — every run died
       # with "Ticker: Failed to spawn thread" (signal 6) from the judge hosts'
       # move to Ubuntu 24.04 in 2025-07 until 2026-11.
-      '-p -d /var/lib/ghc -d /tmp:rw'
+      '-p -d /var/lib/ghc --dir=/tmp:tmp'
     when 'digital'
-      '-p -d /etc -d /tmp:rw'
+      '-p -d /etc --dir=/tmp:tmp'
     when 'rust'
       '-p -d /etc/alternatives'
     when 'go'

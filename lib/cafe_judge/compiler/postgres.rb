@@ -71,6 +71,6 @@ class CafeJudge::Compiler::Postgres < CafeJudge::Compiler
     puts out
     BINARY
 
-    File.write(@exec_file, bin_text)
+    write_compiled(@exec_file, bin_text)
   end
 end

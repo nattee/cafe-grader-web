@@ -2,9 +2,9 @@ class CafeJudge::Compiler::Php < CafeJudge::Compiler
   def build_compile_command(source, bin)
     # -l for php is linting
     cmd = [
-      "#{@host.compiler(:php)}",
+      q(@host.compiler(:php)),
       "-l",
-      source
+      q(source)
     ]
     return cmd.join ' '
   end
@@ -24,6 +24,6 @@ class CafeJudge::Compiler::Php < CafeJudge::Compiler
     source_text = File.read(@source_file)
 
     bin_text = "#!#{@host.compiler(:php)}\n"+source_text
-    File.write(@exec_file, bin_text)
+    write_compiled(@exec_file, bin_text)
   end
 end

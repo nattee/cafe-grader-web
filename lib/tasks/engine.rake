@@ -113,13 +113,16 @@ namespace :engine do
     end
   end
 
-  desc 'Show the per-language settings this host needs (worker.yml `isolate_options:`, `compiler_options:`, missing `compiler:` paths). WRITE=1 writes them to config/worker.yml'
+  desc 'Show the per-language settings this host needs (worker.yml `isolate_options:` incl. the checker box, `compiler_options:`, missing `compiler:` paths). WRITE=1 writes them to config/worker.yml'
   task detect: :environment do
-    detected = CafeJudge::SandboxDetect.new(compilers: Rails.configuration.worker[:compiler] || {}).all
+    detector = CafeJudge::SandboxDetect.new(compilers: Rails.configuration.worker[:compiler] || {},
+                                            judge_dir: LegacyHost.config.judge_dir, rails_root: Rails.root)
+    detected = detector.all
     file = Rails.root.join('config', 'worker.yml')
-    # per section, only the lines detection owns (the compiler section has many others)
+    # per section, only the lines detection writes (the compiler section has many others)
+    lines = CafeJudge::SandboxDetect::OWNED.merge(CafeJudge::SandboxDetect::SHARED) { |_, owned, shared| owned + shared }
     read = ->(conf) do
-      CafeJudge::SandboxDetect::OWNED.to_h { |section, langs| [section, (conf[section.to_sym] || {}).to_h.transform_keys(&:to_s).slice(*langs)] }
+      lines.to_h { |section, langs| [section, (conf[section.to_sym] || {}).to_h.transform_keys(&:to_s).slice(*langs)] }
     end
     current = read.call(Rails.configuration.worker)
     show = ->(sections) do
@@ -136,6 +139,8 @@ namespace :engine do
       puts 'detected — this host needs, in the common section (`shared:`, or `default: &default` in an old file) of config/worker.yml:'
       show.call(detected)
     end
+    detector.refused.each { |msg| puts "cannot propose — #{msg}" }
+    detector.private_area_problems(Rails.configuration.worker[:isolate_options] || {}).each { |msg| puts "CONFIG #{msg}" }
     if current.values.all?(&:empty?)
       puts 'config/worker.yml has none of these lines'
     else
@@ -143,11 +148,16 @@ namespace :engine do
       show.call(current)
     end
 
-    # Only the lines detection owns are compared and written; a line a person
-    # added for another language stays.
-    changes = CafeJudge::SandboxDetect::OWNED.flat_map do |section, langs|
+    # Only the lines detection writes are compared and written; a line a
+    # person added for another language stays. A SHARED line (checker,
+    # initializer) only ever gains the mounts it lacks.
+    changes = lines.flat_map do |section, langs|
       langs.filter_map do |lang|
         want = detected.dig(section, lang)
+        if CafeJudge::SandboxDetect::SHARED.fetch(section, []).include?(lang)
+          want = detector.merged_line(current[section][lang], want)
+          want = nil if want.empty?
+        end
         [section, lang, want] unless current[section][lang].to_s == want.to_s
       end
     end
@@ -175,7 +185,7 @@ namespace :engine do
     puts "written to #{file} — restart the graders to use it, then `bin/rails engine:langcheck`"
   end
 
-  desc 'Compile and run a built-in program per language in the real sandbox. [ONLY=java,cpp] [BOX=99] [SKIP_WEB_ONLY=1]'
+  desc 'Compile and run a built-in program per language, and a script checker per interpreter (checker:ruby, checker:python) in the checker box, in the real sandbox. [ONLY=java,cpp,checker:ruby] [BOX=99] [SKIP_WEB_ONLY=1]'
   task langcheck: :environment do
     box = Integer(ENV.fetch('BOX', '99'))
     worker_id = Rails.configuration.worker[:worker_id]
@@ -191,18 +201,21 @@ namespace :engine do
     results = CafeJudge::LangCheck.new(host: host, box_id: box, languages: EnvelopeBuilder.method(:langcheck_language),
                                        log: judge.method(:judge_log)).run(languages)
     label = { pass: 'PASS', fail: 'FAIL', not_configured: 'not configured' }
+    width = [8, *results.map { |r| r.language.size }].max
     results.each do |r|
-      line = "  #{r.language.ljust(8)} #{label[r.verdict]}"
+      line = "  #{r.language.ljust(width)} #{label[r.verdict]}"
       line += " (#{r.phase})" if r.verdict == :fail
       line += " — #{r.detail}" if r.detail
       puts line
-      puts "           isolate options: #{r.options}" if r.verdict == :fail && r.options.present?
+      puts "#{' ' * (width + 3)}isolate options: #{r.options}" if r.verdict == :fail && r.options.present?
     end
 
     worker_conf = Rails.configuration.worker
-    config_problems = CafeJudge::SandboxDetect.new(compilers: worker_conf[:compiler] || {}).problems(
+    config_problems = CafeJudge::SandboxDetect.new(compilers: worker_conf[:compiler] || {}, judge_dir: host.judge_dir,
+                                                   rails_root: Rails.root).problems(
       effective: ->(lang) { judge.isolate_options_by_lang(lang) },
       host: worker_conf[:isolate_options] || {}, compiler: worker_conf[:compiler_options] || {})
+    config_problems += CafeJudge::SandboxDetect.new(compilers: {}).private_area_problems(worker_conf[:isolate_options] || {})
     config_problems.each { |msg| puts "  CONFIG #{msg}" }
 
     failed = results.count { |r| r.verdict == :fail }

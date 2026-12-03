@@ -1,5 +1,6 @@
 require 'pathname'
 require 'fileutils'
+require 'shellwords'
 require 'logger'
 
 module CafeJudge
@@ -68,7 +69,7 @@ module CafeJudge
         clear_stale_output(testcase)
 
         executable = BoxPaths::BIN + @envelope.language.exec_filename
-        cmd_string = "#{executable} #{testcase.id}"
+        cmd_string = "#{Shellwords.escape(executable.to_s)} #{testcase.id}"
         input = { "#{BoxPaths::INPUT}": paths.input_file.dirname,
                   "#{BoxPaths::DATA}": @workspace.data_dir.cleanpath,
                   "#{BoxPaths::BIN}": @workspace.run_bin_dir.cleanpath }
@@ -93,7 +94,8 @@ module CafeJudge
       evaluate(testcase, meta, err)
     end
 
-    # Options of the run box: the language's own, then the host's (one
+    # Options of the run box: PATH and the box's own /dev
+    # (Isolate::PRIVATE_DEV), the language's own, then the host's (one
     # element, even when empty), --share-net once for a network dataset (the
     # gate was proven by the caller; some languages, postgres, already carry
     # it), the output file, stdin from the input file and stderr into the
@@ -101,7 +103,7 @@ module CafeJudge
     # and a 50 MB cap on what the program writes.
     def run_isolate_args(network: false)
       language = @envelope.language
-      isolate_args = %w[-E PATH]
+      isolate_args = %w[-E PATH] + Isolate::PRIVATE_DEV
       options = [language.isolate_options, @host.isolate_options_for(language.name)]
                 .reject { |part| part.nil? || Text.blank_string?(part) }.join(' ')
       isolate_args << options
@@ -137,14 +139,17 @@ module CafeJudge
     end
 
     # The verdict of a run from isolate's meta (and its stderr, for the log):
-    # the meta status decides, never the time. A clean exit runs the Checker.
+    # the meta status decides, never the time. A clean exit runs the Checker,
+    # after the run's box was cleaned: an uploaded checker sets the same box
+    # up again for itself (Checker#check_in_box).
     def evaluate(testcase, meta, err)
       log "#{tag(testcase)} checking execution result..."
       status = meta['status']
 
       if status.nil? || Text.blank_string?(status.to_s)
         log "#{tag(testcase)} ends normally"
-        check = Checker.new(envelope: @envelope, host: @host, workspace: @workspace, log: @log).check(testcase)
+        check = Checker.new(envelope: @envelope, host: @host, workspace: @workspace, log: @log, isolate: @isolate)
+                       .check(testcase)
         fields = { time: meta['time'] * 1000, memory: meta['max-rss'],
                    result: check[:result], score: check[:score],
                    result_text: Text.cut(check[:comment] || '', RESULT_TEXT_LIMIT) }
