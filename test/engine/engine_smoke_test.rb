@@ -98,6 +98,9 @@ class EngineSmokeTest < ActiveSupport::TestCase
     assert_equal 100.0,  report.after[:points].to_f
     assert_equal 'PP',   report.after[:grader_comment]
     assert_equal tc_ids.map { |id| [id, 'correct'] }, report.evaluations.map { |e| [e[:testcase_id], e[:result]] }
+    stored = Evaluation.where(submission: @sub).where(testcase_id: tc_ids).to_h { |e| [e.testcase_id, [e.result, e.score]] }
+    assert_equal tc_ids.filter_map { |id| stored[id] && [id, *stored[id]] },
+                 report.evaluations_before.map { |e| [e[:testcase_id], e[:result], e[:score]] }
   end
 
   test 'puts the submission and its evaluations back as found after a clean run' do

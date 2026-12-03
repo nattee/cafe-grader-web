@@ -19,7 +19,7 @@ class EngineSmoke
   # submissions were left labelled Python).
   RESTORED_FIELDS = (GRADE_FIELDS + %w[language_id]).freeze
 
-  Report = Struct.new(:submission_id, :dataset_id, :before, :after, :evaluations, :error, keyword_init: true)
+  Report = Struct.new(:submission_id, :dataset_id, :before, :after, :evaluations, :evaluations_before, :error, keyword_init: true)
 
   def initialize(submission, box_id: 99, worker_id: Rails.configuration.worker[:worker_id],
                  compiler: Compiler, evaluator: Evaluator, scorer: Scorer)
@@ -39,7 +39,8 @@ class EngineSmoke
     saved = @sub.slice(*RESTORED_FIELDS)
     evaluation_rows = Evaluation.where(submission: @sub).map(&:attributes)
     report = Report.new(submission_id: @sub.id, dataset_id: dataset.id,
-                        before: before.symbolize_keys, evaluations: [])
+                        before: before.symbolize_keys, evaluations: [],
+                        evaluations_before: stored_evaluations(dataset, evaluation_rows))
     begin
       # A real regrade starts from no rows (Submission#add_judge_job). The
       # evaluator updates the row it finds and its crash path leaves the score
@@ -68,6 +69,16 @@ class EngineSmoke
   end
 
   private
+
+  # The stored Evaluation rows in the shape of Report#evaluations, in testcase order.
+  def stored_evaluations(dataset, rows)
+    by_testcase = rows.index_by { |r| r['testcase_id'] }
+    dataset.testcases.filter_map do |tc|
+      r = by_testcase[tc.id]
+      r && {testcase_id: tc.id, result: Evaluation.results.key(r['result']) || r['result'],
+            score: r['score'], time: r['time'], memory: r['memory'], result_text: r['result_text']}
+    end
+  end
 
   def grade_snapshot
     @sub.reload.slice(*GRADE_FIELDS)

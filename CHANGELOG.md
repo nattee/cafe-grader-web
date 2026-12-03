@@ -10,6 +10,13 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ## [Unreleased]
 
+### Added
+
+- **`bin/rails engine:replay`** re-grades a sample of stored submissions in
+  the real sandbox and compares points and per-testcase results with a saved
+  earlier run (`SAVE=tmp/replay/x.json`, then `AGAINST=...`); exit status 1 on
+  any mismatch. The result files hold ids and grades and are never committed.
+
 ## [4.10.0] — 2026-12-05
 
 ### Security
