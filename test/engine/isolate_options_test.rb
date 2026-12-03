@@ -35,6 +35,14 @@ class IsolateOptionsTest < ActiveSupport::TestCase
     %w[cpp c java python pas haskell rust].each { |lang| assert_equal 10, @judge.compile_time_limit_by_lang(lang) }
   end
 
+  test 'digital gets its /my_lib mount exactly once, as before the host config split' do
+    jar = Rails.configuration.worker[:compiler][:digital]
+    expected = "-p -d /etc -d /tmp:rw -d /my_lib=#{Pathname.new(jar).dirname}"
+    assert_equal expected, @judge.isolate_options_by_lang('digital')
+    @worker_conf[:isolate_options] = { digital: '-d /my_lib=/x' }
+    assert_equal 1, @judge.isolate_options_by_lang('digital').scan('/my_lib').size
+  end
+
   test 'an unknown language gets no extra options' do
     assert_equal '', @judge.isolate_options_by_lang('brainfuck')
   end

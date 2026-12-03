@@ -1,0 +1,75 @@
+require 'pathname'
+
+module CafeJudge
+  # Everything the library needs to know about the machine it runs on.
+  # Built from the worker settings hash (symbol or string keys); the library
+  # reads nothing else about the host.
+  class HostConfig
+    DEFAULT_CHECKER_TIMEOUT = 30
+    DEFAULT_INITIALIZER_TIMEOUT = 120
+    DEFAULT_CHECKER_MEMORY_MB = 2048
+
+    attr_reader :isolate_path, :checker_timeout, :initializer_timeout, :checker_memory_mb,
+                :sandbox_network, :judge_dir, :builtin_checker_dir, :worker_id
+
+    def self.from_hash(hash, builtin_checker_dir:)
+      new(hash || {}, builtin_checker_dir: builtin_checker_dir)
+    end
+
+    def initialize(hash, builtin_checker_dir:)
+      h = self.class.symbolize(hash)
+      @compilers = (h[:compiler] || {}).to_h { |k, v| [k.to_s, v.to_s] }
+      @isolate_options = string_map(h[:isolate_options])
+      @compiler_options = string_map(h[:compiler_options])
+      @isolate_path = h[:isolate_path].to_s
+      limits = h[:limits] || {}
+      @checker_timeout = limits[:checker_timeout] || DEFAULT_CHECKER_TIMEOUT
+      @initializer_timeout = limits[:initializer_timeout] || DEFAULT_INITIALIZER_TIMEOUT
+      @checker_memory_mb = (limits[:checker_memory_mb] || DEFAULT_CHECKER_MEMORY_MB).to_i
+      @checker_sandbox = h[:checker_sandbox] != false
+      @sandbox_network = h[:sandbox_network] || {}
+      judge_path = (h[:directory] || {})[:judge_path]
+      @judge_dir = judge_path && Pathname.new(judge_path.to_s)
+      @builtin_checker_dir = Pathname.new(builtin_checker_dir.to_s)
+      @worker_id = h[:worker_id]
+    end
+
+    def compiler(key)
+      @compilers[key.to_s] || ''
+    end
+
+    def checker_sandbox?
+      @checker_sandbox
+    end
+
+    # Host options from the file; for digital, plus the mount of the jar's
+    # directory as /my_lib unless the file already mounts /my_lib.
+    def isolate_options_for(language_name)
+      configured = @isolate_options[language_name.to_s] || ''
+      return configured unless language_name.to_s == 'digital'
+
+      jar = compiler('digital')
+      return configured if jar.empty? || configured.include?('/my_lib')
+
+      [configured, "-d /my_lib=#{Pathname.new(jar).dirname}"].reject(&:empty?).join(' ')
+    end
+
+    def compiler_options_for(language_name)
+      @compiler_options[language_name.to_s] || ''
+    end
+
+    def self.symbolize(obj)
+      case obj
+      when Hash then obj.to_h { |k, v| [k.to_sym, symbolize(v)] }
+      when Array then obj.map { |v| symbolize(v) }
+      else obj
+      end
+    end
+
+    private
+
+    def string_map(hash)
+      (hash || {}).to_h { |k, v| [k.to_s, v.to_s.strip] }
+    end
+  end
+end

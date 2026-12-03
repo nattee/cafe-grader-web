@@ -77,7 +77,7 @@ module JudgeBase
   end
 
   def host_isolate_options(language_name)
-    Rails.configuration.worker.dig(:isolate_options, language_name.to_sym).to_s.strip
+    LegacyHost.config.isolate_options_for(language_name)
   end
 
   # Extra compiler command-line options this host needs for a language, from
@@ -87,7 +87,7 @@ module JudgeBase
   # learns its unit path from /etc/fpc.cfg, a single file the sandbox cannot
   # mount (isolate binds directories only).
   def host_compiler_options(language_name)
-    Rails.configuration.worker.dig(:compiler_options, language_name.to_sym).to_s.strip
+    LegacyHost.config.compiler_options_for(language_name)
   end
 
   def builtin_isolate_options(language_name)
@@ -108,9 +108,9 @@ module JudgeBase
       # isolate allows a single process/thread without it — every run died
       # with "Ticker: Failed to spawn thread" (signal 6) from the judge hosts'
       # move to Ubuntu 24.04 in 2025-07 until 2026-11.
-      '-p -d /var/lib/ghc'
+      '-p -d /var/lib/ghc -d /tmp:rw'
     when 'digital'
-      "-p -d /etc -d /my_lib=#{Pathname.new(Rails.configuration.worker[:compiler][:digital]).dirname}"
+      '-p -d /etc -d /tmp:rw'
     when 'rust'
       '-p -d /etc/alternatives'
     when 'go'
@@ -427,7 +427,12 @@ module JudgeBase
   end
 
   def worker_limit(key, default)
-    Rails.configuration.worker.dig(:limits, key) || default
+    cfg = LegacyHost.config
+    case key
+    when :checker_timeout then cfg.checker_timeout
+    when :initializer_timeout then cfg.initializer_timeout
+    else Rails.configuration.worker.dig(:limits, key) || default
+    end
   end
 
   # True when a rejudge has started a newer job chain for @sub since this
