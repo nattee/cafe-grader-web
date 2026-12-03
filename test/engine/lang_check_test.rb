@@ -31,27 +31,87 @@ class LangCheckTest < ActiveSupport::TestCase
 
   test 'every built-in program has a compiler class of its own and a path key the sample config defines' do
     sample = File.read(Rails.root.join('config', 'worker.yml.SAMPLE'))
-    LangCheck::PROGRAMS.each do |name, (key, source)|
-      sub = LangCheck::Sub.new("langcheck_#{name}", source, LangCheck::Lang.new(name, name))
-      assert_not_equal Compiler::Blank, Compiler.get_compiler(sub), "#{name} has no real compiler class"
+    LangCheck::PROGRAMS.each do |name, (key, _source)|
+      assert_not_equal CafeJudge::Compiler::Blank, CafeJudge::Compiler.for(name), "#{name} has no real compiler class"
       assert_match(/^    #{key}: /, sample, "worker.yml.SAMPLE has no `compiler: #{key}:` for #{name}")
     end
   end
 
   test 'each compiler class reads the path key langcheck checks for its language' do
-    LangCheck::PROGRAMS.each do |name, (key, source)|
-      sub = LangCheck::Sub.new("langcheck_#{name}", source, LangCheck::Lang.new(name, name))
-      file = "app/engine/compiler/#{Compiler.get_compiler(sub).name.demodulize.underscore}.rb"
-      assert_match(/\[:compiler\]\[:#{key}\]/, File.read(Rails.root.join(file)),
-                   "#{name}: #{file} does not read worker[:compiler][:#{key}]")
+    LangCheck::PROGRAMS.each do |name, (key, _source)|
+      file = "lib/cafe_judge/compiler/#{CafeJudge::Compiler.for(name).name.demodulize.underscore}.rb"
+      assert_match(/@host\.compiler\(:#{key}\)/, File.read(Rails.root.join(file)),
+                   "#{name}: #{file} does not read @host.compiler(:#{key})")
     end
   end
 
-  test 'the stand-in submission answers what the compiler classes ask of a submission and its problem' do
-    sub = LangCheck::Sub.new('langcheck_java', 'src', LangCheck::Lang.new('java', 'java'))
-    assert_same sub, sub.problem
-    assert_equal false, sub.with_managers?
-    assert_equal 'run.sh', sub.exec_filename(sub.language)
-    assert_equal 'submission.java', sub.language.default_submission_filename
+  # The compile half runs on the library, the run half on Evaluator; with a
+  # fake sandbox this shows they meet: the run mounts at /mybin the directory
+  # the compile wrote into, and runs the program the envelope names.
+  def with_fake_sandbox(on_compile)
+    Dir.mktmpdir('langcheck-') do |dir|
+      conf = Rails.configuration.worker
+      saved = conf[:directory][:judge_path]
+      conf[:directory][:judge_path] = dir
+      runs = []
+      box = Object.new
+      box.define_singleton_method(:path) { conf[:isolate_path] }
+      box.define_singleton_method(:box_id) { 99 }
+      box.define_singleton_method(:setup) { |_cg = false| nil }
+      box.define_singleton_method(:cleanup) { |_cg = false| nil }
+      box.define_singleton_method(:run) do |prog, **kw|
+        runs << [prog, kw]
+        next ['', '', nil, {}] if prog.start_with?('/usr/bin/chmod')
+        next on_compile.call(kw[:output].values.first) if runs.size == 1
+
+        File.write(Pathname.new(kw[:output].values.first) + 'stdout.txt', "42\n")
+        ['', '', nil, {'exitcode' => 0}]
+      end
+      CafeJudge::Isolate.stub(:new, ->(**) { box }) { yield runs, Pathname.new(dir) }
+    ensure
+      conf[:directory][:judge_path] = saved
+    end
+  end
+
+  test 'with a fake sandbox: compiled by the library, run from the same directory, a pass' do
+    compiled = lambda do |mybin|
+      File.write(Pathname.new(mybin) + 'a.out', 'BINARY')
+      ['', '', nil, {'exitcode' => 0}]
+    end
+    with_fake_sandbox(compiled) do |runs, judge|
+      result = LangCheck.new(compilers: { cpp: '/bin/sh' }).check('cpp')
+      assert_equal :pass, result.verdict, result.detail
+      base = judge + 'isolate_submission' + 'langcheck_cpp'
+      compile_prog, compile_kw = runs[0]
+      assert_match %r{ -o /mybin/a\.out -iquote /source -iquote /source_manager -DEVAL -std=gnu\+\+17 -O2 -pipe -s -static /source/submission\.cpp\z},
+                   compile_prog
+      assert_equal({ '/mybin': base + 'compile' }, compile_kw[:output])
+      assert_equal LangCheck::PROGRAMS['cpp'].last, File.read(base + 'source' + 'submission.cpp')
+      run_prog, run_kw = runs[2]
+      assert_equal '/mybin/a.out 0', run_prog
+      assert_equal base + 'compile', run_kw[:input][:'/mybin']
+      assert_includes run_kw[:isolate_args].join(' '), '-o /output/stdout.txt'
+    end
+  end
+
+  test 'with a fake sandbox: a compile error is a compile failure with the compiler output' do
+    failed = ->(_mybin) { ['', "submission.cpp:1: error: boom\n", nil, {'exitcode' => 1}] }
+    with_fake_sandbox(failed) do |runs, _judge|
+      result = LangCheck.new(compilers: { cpp: '/bin/sh' }).check('cpp')
+      assert_equal [:fail, :compile], [result.verdict, result.phase]
+      assert_equal 'submission.cpp:1: error: boom', result.detail
+      assert_equal 2, runs.size, 'the compile and its chmod; nothing is run'
+    end
+  end
+
+  test 'the envelope of a built-in program answers what the compiler classes ask of a submission and its problem' do
+    envelope = LangCheck.new(compilers: {}).envelope_for('java', 'src')
+    assert_equal false, envelope.dataset.with_managers?
+    assert_equal 'run.sh', envelope.language.exec_filename
+    assert_equal 'submission.java', envelope.submission.source_filename
+    assert_equal 'src', envelope.submission.source_bytes
+    assert_equal '-p -d /etc/alternatives', envelope.language.isolate_options, 'the language part only; the host adds its own'
+    assert_equal [10, 21, true], [envelope.language.compile_timeout_s, envelope.language.compile_wall_s, envelope.language.need_cg]
+    assert CafeJudge::Envelope.validate!(envelope.to_h)
   end
 end

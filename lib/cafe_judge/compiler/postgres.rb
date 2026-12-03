@@ -1,25 +1,26 @@
-class Compiler::Postgres < Compiler
+require 'yaml'
+
+class CafeJudge::Compiler::Postgres < CafeJudge::Compiler
   # postgres requires config file
   # this error happens when a user submits to non-postgreSQL problem
   # but accidentally select postgres as the programming language,
   # which trigger compilation as postgres
   def validate
-    #unless @prob_config_file && File.exists?(@prob_config_file)
+    # unless @prob_config_file && File.exists?(@prob_config_file)
     #  raise GraderError.new("Compiling as PostgreSQL but the Problem does not have PostgreSQL config file.",
     #                        submission_id: @sub.id)
-    #end
+    # end
     super()
   end
 
   def pre_compile
     sql = File.read(@source_file)
-    sql = "\\set ON_ERROR_STOP\nEXPLAIN " + sql;
-    @explain_file = @source_path + "explain.sql"
-    File.write(@explain_file,sql)
-
+    sql = "\\set ON_ERROR_STOP\nEXPLAIN " + sql
+    @explain_file = @workspace.source_dir + "explain.sql"
+    File.write(@explain_file, sql)
   end
 
-  def build_compile_command(source,bin)
+  def build_compile_command(source, bin)
     # this basically is no-op, which always pass
     cmd = [
       "/usr/bin/echo "
@@ -27,7 +28,7 @@ class Compiler::Postgres < Compiler
     return cmd.join ' '
 
     # parse the options
-    config = YAML.load_file(@prob_config_file,symbolize_names: true)
+    config = YAML.load_file(@workspace.init_config_file, symbolize_names: true)
     dbname = config[:database_name]
     user = config[:run_database_user]
     password = config[:run_database_password]
@@ -35,7 +36,7 @@ class Compiler::Postgres < Compiler
       "/usr/bin/psql",
       "postgres://#{user}:#{password}@127.0.0.1/#{dbname}",
       "-f",
-      @isolate_source_path + "explain.sql"
+      CafeJudge::BoxPaths::SOURCE + "explain.sql"
     ]
     return cmd.join ' '
   end
@@ -49,11 +50,11 @@ class Compiler::Postgres < Compiler
     source_text = File.read(@source_file)
 
     # parse the options
-    config = YAML.load_file(@prob_config_file,symbolize_names: true)
+    config = YAML.load_file(@workspace.init_config_file, symbolize_names: true)
 
     # a script is a ruby script
     bin_text = <<~BINARY
-    #!#{Rails.configuration.worker[:compiler][:ruby]}
+    #!#{@host.compiler(:ruby)}
     require 'open3'
     sql = <<-SQL
       #{source_text}
@@ -70,6 +71,6 @@ class Compiler::Postgres < Compiler
     puts out
     BINARY
 
-    File.write(@exec_file,bin_text)
+    File.write(@exec_file, bin_text)
   end
 end

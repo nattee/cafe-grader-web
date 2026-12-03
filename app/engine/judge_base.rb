@@ -21,10 +21,6 @@ module JudgeBase
   StdErrFilename = 'stderr.txt'
   AnsFilename = 'answer.txt'
 
-  COMPILE_RESULT_STDOUT_FILENAME = 'compile_output'
-  COMPILE_RESULT_STDERR_FILENAME = 'compile_err'
-  COMPILE_RESULT_META_FILENAME = 'compile_meta'
-
   # color for Rainbow
   COLOR_SUB = :skyblue
   COLOR_TESTCASE = :salmon
@@ -70,16 +66,6 @@ module JudgeBase
 
   def host_isolate_options(language_name)
     LegacyHost.config.isolate_options_for(language_name)
-  end
-
-  # Extra compiler command-line options this host needs for a language, from
-  # worker.yml `compiler_options: <language>:` — the compiler-flag counterpart
-  # of host_isolate_options, for what cannot be solved by a mount. Written by
-  # `bin/rails engine:detect` too. Only Compiler::Pascal reads it today: fpc
-  # learns its unit path from /etc/fpc.cfg, a single file the sandbox cannot
-  # mount (isolate binds directories only).
-  def host_compiler_options(language_name)
-    LegacyHost.config.compiler_options_for(language_name)
   end
 
   def builtin_isolate_options(language_name)
@@ -412,6 +398,34 @@ module JudgeBase
 
   def superseded_result
     EngineResponse::Result.failure(error: Job::SUPERSEDED_RESULT)
+  end
+
+  # The library's view of the directories the prepare_* methods above set up,
+  # every path the one the legacy chain uses: call it after
+  # prepare_submission_directory and prepare_worker_dataset (so manager_dir
+  # is the dataset's source_manager), and with a testcase after
+  # prepare_testcase_directory(sub, testcase) — `testcases` then holds that
+  # one. A path no prepare_* call has set yet is nil.
+  def library_workspace(testcase = nil)
+    testcases = {}
+    if testcase
+      unless @prob_testcase_path && @prob_testcase_path.basename.to_s == testcase.id.to_s
+        raise ArgumentError, "testcase #{testcase.id} is not the one prepare_testcase_directory set up"
+      end
+
+      testcases[testcase.id] = CafeJudge::TestcasePaths.new(
+        input_dir: @input_path, input_file: @input_file, answer_file: @ans_file,
+        case_dir: @sub_testcase_path, output_dir: @output_path, output_file: @output_file,
+        meta_file: @sub_testcase_path && @sub_testcase_path + 'meta.txt',
+        stderr_file: @sub_testcase_path && @sub_testcase_path + StdErrFilename)
+    end
+    CafeJudge::Workspace.new(source_dir: @source_path, manager_dir: @manager_path,
+                             compile_dir: @compile_path, compile_result_dir: @compile_result_path,
+                             run_bin_dir: @mybin_path, data_dir: @prob_data_path,
+                             checker_file: @prob_checker_file, problem_dir: @problem_path,
+                             init_dir: @prob_init_path, init_file: @prob_init_file,
+                             init_config_file: @prob_config_file, init_work_dir: @prob_init_work_path,
+                             testcases: testcases)
   end
 
   # set up directory and path/filename of the testcase directory

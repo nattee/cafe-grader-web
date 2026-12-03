@@ -1,9 +1,9 @@
-class Compiler::Rust < Compiler
+class CafeJudge::Compiler::Go < CafeJudge::Compiler
   def build_compile_command(source, bin)
     cmd = [
-      "#{Rails.configuration.worker[:compiler][:rust]}",
+      "#{@host.compiler(:go)}",
+      "build",
       "-o #{bin}",
-      "-O",
       source
     ]
     return cmd.join ' '

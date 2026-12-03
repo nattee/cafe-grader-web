@@ -98,7 +98,9 @@ class IsolateOptionsTest < ActiveSupport::TestCase
 
   # worker.yml `compiler_options:` — host-dependent compiler flags
   def pascal_command
-    compiler = Compiler::Pascal.new('test-worker', 'test-box')
+    compiler = CafeJudge::Compiler::Pascal.new(envelope: LangCheck.new(compilers: {}).envelope_for('pas', ''),
+                                               host: LegacyHost.config, box_id: 'test-box',
+                                               workspace: CafeJudge::Workspace.new(source_dir: Pathname.new('/w/source')))
     compiler.build_compile_command('/source/submission.pas', '/mybin/submission')
   end
 

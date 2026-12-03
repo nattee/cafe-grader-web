@@ -310,7 +310,7 @@ problem*, not only imports. What it needs from the operator:
 
 **Verified on both sides.** CMS 1.4.dev3 ships exactly one C++ language,
 `cpp11_gpp`, compiling with `-std=gnu++11` (`cms/grading/languages/cpp11_gpp.py:68`).
-Cafe hardcodes `-std=gnu++17` (`app/engine/compiler/cpp.rb:27`). **Every imported
+Cafe hardcodes `-std=gnu++17` (`lib/cafe_judge/compiler/cpp.rb:27`). **Every imported
 task is therefore graded under a different language standard than it was
 authored and tested against.**
 

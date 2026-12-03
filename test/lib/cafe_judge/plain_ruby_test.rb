@@ -11,8 +11,9 @@ class CafeJudgePlainRubyTest < ActiveSupport::TestCase
   end
 
   test 'the library loads and eager-loads in a Ruby process without Rails' do
-    script = <<~RUBY
+    script = <<~'RUBY'
       require 'zeitwerk'
+      require 'tmpdir'
       module CafeJudge; end
       loader = Zeitwerk::Loader.new
       loader.push_dir(ARGV[0], namespace: CafeJudge)
@@ -33,6 +34,41 @@ class CafeJudgePlainRubyTest < ActiveSupport::TestCase
       abort 'sink' unless sink.calls == [[:failed, :boom]]
       out, _e, _s, timed = CafeJudge::BoundedRun.call(['echo', 'hi'], timeout: 5)
       abort 'bounded' unless out == "hi\n" && !timed
+      # every language's compiler, every hook, on a box that always succeeds
+      box = Class.new do
+        def setup(_cg = false) = nil
+        def cleanup(_cg = false) = nil
+
+        def run(prog, output: {}, **)
+          File.write(File.join(output.values.first.to_s, 'cafe_code.pyc'), '') unless prog.start_with?('/usr/bin/chmod')
+          ['', '', nil, { 'exitcode' => 0 }]
+        end
+      end.new
+      Dir.mktmpdir do |dir|
+        root = Pathname.new(dir)
+        keys = CafeJudge::Compiler::COMPILER_PATH_KEYS.values.flatten.uniq
+        keys.each { |k| File.write(root + k.to_s, '') }
+        host = CafeJudge::HostConfig.from_hash({ compiler: keys.to_h { |k| [k, (root + k.to_s).to_s] } }, builtin_checker_dir: dir)
+        (CafeJudge::Compiler::COMPILER_PATH_KEYS.keys + %w[archive text]).each do |lang|
+          base = root + ('ws_' + lang)
+          ws = CafeJudge::Workspace.new(source_dir: base + 's', manager_dir: base + 'm', compile_dir: base + 'c',
+                                        compile_result_dir: base + 'r', init_config_file: base + 'pg.yml', testcases: {})
+          [ws.source_dir, ws.manager_dir, ws.compile_dir, ws.compile_result_dir].each(&:mkpath)
+          File.write(ws.init_config_file, 'table_name_translation: [t]')
+          exec = { 'cpp' => 'a.out', 'python' => 'cafe_code.py', 'java' => 'run.sh', 'digital' => 'run.sh' }.fetch(lang, 'submission')
+          envelope = CafeJudge::Envelope.new(
+            'protocol' => 1, 'job' => { 'kind' => 'grade', 'requires' => [] },
+            'submission' => { 'id' => 1, 'language' => lang, 'source' => { 'inline' => 'public class A {}', 'filename' => 'main.src' } },
+            'language' => { 'name' => lang, 'pretty_name' => nil, 'exec_filename' => exec, 'need_cg' => false,
+                            'isolate_options' => '', 'compile_timeout_s' => 10, 'compile_wall_s' => 21 },
+            'dataset' => { 'id' => 1, 'problem_id' => 1, 'problem_name' => 'p', 'time_limit' => 1, 'cpu_kill_s' => 1.2,
+                           'wall_limit_s' => 3, 'memory_limit' => 64, 'network_access' => false, 'evaluation_type' => 'default',
+                           'score_type' => 'sum', 'compilation_type' => 'self_contained', 'main_filename' => nil,
+                           'initializer_filename' => nil, 'testcases' => [] })
+          result = CafeJudge::Compiler.for(lang).new(envelope: envelope, host: host, workspace: ws, box_id: 1, isolate: box).compile
+          abort('compile ' + lang) unless result.ok
+        end
+      end
       puts CafeJudge::HostConfig.name
     RUBY
     out, err, status = Open3.capture3(RbConfig.ruby, '-e', script, Rails.root.join('lib/cafe_judge').to_s)

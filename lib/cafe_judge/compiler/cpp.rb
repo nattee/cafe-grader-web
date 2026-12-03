@@ -1,10 +1,10 @@
-class Compiler::C < Compiler
+class CafeJudge::Compiler::Cpp < CafeJudge::Compiler
   def build_compile_command(source, bin)
     sources = [ source ]
 
     glob_dir = [
-      [@source_path, @isolate_source_path],
-      [@manager_path, @isolate_source_manager_path],
+      [@workspace.source_dir, CafeJudge::BoxPaths::SOURCE],
+      [@workspace.manager_dir, CafeJudge::BoxPaths::SOURCE_MANAGER],
     ]
 
     glob_dir.each do |dir|
@@ -20,11 +20,11 @@ class Compiler::C < Compiler
     end
 
     cmd = [
-      "#{Rails.configuration.worker[:compiler][:c]}",
+      "#{@host.compiler(:cpp)}",
       "-o #{bin}",
-      "-iquote #{@isolate_source_path}",
-      "-iquote #{@isolate_source_manager_path}",
-      "-DEVAL -std=gnu17 -O2 -pipe -s -static",
+      "-iquote #{CafeJudge::BoxPaths::SOURCE}",
+      "-iquote #{CafeJudge::BoxPaths::SOURCE_MANAGER}",
+      "-DEVAL -std=gnu++17 -O2 -pipe -s -static",
       sources.join(' ')
     ]
     return cmd.join ' '

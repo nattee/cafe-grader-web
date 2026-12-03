@@ -1,0 +1,232 @@
+require 'pathname'
+require 'logger'
+
+module CafeJudge
+  # Compiles one submission in the sandbox. Reads what to compile from an
+  # Envelope, what this machine has from a HostConfig, and works in a
+  # Workspace whose directories the caller has created and filled (the
+  # dataset's managers in manager_dir; source_dir, compile_dir and
+  # compile_result_dir may be empty). One subclass per language, in
+  # compiler/; Compiler.for picks it.
+  #
+  # Hooks a language subclass implements:
+  #   build_compile_command(isolate_source, isolate_bin)  MUST: the command
+  #       run in the box. isolate_source is the box path of the file to
+  #       compile (the dataset's main file for a with-managers problem),
+  #       isolate_bin the box path of the program to produce.
+  #   validate              MAY: checks before anything runs; call super.
+  #   pre_compile           MAY: runs before the compiler (java finds the
+  #                         public class and writes <Class>.java).
+  #   check_compile_result(out, err, status, meta)  MAY: decides the outcome,
+  #                         a CompileResult; by default isolate's exit code.
+  #   post_compile          MAY: runs after a successful compile, usually to
+  #                         write the run script of a scripting language.
+  # In the hooks: @envelope, @host, @workspace, @source_file (the
+  # submission's file in source_dir) and @exec_file (the program in
+  # compile_dir, set by compile_in_sandbox).
+  class Compiler
+    # A post_compile that raised. The legacy adapter tells it apart from the
+    # errors before and during the sandbox run: a superseded chain returned
+    # before post_compile ever ran, so it still only reports the supersession.
+    class PostCompileError < CafeJudge::Error; end
+
+    COMPILE_RESULT_STDOUT_FILENAME = 'compile_output'
+    COMPILE_RESULT_STDERR_FILENAME = 'compile_err'
+    COMPILE_RESULT_META_FILENAME = 'compile_meta'
+
+    # language name => the `compiler:` keys of worker.yml its subclass needs
+    # a path under. Languages that need no program (archive, text) are
+    # absent. test/engine/compiler_configured_test.rb checks each subclass
+    # against this list.
+    COMPILER_PATH_KEYS = {
+      'cpp' => %i[cpp], 'c' => %i[c], 'python' => %i[python], 'ruby' => %i[ruby],
+      'java' => %i[javac], 'digital' => %i[digital], 'haskell' => %i[haskell],
+      'php' => %i[php], 'pas' => %i[pas], 'rust' => %i[rust], 'go' => %i[go],
+      'postgres' => %i[ruby]
+    }.freeze
+
+    WHITESPACE_ONLY = /\A[[:space:]]*\z/
+
+    # The subclass for a language name; CafeJudge::Error for an unknown one.
+    def self.for(language_name)
+      case language_name
+      when 'cpp' then Cpp
+      when 'c' then C
+      when 'python' then Python
+      when 'ruby' then Ruby
+      when 'java' then Java
+      when 'digital' then Digital
+      when 'haskell' then Haskell
+      when 'php' then Php
+      when 'pas' then Pascal
+      when 'rust' then Rust
+      when 'go' then Go
+      when 'postgres' then Postgres
+      when 'archive', 'text' then Blank
+      else raise CafeJudge::Error, "Unsupported language (#{language_name})"
+      end
+    end
+
+    # nil when this host has every compiler the language needs; otherwise the
+    # error to raise. Without this check a compile command was built with an
+    # empty program name and ran anyway: PHP (no `compiler: php:` line on any
+    # host) came back as a compilation error with an empty message, Pascal
+    # (the class read a key the file does not have) as `execve("-O1")` — both
+    # blamed on the student, for years. A grader error is the honest verdict.
+    def self.configuration_error(language_name, pretty_name, host)
+      COMPILER_PATH_KEYS.fetch(language_name, []).each do |key|
+        path = host.compiler(key)
+        problem = if path.empty?
+          "worker.yml has no `compiler: #{key}:` path"
+        elsif !File.exist?(path)
+          "the `compiler: #{key}:` path #{path} does not exist"
+        end
+        next unless problem
+
+        shown = pretty_name.nil? || pretty_name.match?(WHITESPACE_ONLY) ? language_name : pretty_name
+        return CafeJudge::Error.new("No compiler for #{language_name} on this judge host: #{problem} " \
+                                    '(run `bin/rails engine:detect`, then `bin/rails engine:langcheck`)',
+                                    message_for_user: "The grader is not set up for #{shown} " \
+                                                      '(this is not an error in your code; please tell the staff)',
+                                    failure_class: :missing_compiler)
+      end
+      nil
+    end
+
+    attr_reader :envelope, :host, :workspace, :box_id
+
+    # log: nil or a callable ->(message, severity = Logger::INFO).
+    # isolate: the box to use (a test's fake, or LangCheck's own); by default
+    # a CafeJudge::Isolate on box_id with the host's isolate.
+    def initialize(envelope:, host:, workspace:, box_id:, log: nil, isolate: nil)
+      @envelope = envelope
+      @host = host
+      @workspace = workspace
+      @box_id = box_id
+      @log = log
+      @isolate = isolate || CafeJudge::Isolate.new(path: host.isolate_path, box_id: box_id, log: log)
+      @source_file = workspace.source_dir + envelope.submission.source_filename
+    end
+
+    def validate
+      raise CafeJudge::Error, "Sub ##{@envelope.submission.id} cannot find dataset " unless @envelope.dataset
+    end
+
+    def ensure_configured!
+      error = Compiler.configuration_error(@envelope.language.name, @envelope.language.pretty_name, @host)
+      raise error if error
+    end
+
+    # Compiles the submission: the checks, the box, the source file, the
+    # sandbox run, the outcome, and post_compile on success. Returns a
+    # CompileResult whose message is the compiler's output, not truncated.
+    # Raises CafeJudge::Error (PostCompileError from post_compile).
+    def compile
+      validate
+      ensure_configured!
+      need_cg = @envelope.language.need_cg
+      @isolate.setup(need_cg)
+      begin
+        write_source
+        out, err, status, meta = compile_in_sandbox(need_cg)
+      ensure
+        @isolate.cleanup(need_cg)
+      end
+
+      result = check_compile_result(out, err, status, meta)
+      result.elapsed_ms ||= wall_ms(meta)
+      run_post_compile if result.ok
+      result
+    end
+
+    # The stored source, byte for byte, as source_dir/<source filename>.
+    def write_source
+      File.binwrite(@source_file.cleanpath, @envelope.submission.source_bytes)
+      log "Save contestant file to #{@source_file.cleanpath}"
+    end
+
+    # The sandboxed part of a compile: pre_compile, the compiler run, and the
+    # chmod of what it produced. Needs the box set up and the source written.
+    # Returns isolate's [out, err, status, meta]. Kept apart from #compile so
+    # that LangCheck (bin/rails engine:langcheck) runs the very same sandbox
+    # call on a built-in program.
+    def compile_in_sandbox(need_cg)
+      language = @envelope.language
+      @exec_file = @workspace.compile_dir + language.exec_filename
+      pre_compile
+
+      compile_meta = @workspace.compile_result_dir + COMPILE_RESULT_META_FILENAME
+      compile_stdout_file = @workspace.compile_result_dir + COMPILE_RESULT_STDOUT_FILENAME
+      compile_stderr_file = @workspace.compile_result_dir + COMPILE_RESULT_STDERR_FILENAME
+
+      # the dataset's main file for a with-managers problem, else the submission
+      isolate_source_file = @envelope.dataset.with_managers? ? isolate_main_file : isolate_submission_file
+      isolate_bin_file = BoxPaths::BIN + language.exec_filename
+      cmd_string = build_compile_command(isolate_source_file, isolate_bin_file)
+
+      output = { "#{BoxPaths::BIN}": @workspace.compile_dir.cleanpath }
+      input = { "#{BoxPaths::SOURCE}": @workspace.source_dir.cleanpath,
+                "#{BoxPaths::SOURCE_MANAGER}": @workspace.manager_dir.cleanpath }
+      time_limit = language.compile_timeout_s
+      out, err, status, meta = @isolate.run(cmd_string,
+                                            input: input, output: output,
+                                            time_limit: time_limit, cpu_kill: Isolate.kill_point_for(time_limit),
+                                            wall_limit: language.compile_wall_s, mem_limit: 1024,
+                                            isolate_args: compile_isolate_args,
+                                            meta: compile_meta, cg: need_cg)
+
+      File.write(compile_stdout_file, out)
+      File.write(compile_stderr_file, err)
+
+      # the compiler ran as the box's user; let the host read what it made
+      @isolate.run("/usr/bin/chmod -R 0777 #{BoxPaths::BIN}", output: output)
+
+      [out, err, status, meta]
+    end
+
+    # Options of the compile box: the language's own, then the host's.
+    def compile_isolate_args
+      parts = [@envelope.language.isolate_options, @host.isolate_options_for(@envelope.language.name)]
+      %w[-p -E PATH] + parts.reject { |part| part.nil? || part.match?(WHITESPACE_ONLY) }
+    end
+
+    def build_compile_command(isolate_source, isolate_bin)
+    end
+
+    def pre_compile
+    end
+
+    def post_compile
+    end
+
+    def check_compile_result(out, err, _status, meta)
+      if meta['exitcode'] == 0
+        CompileResult.new(ok: true, message: out)
+      else
+        CompileResult.new(ok: false, message: err)
+      end
+    end
+
+    private
+
+    def isolate_submission_file = BoxPaths::SOURCE + @envelope.submission.source_filename
+
+    def isolate_main_file = BoxPaths::SOURCE_MANAGER + (@envelope.dataset.main_filename || '')
+
+    def run_post_compile
+      post_compile
+    rescue => e
+      raise PostCompileError, "Error during post_compile of Sub ##{@envelope.submission.id} " \
+                              "(Language = #{@envelope.language.name}), msg = #{e.message}  "
+    end
+
+    def wall_ms(meta)
+      wall = meta && meta['time-wall']
+      wall && (wall * 1000).round
+    end
+
+    def log(message, severity = Logger::INFO)
+      @log&.call(message, severity)
+    end
+  end
+end

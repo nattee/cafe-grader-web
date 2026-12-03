@@ -1,4 +1,4 @@
-class Compiler::Blank < Compiler
+class CafeJudge::Compiler::Blank < CafeJudge::Compiler
   def build_compile_command(source, bin)
     # this basically is no-op
     cmd = [

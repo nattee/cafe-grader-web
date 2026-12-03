@@ -52,6 +52,10 @@ class EnvelopeBuilder
 
   def testcase_list = @testcases || @dataset.testcases.display_order.to_a
 
+  # As Evaluator#execute reads it: a judge host running this code on a
+  # database not yet migrated to the column (2026-12-02) must still grade.
+  def network_access = @dataset.has_attribute?(:network_access) && @dataset.network_access?
+
   def job_section
     {
       'kind' => 'grade', 'shadow' => false,
@@ -64,7 +68,7 @@ class EnvelopeBuilder
     out = ["lang:#{language.name}"]
     out << 'cg' if isolate_need_cg_by_lang(language.name)
     out << 'postgres' if language.name == 'postgres'
-    out << 'net' if @dataset.network_access
+    out << 'net' if network_access
     out
   end
 
@@ -80,7 +84,8 @@ class EnvelopeBuilder
     { 'inline' => Base64.strict_encode64(src.b), 'encoding' => 'base64' }
   end
 
-  # Compiler#get_submission_filename: the problem's, else the language's default.
+  # The submission's file name (the rule of the legacy Compiler#get_submission_filename):
+  # the problem's, else the language's default.
   def source_filename
     if problem.with_managers? && problem.submission_filename.blank?
       raise GraderError.new('Manager Error: no submission filename', submission_id: @sub.id)
@@ -108,7 +113,7 @@ class EnvelopeBuilder
       'time_limit' => time_limit,
       'cpu_kill_s' => IsolateRunner.kill_point_for(time_limit),
       'wall_limit_s' => IsolateRunner.wall_limit_for(time_limit),
-      'memory_limit' => memory_limit, 'network_access' => @dataset.network_access,
+      'memory_limit' => memory_limit, 'network_access' => network_access,
       'evaluation_type' => @dataset.evaluation_type, 'score_type' => @dataset.score_type,
       'compilation_type' => problem.compilation_type,
       'main_filename' => @dataset.main_filename.presence,

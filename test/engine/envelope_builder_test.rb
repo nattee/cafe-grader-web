@@ -73,6 +73,20 @@ class EnvelopeBuilderTest < ActiveSupport::TestCase
     assert_equal %w[lang:cpp net], builder_for_language('cpp').build.dig('job', 'requires')
   end
 
+  # The compile job builds an envelope since the compile moved into the
+  # library; a judge host must still compile against a database that does
+  # not have the column yet, as Evaluator#execute already allows.
+  test 'a database without the network_access column builds an envelope without network' do
+    has = ->(name) { name.to_s != 'network_access' }
+    @ds.stub(:has_attribute?, has) do
+      @ds.stub(:network_access?, -> { raise NoMethodError, 'no column' }) do
+        envelope = builder_for_language('cpp').build
+        assert_equal false, envelope.dig('dataset', 'network_access')
+        assert_equal ['lang:cpp'], envelope.dig('job', 'requires')
+      end
+    end
+  end
+
   test 'a source that is not valid UTF-8 travels as base64 and comes back byte-identical' do
     # the DB column (utf8mb4) cannot hold such bytes, so the record is only
     # assigned, not saved: the builder reads the attribute

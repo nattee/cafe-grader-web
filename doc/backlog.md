@@ -828,7 +828,7 @@ falling back to `Language#default_submission_filename`); which languages a
 problem accepts is per problem.
 
 **Still in code, keyed by `Language#name`:** the compile command (one class per
-language under `app/engine/compiler/`, chosen by `Compiler.get_compiler`;
+language under `lib/cafe_judge/compiler/`, chosen by `CafeJudge::Compiler.for`;
 compiler binaries from `config/worker.yml` `compiler:`), the sandbox options
 (`JudgeBase#isolate_options_by_lang`, `#isolate_need_cg_by_lang`), and the
 editor mode (`ApplicationHelper#get_ace_mode`, plus the Ace mode list in
