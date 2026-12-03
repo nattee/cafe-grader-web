@@ -28,7 +28,7 @@ module CafeJudge
     TestcaseInfo = Data.define(:id, :num, :code_name, :group, :weight, :input, :answer) do
       # The directory name of the testcase; the same rule as Testcase#get_name_for_dir.
       def dir_name
-        code_name.nil? || code_name.empty? ? num.to_s : code_name
+        code_name.nil? || code_name.strip.empty? ? num.to_s : code_name
       end
     end
 
@@ -43,15 +43,40 @@ module CafeJudge
     # small built-in walk of the same schema (required, type, enum, items,
     # $ref, allOf) does the check.
     def self.validate!(hash, files: false)
+      hash = stringify(hash)
       fragment = files ? '#/definitions/envelope_files' : '#/definitions/envelope'
       errors = if gem_available?
-        JSON::Validator.fully_validate(schema, hash, fragment: fragment)
+        JSON::Validator.fully_validate(schema, hash, fragment: fragment) + bound_errors(hash)
       else
         Walker.new(schema).errors(hash, schema.dig('definitions', files ? 'envelope_files' : 'envelope'), '#')
       end
       raise Invalid, "invalid envelope: #{errors.join('; ')}" unless errors.empty?
 
       true
+    end
+
+    # Deep copy with every hash key a String, so both validators see the same thing.
+    def self.stringify(obj)
+      case obj
+      when Hash then obj.to_h { |k, v| [k.to_s, stringify(v)] }
+      when Array then obj.map { |v| stringify(v) }
+      else obj
+      end
+    end
+
+    # The json-schema gem ignores draft-06's numeric exclusiveMinimum, so the
+    # positive-number bounds are checked here for the gem path (the built-in
+    # walker enforces them itself from the schema).
+    def self.bound_errors(hash)
+      d = hash['dataset']
+      l = hash['language']
+      checks = []
+      checks += %w[time_limit cpu_kill_s wall_limit_s].map { |k| [d, k, "#/dataset/#{k}"] } if d.is_a?(Hash)
+      checks += %w[compile_timeout_s compile_wall_s].map { |k| [l, k, "#/language/#{k}"] } if l.is_a?(Hash)
+      checks.filter_map do |h, k, path|
+        v = h[k]
+        "#{path}: #{v.inspect} must be greater than 0" if v.is_a?(Numeric) && v <= 0
+      end
     end
 
     def self.schema
@@ -84,6 +109,8 @@ module CafeJudge
         schema = resolve(schema)
         out = []
         schema.fetch('allOf', []).each { |s| out.concat(errors(value, s, path)) }
+        out.concat(any_of_errors(value, schema, path))
+        out.concat(bound_errors(value, schema, path)) if value.is_a?(Numeric)
         if (types = schema['type'])
           return out + ["#{path}: expected #{Array(types).join(' or ')}"] unless Array(types).any? { |t| match?(value, t) }
         end
@@ -96,6 +123,22 @@ module CafeJudge
       end
 
       private
+
+      def any_of_errors(value, schema, path)
+        alts = schema['anyOf']
+        return [] if alts.nil? || alts.any? { |s| errors(value, s, path).empty? }
+
+        ["#{path}: matches none of the alternatives"]
+      end
+
+      def bound_errors(value, schema, path)
+        out = []
+        out << "#{path}: #{value} is below #{schema['minimum']}" if schema['minimum'] && value < schema['minimum']
+        if schema['exclusiveMinimum'] && value <= schema['exclusiveMinimum']
+          out << "#{path}: #{value} must be greater than #{schema['exclusiveMinimum']}"
+        end
+        out
+      end
 
       def object_errors(value, schema, path)
         out = schema.fetch('required', []).reject { |k| value.key?(k) }.map { |k| "#{path}: missing #{k}" }
@@ -120,6 +163,7 @@ module CafeJudge
     attr_reader :submission, :language, :dataset
 
     def initialize(hash)
+      hash = self.class.stringify(hash)
       @hash = hash
       s = hash.fetch('submission')
       @submission = SubmissionInfo.new(id: s['id'], language: s['language'], source: s['source'],

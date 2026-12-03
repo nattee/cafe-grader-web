@@ -16,13 +16,29 @@ class EnvelopeBuilderTest < ActiveSupport::TestCase
     e = EnvelopeBuilder.new(@sub, @ds).build
     assert_equal 1, e['protocol']
     assert_equal @sub.id, e.dig('submission', 'id')
-    assert_equal @sub.source, CafeJudge::Envelope.new(e).submission.source_bytes
+    assert_equal @sub.source.b, CafeJudge::Envelope.new(e).submission.source_bytes.b
     assert_equal @ds.testcases.count, e.dig('dataset', 'testcases').size
     refute e['dataset'].key?('files')
     assert_equal %w[grade], [e.dig('job', 'kind')]
     assert_equal false, e.dig('job', 'shadow')
     assert_nothing_raised { CafeJudge::Envelope.validate!(e) }
     assert_nothing_raised { JSON.generate(e) }
+  end
+
+  test 'a non-ASCII source (a Thai comment) comes back byte-identical' do
+    @sub.source = "// ทดสอบ\nint main(){}\n"
+    e = EnvelopeBuilder.new(@sub, @ds).build
+    assert_nil e.dig('submission', 'source', 'encoding')
+    assert_equal @sub.source.b, CafeJudge::Envelope.new(JSON.parse(JSON.generate(e))).submission.source_bytes.b
+  end
+
+  test 'NULL time and memory limits become the documented defaults, so the envelope holds numbers' do
+    # legacy: Dataset#set_default is never called, so nil reaches isolate and fails there
+    @ds.update_columns(time_limit: nil, memory_limit: nil)
+    e = EnvelopeBuilder.new(@sub, Dataset.find(@ds.id)).build
+    assert_equal [1.0, 512, 1.2, 3.0], e['dataset'].values_at('time_limit', 'memory_limit', 'cpu_kill_s', 'wall_limit_s')
+    assert_equal 1.0, e.dig('job', 'cost', 'time_limit')
+    assert_nothing_raised { CafeJudge::Envelope.validate!(e) }
   end
 
   test 'timing fields follow the rule of rev 2342' do

@@ -46,9 +46,9 @@ class CafeJudgeEnvelopeTest < ActiveSupport::TestCase
   end
 
   test 'dir_name is the code name unless it is nil or empty' do
-    tcs = ['a b', '', nil].each_with_index.map { |c, i| { 'id' => i, 'num' => i + 1, 'code_name' => c, 'group' => 1, 'weight' => 1 } }
+    tcs = ['a b', '', '  ', nil].each_with_index.map { |c, i| { 'id' => i, 'num' => i + 1, 'code_name' => c, 'group' => 1, 'weight' => 1 } }
     names = CafeJudge::Envelope.new(sample(testcases: tcs)).dataset.testcases.map(&:dir_name)
-    assert_equal ['a b', '2', '3'], names
+    assert_equal ['a b', '2', '3', '4'], names
   end
 
   test 'a base64 source comes back byte-identical' do
@@ -57,19 +57,48 @@ class CafeJudgeEnvelopeTest < ActiveSupport::TestCase
     assert_equal "a\xFF\xFE".b, CafeJudge::Envelope.new(h).submission.source_bytes
   end
 
-  test 'validate! accepts a good envelope and rejects a bad one, with and without the gem' do
+  def both_validators
+    require 'json-schema'
     [true, false].each do |gem|
-      CafeJudge::Envelope.stub(:gem_available?, gem) do
-        assert CafeJudge::Envelope.validate!(sample)
+      CafeJudge::Envelope.stub(:gem_available?, gem) { yield gem }
+    end
+  end
+
+  def invalid?(hash, **opts)
+    CafeJudge::Envelope.validate!(hash, **opts)
+    false
+  rescue CafeJudge::Envelope::Invalid
+    true
+  end
+
+  test 'both validators accept a valid envelope, symbol keys too' do
+    both_validators do |gem|
+      assert CafeJudge::Envelope.validate!(sample), "gem=#{gem}"
+      sym = JSON.parse(JSON.generate(sample), symbolize_names: true)
+      assert CafeJudge::Envelope.validate!(sym), "symbols, gem=#{gem}"
+      assert_equal 5, CafeJudge::Envelope.new(sym).dataset.id
+    end
+  end
+
+  test 'both validators reject each broken envelope' do
+    cases = {
+      'missing time_limit' => ->(h) { h['dataset'].delete('time_limit') },
+      'unknown evaluation_type' => ->(h) { h['dataset']['evaluation_type'] = 'nonsense' },
+      'source with neither inline nor sha256' => ->(h) { h['submission']['source'] = { 'filename' => 'x' } },
+      'memory_limit 0' => ->(h) { h['dataset']['memory_limit'] = 0 },
+      'time_limit 0' => ->(h) { h['dataset']['time_limit'] = 0 },
+      'cpu_kill_s 0' => ->(h) { h['dataset']['cpu_kill_s'] = 0 },
+      'wall_limit_s 0' => ->(h) { h['dataset']['wall_limit_s'] = 0 }
+    }
+    both_validators do |gem|
+      cases.each do |name, change|
         h = sample
-        h['dataset'].delete('time_limit')
-        err = assert_raises(CafeJudge::Envelope::Invalid) { CafeJudge::Envelope.validate!(h) }
-        assert_match(/time_limit/, err.message)
-        h = sample
-        h['dataset']['evaluation_type'] = 'nonsense'
-        assert_raises(CafeJudge::Envelope::Invalid) { CafeJudge::Envelope.validate!(h) }
-        assert_raises(CafeJudge::Envelope::Invalid) { CafeJudge::Envelope.validate!(sample, files: true) }
+        change.call(h)
+        assert invalid?(h), "#{name} accepted, gem=#{gem}"
       end
+      assert invalid?(sample, files: true), "no file sections accepted, gem=#{gem}"
+      err = assert_raises(CafeJudge::Envelope::Invalid) { h = sample; h['dataset'].delete('time_limit'); CafeJudge::Envelope.validate!(h) }
+      assert_match(/time_limit/, err.message)
     end
   end
 

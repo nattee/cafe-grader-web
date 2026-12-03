@@ -262,7 +262,7 @@ without the protocol knowing. The compiled binary stays on the worker's disk.
   "server": {"name": "cp-grader", "base_url": "https://grader.nattee.net/grader"},
   "submission": {
     "id": 987654, "language": "cpp",
-    "source": {"inline": "…", "filename": "main.cpp"}   // + "encoding": "base64" when not UTF-8
+    "source": {"inline": "…", "filename": "main.cpp"}   // + "encoding": "base64" when not JSON text
   },
   "language": {
     "name": "cpp", "pretty_name": "C++", "exec_filename": "a.out", "need_cg": false,
@@ -327,9 +327,10 @@ without the protocol knowing. The compiled binary stays on the worker's disk.
   `dataset.compilation_type` (`self_contained` or `with_managers`: whether
   a submission filename is required and managers are compiled in),
   `language.pretty_name` (the "grader is not set up for …" message), and
-  `submission.source.encoding: "base64"`, present only when the stored
-  source is not valid UTF-8 and so cannot travel as JSON text; `inline`
-  then holds the base64 of the exact bytes.
+  `submission.source.encoding: "base64"`, used when the source cannot be
+  carried as JSON text (not valid UTF-8, e.g. an uploaded archive);
+  otherwise the field is absent. `inline` then holds the base64 of the
+  exact bytes.
 - Every file is referenced by `sha256`; the agent fetches only hashes it does
   not already hold.
 - Settings (limits, evaluation type, score type) are never cached on the

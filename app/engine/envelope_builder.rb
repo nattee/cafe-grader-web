@@ -7,6 +7,11 @@ require 'digest'
 #
 # `files: false` (the legacy adapter's form) leaves out the file sections;
 # `files: true` names every dataset and testcase file by SHA-256 and size.
+#
+# Deferred to phase 1: sources over 256 KB are still inlined (spec 6.3
+# switches to sha256 plus the file endpoint), and testcases stored only in
+# text columns (no attached inp_file / ans_file) cannot build a `files: true`
+# envelope.
 class EnvelopeBuilder
   include JudgeBase
 
@@ -35,12 +40,19 @@ class EnvelopeBuilder
 
   def problem = @dataset.problem
 
+  # Dataset#set_default (1 s, 512 MB) is not attached to any callback, so
+  # a NULL column reaches the legacy engine as nil and fails there
+  # (nil * 1024 for memory, nil arithmetic for the wall limit). The envelope
+  # carries the documented defaults instead, so it always holds numbers.
+  def time_limit = (@dataset.time_limit || 1).to_f
+
+  def memory_limit = @dataset.memory_limit || 512
+
   def language = @sub.language
 
   def testcase_list = @testcases || @dataset.testcases.display_order.to_a
 
   def job_section
-    time_limit = @dataset.time_limit.to_f
     {
       'kind' => 'grade', 'shadow' => false,
       'cost' => { 'testcases' => testcase_list.size, 'time_limit' => time_limit },
@@ -91,13 +103,12 @@ class EnvelopeBuilder
   end
 
   def dataset_section
-    time_limit = @dataset.time_limit.to_f
     out = {
       'id' => @dataset.id, 'problem_id' => problem.id, 'problem_name' => problem.name,
       'time_limit' => time_limit,
       'cpu_kill_s' => IsolateRunner.kill_point_for(time_limit),
       'wall_limit_s' => IsolateRunner.wall_limit_for(time_limit),
-      'memory_limit' => @dataset.memory_limit, 'network_access' => @dataset.network_access,
+      'memory_limit' => memory_limit, 'network_access' => @dataset.network_access,
       'evaluation_type' => @dataset.evaluation_type, 'score_type' => @dataset.score_type,
       'compilation_type' => problem.compilation_type,
       'main_filename' => @dataset.main_filename.presence,
