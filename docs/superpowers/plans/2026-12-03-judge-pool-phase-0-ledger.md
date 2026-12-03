@@ -86,3 +86,7 @@ isolate are pinned by unit tests instead (Tasks 4 and 7).
 |---|---|---|---|---|---|---|---|
 | 2 languages | 2359 | 583 | 0 | 2 | 0 | 0 | 0 |
 | 2 checkers | 2359 | 336 | 0 | 3 | 0 | 0 | 0 |
+| 4 languages (covers 3) | 2364 | 582 | 0 | 3 | 0 | 0 | 0 |
+| 4 checkers (covers 3) | 2364 | 334 | 0 | 5 | 0 | 0 | 0 |
+| 5–7 languages | 2371 | 581 | 0 | 4 | 0 | 0 | 0 |
+| 5–7 checkers | 2371 | 331 | 1 | 7 | 0 | 0 | 0 |
