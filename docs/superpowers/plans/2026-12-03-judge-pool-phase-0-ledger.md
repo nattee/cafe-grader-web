@@ -84,3 +84,5 @@ isolate are pinned by unit tests instead (Tasks 4 and 7).
 
 | task | rev | exact | benign | timing | mismatch | structural | errored |
 |---|---|---|---|---|---|---|---|
+| 2 languages | 2359 | 583 | 0 | 2 | 0 | 0 | 0 |
+| 2 checkers | 2359 | 336 | 0 | 3 | 0 | 0 | 0 |
