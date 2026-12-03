@@ -99,11 +99,93 @@ class Replay::EngineReplayTest < ActiveSupport::TestCase
     assert_equal 'RuntimeError: boom', r[:error]
   end
 
-  test 'sample skips datasets whose files are not local and says how many' do
+  test 'a different status is a mismatch even when everything else is equal' do
+    old = record(3)
+    new = record(3)
+    new[:fresh][:status] = 'grader_error'
+    r = E.compare([old], [new])
+    assert_equal 1, r[:mismatch]
+    assert_equal 'status differs', r[:details].first[:note]
+  end
+
+  test 'a baseline error that is gone in the new run is recovered, not a failure' do
+    r = E.compare([record(1, error: 'X: boom')], [record(1)])
+    assert_equal [1, 0, 0, 0], r.values_at(:recovered, :errored, :mismatch, :known_errors)
+    assert_equal :recovered, r[:details].first[:verdict]
+  end
+
+  test 'a baseline submission missing from the new run is structural, even with a baseline error' do
+    assert_equal 1, E.compare([record(1, error: 'X: boom')], [])[:structural]
+  end
+
+  test 'run turns a failure while building the record into an error record' do
+    sub = submissions(:add1_by_admin)
+    sub.define_singleton_method(:problem) { raise 'no problem' }
+    r = E.new(smoke: FakeSmoke).run([sub]).first
+    assert_equal 'RuntimeError: no problem', r[:error]
+    assert_equal sub.id, r[:submission_id]
+  end
+
+  # sampling, on the fixtures: add1_by_admin is a done, regular submission
+  def sampled_problem_dataset
+    sub = submissions(:add1_by_admin)
+    sub.update_columns(status: Submission.statuses[:done], points: 40, graded_at: Time.current)
+    [sub, sub.problem, sub.problem.live_dataset]
+  end
+
+  test 'sample is deterministic and finds the fixture submission' do
+    sub, = sampled_problem_dataset
+    a = E.sample(languages: [sub.language.name], per_group: 5)
+    assert_includes a.map(&:id), sub.id
+    assert_equal a.map(&:id), E.sample(languages: [sub.language.name], per_group: 5).map(&:id)
+  end
+
+  test 'a dataset with a blob file missing from storage is skipped and counted' do
+    sub, _problem, ds = sampled_problem_dataset
+    blob = ActiveStorage::Blob.create!(key: 'no-such-file-on-disk', filename: 'x.in', byte_size: 1, checksum: 'x', content_type: 'text/plain')
+    ActiveStorage::Attachment.insert_all([{ name: 'inp_file', record_type: 'Testcase', record_id: ds.testcases.first.id, blob_id: blob.id, created_at: Time.current }])
     report = {}
-    subs = E.sample(per_group: 5, report: report)
-    assert_kind_of Array, subs
-    assert report[:skipped_files] >= 0
-    assert_equal subs.map(&:id), E.sample(per_group: 5).map(&:id), 'same arguments, same submissions'
+    subs = E.sample(languages: [sub.language.name], per_group: 5, report: report)
+    assert_not_includes subs.map(&:id), sub.id
+    assert_operator report[:skipped_files], :>=, 1
+    cov = report[:coverage][sub.language.name]
+    assert_operator cov[:problems_total], :>, cov[:problems_with_files]
+  end
+
+  test 'a network dataset is skipped and counted' do
+    sub, _problem, ds = sampled_problem_dataset
+    ds.update_columns(network_access: true)
+    report = {}
+    subs = E.sample(languages: [sub.language.name], per_group: 5, report: report)
+    assert_not_includes subs.map(&:id), sub.id
+    assert_operator report[:skipped_network], :>=, 1
+  end
+
+  test 'with evaluation types the unit is the problem and coverage is reported per type' do
+    sub, _problem, ds = sampled_problem_dataset
+    type = ds.evaluation_type
+    report = {}
+    subs = E.sample(evaluation_types: [type], per_problem: 1, report: report)
+    assert_includes subs.map(&:id), sub.id
+    cov = report[:coverage][type]
+    assert_equal subs.size, cov[:submissions]
+    assert_equal cov[:problems_with_files], cov[:problems_with_submissions] + cov[:problems_without_submissions]
+  end
+
+  test 'unknown language and type names are warned about' do
+    report = {}
+    E.sample(languages: ['nope'], per_group: 1, report: report)
+    E.sample(evaluation_types: ['nope'], report: report2 = {})
+    assert_match(/unknown language/, report[:warnings].first)
+    assert_match(/unknown evaluation type/, report2[:warnings].first)
+  end
+
+  test 'usable_submissions drops a submission whose language the problem no longer accepts' do
+    sub, problem, = sampled_problem_dataset
+    lang = sub.language
+    assert_includes E.usable_submissions(problem, [lang.name], 5).map(&:id), sub.id
+    other = Language.where.not(id: lang.id).first
+    problem.update_columns(permitted_lang: other.name)
+    assert_not_includes E.usable_submissions(problem, [lang.name], 5).map(&:id), sub.id
   end
 end

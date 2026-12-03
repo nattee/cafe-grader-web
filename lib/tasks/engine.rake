@@ -47,7 +47,7 @@ namespace :engine do
     exit 2 unless identical
   end
 
-  desc 'Re-grade stored submissions in the real sandbox and compare with a saved run. SAVE=tmp/replay/<name>.json [LANGS=cpp,python] [TYPES=custom_cafe,...] [PER=100] [BOX=99]  |  AGAINST=tmp/replay/<name>.json [BOX=99]'
+  desc 'Re-grade stored submissions in the real sandbox and compare with a saved run. SAVE=tmp/replay/<name>.json [LANGS=cpp,python] [PER=100 per language] [TYPES=custom_cafe,...] [PER_PROBLEM=10 per problem] [BOX=99]  |  AGAINST=tmp/replay/<name>.json [BOX=99]'
   task replay: :environment do
     box = Integer(ENV.fetch('BOX', '99'))
     replay = Replay::EngineReplay.new(box_id: box)
@@ -63,10 +63,12 @@ namespace :engine do
            (r[:error] ? "ERROR #{r[:error]}" : "#{fresh[:grader_comment]} points=#{fresh[:points]} (stored #{r[:stored][:grader_comment]} #{r[:stored][:points]})")
     end
 
+    abort 'give SAVE or AGAINST, not both' if ENV['AGAINST'] && ENV['SAVE']
     if ENV['AGAINST']
       path = ENV['AGAINST']
       abort "no such file: #{path}" unless File.exist?(path)
-      baseline = JSON.parse(File.read(path)).map(&:deep_symbolize_keys)
+      saved = JSON.parse(File.read(path))
+      baseline = (saved.is_a?(Hash) ? saved['records'] : saved).map(&:deep_symbolize_keys)
       puts "re-grading #{baseline.size} submissions from #{path} on box #{box}"
       subs = Submission.where(id: baseline.map { |r| r[:submission_id] }).index_by(&:id)
       missing = baseline.reject { |r| subs[r[:submission_id]] }
@@ -75,24 +77,32 @@ namespace :engine do
       result = Replay::EngineReplay.compare(baseline, records)
       table.call(records)
       puts "exact #{result[:exact]}, benign #{result[:benign]}, mismatch #{result[:mismatch]}, " \
-           "structural #{result[:structural]}, errored #{result[:errored]} (errors the baseline already had: #{result[:known_errors]})"
+           "structural #{result[:structural]}, errored #{result[:errored]} (errors on both sides: #{result[:known_errors]}; baseline errors now fixed: #{result[:recovered]})"
       result[:details].each { |d| puts "  #{d[:verdict].to_s.upcase} submission #{d[:submission_id]}: #{d.except(:submission_id, :verdict).compact.to_json}" }
       exit 1 if (result[:mismatch] + result[:structural] + result[:errored]).positive?
     elsif ENV['SAVE']
       path = ENV['SAVE']
+      abort 'SAVE must be a path under tmp/ (result files hold ids and grades and are never committed)' unless Pathname.new(path).cleanpath.to_s.start_with?('tmp/')
       report = {}
       subs = Replay::EngineReplay.sample(languages: list.call('LANGS'), evaluation_types: list.call('TYPES'),
-                                         per_group: Integer(ENV.fetch('PER', '100')), report: report)
+                                         per_group: Integer(ENV.fetch('PER', '100')),
+                                         per_problem: Integer(ENV.fetch('PER_PROBLEM', '10')), report: report)
+      report[:warnings].each { |w| puts "WARNING: #{w}" }
       puts "sampled #{subs.size} submissions; skipped #{report[:skipped_files]} datasets with files not in local storage " \
            "and #{report[:skipped_network]} with network access"
-      report[:groups].each { |g, n| puts "  group #{g}: #{n}" }
       records = replay.run(subs, &progress)
       FileUtils.mkdir_p(File.dirname(path))
-      File.write(path, JSON.pretty_generate(records))
+      File.write(path, JSON.pretty_generate({ coverage: report[:coverage], records: records }))
       table.call(records)
+      puts 'coverage (problems: total / with files locally / yielding submissions / yielding none; submissions picked):'
+      report[:coverage].each do |g, c|
+        puts format('  %-20s %4d / %4d / %4d / %4d; %d', g, c[:problems_total], c[:problems_with_files],
+                    c[:problems_with_submissions], c[:problems_without_submissions], c[:submissions])
+      end
+      puts "#{records.count { |r| r[:error] }} of #{records.size} records errored"
       puts "wrote #{records.size} records to #{path} (ids and grades: keep under tmp/replay/, never commit)"
     else
-      abort 'usage: bin/rails engine:replay SAVE=tmp/replay/<name>.json [LANGS=cpp,python] [TYPES=custom_cafe,...] [PER=100] [BOX=99]   or   AGAINST=tmp/replay/<name>.json [BOX=99]'
+      abort 'usage: bin/rails engine:replay SAVE=tmp/replay/<name>.json [LANGS=cpp,python] [PER=100] [TYPES=custom_cafe,...] [PER_PROBLEM=10] [BOX=99]   or   AGAINST=tmp/replay/<name>.json [BOX=99]'
     end
   end
 

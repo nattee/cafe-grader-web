@@ -75,7 +75,7 @@ class EngineSmoke
     by_testcase = rows.index_by { |r| r['testcase_id'] }
     dataset.testcases.filter_map do |tc|
       r = by_testcase[tc.id]
-      r && {testcase_id: tc.id, result: Evaluation.results.key(r['result']) || r['result'],
+      r && {testcase_id: tc.id, result: r['result'],
             score: r['score'], time: r['time'], memory: r['memory'], result_text: r['result_text']}
     end
   end
