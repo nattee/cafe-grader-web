@@ -72,8 +72,9 @@ module IsolateRunner
   end
 
   # the box set up by setup_isolate, or one built from @isolate_cmd / @box_id
-  # when a caller sets those directly
+  # when a caller sets those directly; rebuilt when either has changed since
   def isolate_box
-    @isolate ||= new_isolate
+    @isolate = new_isolate unless @isolate && @isolate.path == @isolate_cmd && @isolate.box_id == @box_id
+    @isolate
   end
 end

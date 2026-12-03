@@ -75,6 +75,30 @@ class IsolateCommandPinTest < ActiveSupport::TestCase
                  '-p -E PATH -d /etc/alternatives -- /bin/true', cmd
   end
 
+  test 'run command, run as the current user' do
+    assert_equal '/usr/local/bin/isolate  --run -b 7  -t 1 -x 1.2 -w 3 -m 1048576   --as-uid=${UID} -- /bin/true',
+                 run_cmd(uid: true)
+  end
+
+  test 'cleanup command with cgroups, command string only' do
+    r = Runner.new
+    seen = []
+    box = CafeJudge::Isolate.new(path: '/usr/local/bin/isolate', box_id: 7)
+    box.define_singleton_method(:system) { |cmd| seen << cmd; true }
+    r.instance_variable_set(:@isolate, box)
+    r.cleanup_isolate(true)
+    assert_equal ['/usr/local/bin/isolate --cleanup -b 7 --cg'], seen
+  end
+
+  test 'a changed box id is picked up by the next command' do
+    r = Runner.new
+    first = capture { r.run_isolate('/bin/true', meta: nil) }.first
+    r.instance_variable_set(:@box_id, 8)
+    second = capture { r.run_isolate('/bin/true', meta: nil) }.first
+    assert_includes first, ' -b 7 '
+    assert_includes second, ' -b 8 '
+  end
+
   test 'run command, meta file' do
     cmd = capture { Runner.new.run_isolate('/bin/true', meta: '/tmp/x/meta.txt') rescue nil }.first
     assert_equal '/usr/local/bin/isolate  --run -b 7 --meta=/tmp/x/meta.txt -t 1 -x 1.2 -w 3 -m 1048576   -- /bin/true', cmd
