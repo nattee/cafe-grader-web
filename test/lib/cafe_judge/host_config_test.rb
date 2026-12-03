@@ -34,6 +34,10 @@ class CafeJudgeHostConfigTest < ActiveSupport::TestCase
   test('host options are stripped strings') { assert_equal '-d /etc/java-21-openjdk', conf(isolate_options: { java: ' -d /etc/java-21-openjdk ' }).isolate_options_for('java') }
   test('digital gets the jar directory as /my_lib') { assert_equal '-d /my_lib=/opt/dig', conf.isolate_options_for('digital') }
   test('digital: a /my_lib mount written by hand is not doubled') { assert_equal '-d /my_lib=/x', conf(isolate_options: { digital: '-d /my_lib=/x' }).isolate_options_for('digital') }
+  test('digital: the derived mount comes before the host options') { assert_equal '-d /my_lib=/opt/dig -d /etc/foo', conf(isolate_options: { digital: '-d /etc/foo' }).isolate_options_for('digital') }
+  test('digital: /my_library is not /my_lib') { assert_equal '-d /my_lib=/opt/dig -d /my_library=/y', conf(isolate_options: { digital: '-d /my_library=/y' }).isolate_options_for('digital') }
+  test('digital: --dir=/my_lib counts as mounted') { assert_equal '--dir=/my_lib=/x', conf(isolate_options: { digital: '--dir=/my_lib=/x' }).isolate_options_for('digital') }
+  test('compiler value is stripped') { assert_equal '/usr/bin/g++', conf(compiler: { cpp: ' /usr/bin/g++ ' }).compiler(:cpp) }
   test('digital without a jar path adds nothing') { assert_equal '', H.from_hash({}, builtin_checker_dir: '/c').isolate_options_for('digital') }
   test('compiler options') { assert_equal '-Fu/x', conf(compiler_options: { pas: ' -Fu/x ' }).compiler_options_for('pas') }
 end

@@ -9,6 +9,8 @@ module CafeJudge
     DEFAULT_INITIALIZER_TIMEOUT = 120
     DEFAULT_CHECKER_MEMORY_MB = 2048
 
+    MY_LIB_MOUNT = %r{(\A|\s)(-d\s*|--dir=)/my_lib(=|:|\s|\z)}
+
     attr_reader :isolate_path, :checker_timeout, :initializer_timeout, :checker_memory_mb,
                 :sandbox_network, :judge_dir, :builtin_checker_dir, :worker_id
 
@@ -18,7 +20,7 @@ module CafeJudge
 
     def initialize(hash, builtin_checker_dir:)
       h = self.class.symbolize(hash)
-      @compilers = (h[:compiler] || {}).to_h { |k, v| [k.to_s, v.to_s] }
+      @compilers = (h[:compiler] || {}).to_h { |k, v| [k.to_s, v.to_s.strip] }
       @isolate_options = string_map(h[:isolate_options])
       @compiler_options = string_map(h[:compiler_options])
       @isolate_path = h[:isolate_path].to_s
@@ -35,23 +37,24 @@ module CafeJudge
     end
 
     def compiler(key)
-      @compilers[key.to_s] || ''
+      @compilers[key.to_s].to_s.strip
     end
 
     def checker_sandbox?
       @checker_sandbox
     end
 
-    # Host options from the file; for digital, plus the mount of the jar's
-    # directory as /my_lib unless the file already mounts /my_lib.
+    # Host options from the file; for digital, the mount of the jar's
+    # directory as /my_lib goes first (as before the split) unless the file
+    # already mounts /my_lib.
     def isolate_options_for(language_name)
       configured = @isolate_options[language_name.to_s] || ''
       return configured unless language_name.to_s == 'digital'
 
       jar = compiler('digital')
-      return configured if jar.empty? || configured.include?('/my_lib')
+      return configured if jar.empty? || configured.match?(MY_LIB_MOUNT)
 
-      [configured, "-d /my_lib=#{Pathname.new(jar).dirname}"].reject(&:empty?).join(' ')
+      ["-d /my_lib=#{Pathname.new(jar).dirname}", configured].reject(&:empty?).join(' ')
     end
 
     def compiler_options_for(language_name)

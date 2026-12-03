@@ -40,7 +40,9 @@ class IsolateOptionsTest < ActiveSupport::TestCase
     expected = "-p -d /etc -d /tmp:rw -d /my_lib=#{Pathname.new(jar).dirname}"
     assert_equal expected, @judge.isolate_options_by_lang('digital')
     @worker_conf[:isolate_options] = { digital: '-d /my_lib=/x' }
-    assert_equal 1, @judge.isolate_options_by_lang('digital').scan('/my_lib').size
+    assert_equal '-p -d /etc -d /tmp:rw -d /my_lib=/x', @judge.isolate_options_by_lang('digital')
+    @worker_conf[:isolate_options] = { digital: '-d /etc/foo' }
+    assert_equal "#{expected} -d /etc/foo", @judge.isolate_options_by_lang('digital')
   end
 
   test 'an unknown language gets no extra options' do
