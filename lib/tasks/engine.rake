@@ -113,7 +113,7 @@ namespace :engine do
     end
   end
 
-  desc 'Show the per-language settings this host needs (worker.yml `isolate_options:` incl. the checker box, `compiler_options:`, missing `compiler:` paths). WRITE=1 writes them to config/worker.yml'
+  desc 'Show the per-language settings this host needs (worker.yml `isolate_options:` incl. the checker and initializer boxes, `compiler_options:`, missing `compiler:` paths). WRITE=1 writes them to config/worker.yml'
   task detect: :environment do
     detector = CafeJudge::SandboxDetect.new(compilers: Rails.configuration.worker[:compiler] || {},
                                             judge_dir: LegacyHost.config.judge_dir, rails_root: Rails.root)
@@ -185,7 +185,7 @@ namespace :engine do
     puts "written to #{file} — restart the graders to use it, then `bin/rails engine:langcheck`"
   end
 
-  desc 'Compile and run a built-in program per language, and a script checker per interpreter (checker:ruby, checker:python) in the checker box, in the real sandbox. [ONLY=java,cpp,checker:ruby] [BOX=99] [SKIP_WEB_ONLY=1]'
+  desc 'Compile and run a built-in program per language, a script checker per interpreter (checker:ruby, checker:python) in the checker box and a Ruby initializer (initializer:ruby) in the initializer box, in the real sandbox. [ONLY=java,cpp,checker:ruby] [BOX=99] [SKIP_WEB_ONLY=1]'
   task langcheck: :environment do
     box = Integer(ENV.fetch('BOX', '99'))
     worker_id = Rails.configuration.worker[:worker_id]
@@ -243,10 +243,13 @@ namespace :engine do
       exit 1
     end
     if CafeJudge::SandboxNetwork.postgres_endpoint(host)
-      puts "added #{CafeJudge::SandboxNetwork::POSTGRES_ENDPOINT.join(':')} for PostgreSQL datasets (sandbox_network: postgres: true)"
+      puts "added #{CafeJudge::SandboxNetwork::POSTGRES_ENDPOINT.join(':')} for PostgreSQL datasets (sandbox_network: postgres: true): " \
+           'their dataset initializers and submissions connect there'
     else
-      puts 'PostgreSQL datasets will not run on this host once the rule is installed; ' \
-           'set `sandbox_network: postgres: true` in worker.yml if this host grades them.'
+      puts 'PostgreSQL datasets will not run on this host once the rule is installed: their dataset initializer stops ' \
+           "with the grader error \"#{CafeJudge::InitializerRun::POSTGRES_MESSAGE}\" " \
+           "(students see \"#{CafeJudge::InitializerRun::POSTGRES_MESSAGE_FOR_USER}\"). " \
+           'Set `sandbox_network: postgres: true` in worker.yml if this host grades them.'
     end
     puts "wrote #{rule} and #{unit}", '', File.read(rule), 'Install it (needs root, run by a person):'
     puts <<~CMDS

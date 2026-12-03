@@ -41,7 +41,8 @@ class CheckerBoxOnHost
                      bound: bound, max_output: max_output)
     return ['', '', nil, @canned, false] if @canned # under -s isolate prints no status line
 
-    self.class.execute(prog, input: input, output: output, wall_limit: wall_limit, meta: meta, max_output: max_output)
+    self.class.execute(prog, input: input, output: output, wall_limit: wall_limit, meta: meta, max_output: max_output,
+                             isolate_args: isolate_args)
   end
 
   # What CafeJudge::Isolate#run with a bound returns for prog in the checker box.

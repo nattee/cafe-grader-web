@@ -119,6 +119,10 @@ data-collection problems, surface it via the enum first.
 - Either way, a checker past its bound is killed with anything it started
   and the testcase is a grader error (`!`, comment "checker timed out after
   N s"); a sandbox that fails to start the checker is a grader error on that
-  testcase too ("sandbox failed: ..."). A dataset initializer gets 120 s
-  (`initializer_timeout`); past it the submission gets a grading error and
-  the next job on that worker runs the initializer again.
+  testcase too ("sandbox failed: ..."). A dataset initializer runs in a
+  sandbox too (see `doc/Checker-and-Auxiliary-Files.md`, "Where the
+  initializer runs") and gets 120 s (`initializer_timeout`); past it, or
+  when the sandbox cannot run it, the submission gets a grading error and
+  the next job on that worker runs the initializer again. A PostgreSQL
+  dataset's initializer first checks that a sandbox can reach PostgreSQL
+  (127.0.0.1:5432); when it cannot, the grading error says so.

@@ -27,6 +27,11 @@ module CafeJudge
   # when the box cannot find or start the interpreter the host has — a
   # missing mount (`isolate_options: checker:`, see `bin/rails
   # engine:detect`) shows here, not as `!` on every testcase of a student.
+  # One more checks the box of dataset initializers (INITIALIZERS): a small
+  # Ruby initializer, as every uploaded one is, run through
+  # CafeJudge::InitializerRun. An initializer's exit status is not judged,
+  # so without this row an interpreter the box cannot start would show only
+  # as wrong answers on every testcase of its datasets.
   class LangCheck
     # language name => [key of the compiler path in worker.yml, source]
     # Every program reads two integers and prints their sum.
@@ -119,6 +124,37 @@ module CafeJudge
       PYTHON
     }.freeze
 
+    # pseudo-language => [the interpreter its `#!/usr/bin/env` line names, an
+    # initializer that reads its three arguments as an uploaded one does (the
+    # JSON of the testcase files, the config file, the work directory),
+    # copies the testcase's input into the work directory, and prints the
+    # INTERPRETER_MARK line, what `localhost` resolves to, and the sum of
+    # the input copy's numbers; the prefix program]. Database initializers
+    # connect to `localhost`, so it must resolve in the box, and they use
+    # Pathname without requiring it (InitializerRun::RUBY_OPTIONS), as this
+    # one does.
+    INITIALIZERS = {
+      'initializer:ruby' => ['ruby', <<~'RUBY', CHECKERS['checker:ruby'][2]]
+        #!/usr/bin/env ruby
+        require 'json'
+        require 'yaml'
+        require 'socket'
+        require 'rbconfig'
+        testcase = JSON.parse(ARGV[0])['testcases'].values.first
+        YAML.load_file(ARGV[1])
+        copy = Pathname.new(ARGV[2]) + 'input.txt'
+        File.write(copy, File.read(testcase['inp_file']))
+        puts ['cafe-judge-interpreter', File.realpath(RbConfig.ruby), File.realpath(RbConfig::CONFIG['prefix'])].join("\t")
+        begin
+          puts "localhost #{Addrinfo.getaddrinfo('localhost', nil, :INET, :STREAM).first&.ip_address}"
+        rescue SocketError => e
+          puts "localhost unresolved (#{e.message})"
+        end
+        puts File.read(copy).split.sum(&:to_i)
+      RUBY
+    }.freeze
+    LOCALHOST = 'localhost 127.0.0.1'
+
     INPUT = "20 22\n"
     EXPECTED = '42'
     RUN_TIME_LIMIT = 5     # seconds; a cold JVM needs most of one
@@ -162,7 +198,7 @@ module CafeJudge
       end
     end
 
-    def self.languages = PROGRAMS.keys + CHECKERS.keys
+    def self.languages = PROGRAMS.keys + CHECKERS.keys + INITIALIZERS.keys
 
     def run(languages = self.class.languages)
       languages.map { |name| check(name) }
@@ -170,6 +206,7 @@ module CafeJudge
 
     def check(name)
       return check_checker(name) if CHECKERS.key?(name)
+      return check_initializer(name) if INITIALIZERS.key?(name)
 
       key, source = PROGRAMS.fetch(name) { return Result.new(language: name, verdict: :fail, phase: :config, detail: "langcheck has no program for '#{name}' (it knows #{self.class.languages.join(', ')})") }
       path = @host.compiler(key)
@@ -227,26 +264,77 @@ module CafeJudge
       checker = Checker.new(envelope: checker_envelope, host: @host, workspace: workspace, log: @log,
                             isolate: @isolate ? @isolate.call : new_isolate)
       result = checker.check(testcase)
-      where = @host.checker_sandbox? ? 'in the checker box' : 'on the host (checker_sandbox: false)'
+      said = result.comment.to_s.lines.map(&:strip).reject { |l| l.empty? || ['ERROR IN CHECKER!!!', '-- stderr --'].include?(l) }
+      interpreter_verdict(name, 'checker', worked: result.result == :correct, ran: interpreter_reported(result.comment),
+                                           found: found, prefix_program: prefix_program, options: options,
+                                           failure: [result.result, *said.first(2)].join(' | '))
+    rescue => e
+      Result.new(language: name, verdict: :fail, phase: :config, detail: "#{e.class}: #{first_line(e.message)}", options: options)
+    end
+
+    # One INITIALIZERS row: the initializer on a one-testcase dataset,
+    # through CafeJudge::InitializerRun as grading runs it (in the
+    # initializer box, or on the host under `checker_sandbox: false`). It
+    # passes when the initializer read its files, wrote its work directory,
+    # found `localhost` and ran the interpreter this host's PATH gives, with
+    # the same prefix. :not_configured when the host has no such
+    # interpreter on its PATH.
+    def check_initializer(name)
+      program, script, prefix_program = INITIALIZERS.fetch(name)
+      found = @which.call(program)
+      return not_configured(name, "no #{program} on this host's PATH: a `#!/usr/bin/env #{program}` initializer cannot run here, in the sandbox or outside") if found.nil?
+
+      options = @host.isolate_options_for('initializer')
+      initializer = InitializerRun.new(envelope: initializer_envelope, host: @host,
+                                       workspace: initializer_workspace(directory_for(name.tr(':', '_')), script),
+                                       box_id: @box_id, log: @log, isolate: @isolate ? @isolate.call : new_isolate)
+      begin
+        initializer.run
+      rescue Error => e
+        return Result.new(language: name, verdict: :fail, phase: :run, options: options, detail: Text.cut(e.message, 300))
+      end
+      out, err = initializer.output
+      lines = out.lines.map(&:strip)
+      ran = interpreter_reported(out)
+      worked = lines.last == EXPECTED
+      if worked && !lines.include?(LOCALHOST)
+        where = @host.checker_sandbox? ? 'in the initializer box' : 'on the host (checker_sandbox: false)'
+        return Result.new(language: name, verdict: :fail, phase: :run, options: options,
+                          detail: "#{where} `localhost` is not 127.0.0.1 (#{lines.find { |l| l.start_with?('localhost') } || 'no answer'}): " \
+                                  "the box's /etc is #{InitializerRun::ETC_DIR}, which every sandbox user must be able to read")
+      end
+      said = err.lines.map(&:strip).reject(&:empty?).first(2)
+      interpreter_verdict(name, 'initializer', worked: worked, ran: ran, found: found, prefix_program: prefix_program,
+                                               options: options, failure: said.empty? ? 'no output' : said.join(' | '))
+    rescue => e
+      Result.new(language: name, verdict: :fail, phase: :config, detail: "#{e.class}: #{first_line(e.message)}", options: options)
+    end
+
+    # The verdict of a CHECKERS or INITIALIZERS row, run in the box of that
+    # kind (box: 'checker' or 'initializer'): pass when the script did its
+    # job (worked) and ran the interpreter this host's PATH gives (found),
+    # with the same prefix (real paths compared); a box that finds another
+    # one on its PATH (the host's is not mounted), or the same binary
+    # outside its virtualenv, runs another interpreter. failure: what the
+    # script or the box said, for a script that did not do its job.
+    def interpreter_verdict(name, box, worked:, ran:, found:, prefix_program:, options:, failure:)
+      where = @host.checker_sandbox? ? "in the #{box} box" : 'on the host (checker_sandbox: false)'
       host_real = [File.exist?(found) ? File.realpath(found) : found, @prefix.call(found, prefix_program)]
-      ran = interpreter_reported(result.comment)
-      if result.result == :correct && ran == host_real
-        note = ("; checker_sandbox: false — uploaded checkers run on the host, not in the sandbox" unless @host.checker_sandbox?)
+      if worked && ran == host_real
+        note = ("; checker_sandbox: false — uploaded #{box}s run on the host, not in the sandbox" unless @host.checker_sandbox?)
         return Result.new(language: name, verdict: :pass, options: options, detail: "ran #{ran.first} (prefix #{ran.last})#{note}")
       end
-      if result.result == :correct
+      if worked
         shown = ->(pair) { pair && pair.first ? "#{pair.first} (prefix #{pair.last || 'unknown'})" : 'an unknown interpreter' }
         return Result.new(language: name, verdict: :fail, phase: :run, options: options,
                           detail: "#{where} the script ran #{shown.call(ran)}, but this host's PATH gives " \
-                                  "#{shown.call(host_real)}: mount its installation with `isolate_options: checker:` (bin/rails engine:detect)")
+                                  "#{shown.call(host_real)}: mount its installation with `isolate_options: #{box}:` (bin/rails engine:detect)")
       end
 
-      said = result.comment.to_s.lines.map(&:strip).reject { |l| l.empty? || ['ERROR IN CHECKER!!!', '-- stderr --'].include?(l) }
+      program = CHECKERS.merge(INITIALIZERS).fetch(name).first
       Result.new(language: name, verdict: :fail, phase: :run, options: options,
-                 detail: Text.cut("#{program} (#{found} here), #{where}: #{[result.result, *said.first(2)].join(' | ')} " \
-                                  '— an interpreter outside /usr needs `isolate_options: checker:` (bin/rails engine:detect)', 300))
-    rescue => e
-      Result.new(language: name, verdict: :fail, phase: :config, detail: "#{e.class}: #{first_line(e.message)}", options: options)
+                 detail: Text.cut("#{program} (#{found} here), #{where}: #{failure} " \
+                                  "— an interpreter outside /usr needs `isolate_options: #{box}:` (bin/rails engine:detect)", 300))
     end
 
     # [interpreter, prefix] from the INTERPRETER_MARK line of a CHECKERS
@@ -334,6 +422,34 @@ module CafeJudge
                        'network_access' => false, 'evaluation_type' => 'custom_testlib', 'score_type' => 'sum',
                        'compilation_type' => 'self_contained', 'main_filename' => nil, 'initializer_filename' => nil,
                        'testcases' => [{ 'id' => 0, 'num' => 1 }] })
+    end
+
+    # The legacy layout of a one-testcase dataset under base, emptied of an
+    # earlier check's files: problem/1/input/input.txt and
+    # problem/1/answer.txt, the initializer and a config file in init/
+    # (not the PostgreSQL one: no network), the host work directory work/.
+    def initializer_workspace(base, script)
+      FileUtils.rm_rf(base)
+      problem = base + 'problem'
+      init = base + 'init'
+      [problem + '1/input', init, base + 'work'].each(&:mkpath)
+      File.write(problem + '1/input' + BoxPaths::INPUT_FILE.basename, INPUT)
+      File.write(problem + '1/answer.txt', "#{EXPECTED}\n")
+      File.write(init + 'initializer', script)
+      File.chmod(0o755, init + 'initializer')
+      File.write(init + 'config.yml', "langcheck: true\n")
+      paths = TestcasePaths.new(input_dir: problem + '1/input', input_file: problem + '1/input' + BoxPaths::INPUT_FILE.basename,
+                                answer_file: problem + '1/answer.txt')
+      Workspace.new(problem_dir: problem, init_dir: init, init_file: init + 'initializer', init_config_file: init + 'config.yml',
+                    init_work_dir: base + 'work', testcases: { 1 => paths })
+    end
+
+    # What InitializerRun reads of a job envelope: a dataset of type default
+    # with one testcase and an initializer.
+    def initializer_envelope
+      hash = checker_envelope.to_h
+      Envelope.new(hash.merge('dataset' => hash['dataset'].merge('evaluation_type' => 'default', 'initializer_filename' => 'initializer',
+                                                                  'testcases' => [{ 'id' => 1, 'num' => 1 }])))
     end
 
     # The library's compile, minus the configuration check (done by #check)

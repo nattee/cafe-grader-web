@@ -24,17 +24,17 @@ require 'etc'
 # directory is passed as an -Fu flag instead; it depends on the fpc version,
 # the CPU and the distribution's library layout.
 #
-# Uploaded checkers (isolate options of the pseudo-language `checker`). They
-# run in a box of their own, and a script among them names its interpreter
-# as `#!/usr/bin/env ruby` or `python3`, found through the grader's PATH. An
-# interpreter installed outside what the box sees (a Ruby under /opt, a
-# Python virtualenv) is mounted there: its installation directory, the
-# parent of its bin/. Never a directory that is or holds a home directory,
-# the Rails root or the judge directory: those are reported (refused)
-# instead. The line is the operator's too (an extra mount, an environment
-# variable): detection only adds a mount it lacks, never removes or rewrites
-# one (SHARED). Dataset initializers get the same line once they run in a
-# box of their own (`initializer`, added to UPLOADED_BOXES then).
+# Uploaded checkers and dataset initializers (isolate options of the
+# pseudo-languages `checker` and `initializer`). They run in a box of their
+# own, and a script among them names its interpreter as `#!/usr/bin/env
+# ruby` or `python3`, found through the grader's PATH. An interpreter
+# installed outside what the box sees (a Ruby under /opt, a Python
+# virtualenv) is mounted there: its installation directory, the parent of
+# its bin/. Never a directory that is or holds a home directory, the Rails
+# root or the judge directory: those are reported (refused) instead. The
+# line is the operator's too (an extra mount, an environment variable):
+# detection only adds a mount it lacks, never removes or rewrites one
+# (SHARED).
 module CafeJudge
   class SandboxDetect
     # What a sandbox sees without any host option: isolate's default rules plus
@@ -47,7 +47,7 @@ module CafeJudge
 
     # The boxes that run uploaded programs, and the `compiler:` keys of the
     # interpreters an uploaded script may ask for.
-    UPLOADED_BOXES = %w[checker].freeze
+    UPLOADED_BOXES = %w[checker initializer].freeze
     INTERPRETER_KEYS = %i[ruby python].freeze
 
     # worker.yml section => lines detection adds its mounts to, which a person

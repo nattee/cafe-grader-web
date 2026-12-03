@@ -237,15 +237,54 @@ module CafeJudge
       Process.clock_gettime(Process::CLOCK_MONOTONIC)
     end
 
+    CONNECT_WALL = 5 # seconds of wall clock the connection test may take in its box
+
+    # Whether a program in a sandbox that shares the host network (as a
+    # PostgreSQL dataset's initializer does) can open a TCP connection to
+    # address:port: bash in a fresh box opens /dev/tcp/<address>/<port>, the
+    # self-test's technique, with a 5-second wall limit. True only when bash
+    # connected; a refusal, a timeout, or a box that could not run says false.
+    # The box is set up and cleaned here. address must be an IPv4 address and
+    # port 1-65535 (ArgumentError otherwise).
+    def box_can_connect?(box_id:, host:, address:, port:)
+      ip = ipv4_text(address)
+      raise ArgumentError, "port #{port.inspect} is not 1-65535" unless port.is_a?(Integer) && (1..65535).cover?(port)
+
+      in_fresh_box(box_id, host, false) do |isolate|
+        cmd = [isolate, '--run', '-b', box_id.to_s, '--share-net', '-w', CONNECT_WALL.to_s, '-E', 'LC_ALL=C', '--',
+               '/bin/bash', '-c', "exec 3<>/dev/tcp/#{ip}/#{port}"]
+        _out, _err, status, timed_out = bounded_runner.run_bounded(cmd, timeout: PROBE_BOUND)
+        !timed_out && status.success?
+      end
+    end
+
+    # address as dotted IPv4 text, or ArgumentError
+    def ipv4_text(address)
+      text = address.to_s
+      addr = IPAddr.new(text)
+      raise ArgumentError, "#{address.inspect} is not an IPv4 address" unless addr.ipv4? && text.match?(/\A\d+(\.\d+){3}\z/)
+
+      addr.to_s
+    rescue IPAddr::Error
+      raise ArgumentError, "#{address.inspect} is not an IPv4 address"
+    end
+
     # Throwaway box: `--init`, the probe, `--cleanup` only after a successful
     # `--init` (a failed init may mean another process holds the box).
     def probe_in_fresh_box(box_id, host)
+      in_fresh_box(box_id, host, :error) { |isolate| probe(box_id: box_id, host: host, isolate_cmd: isolate) }
+    end
+
+    # Yields the host's isolate path between `--init` and `--cleanup` of the
+    # box and returns what the block returns; failed when the box cannot be
+    # set up (then nothing is cleaned) or a system call fails.
+    def in_fresh_box(box_id, host, failed)
       isolate = host.isolate_path.to_s
       _o, _e, init, timed_out = bounded_runner.run_bounded([isolate, '--init', '-b', box_id.to_s], timeout: PROBE_BOUND)
-      return :error if timed_out || !init.success?
+      return failed if timed_out || !init.success?
 
       begin
-        probe(box_id: box_id, host: host, isolate_cmd: isolate)
+        yield isolate
       ensure
         begin
           bounded_runner.run_bounded([isolate, '--cleanup', '-b', box_id.to_s], timeout: PROBE_BOUND)
@@ -254,7 +293,7 @@ module CafeJudge
         end
       end
     rescue SystemCallError
-      :error
+      failed
     end
 
     def bounded_runner
@@ -281,7 +320,8 @@ module CafeJudge
     rescue IO::WaitReadable, SystemCallError
       false
     end
-    private_class_method :probe_in_fresh_box, :bounded_runner, :accepted?, :free_listener, :network_block
+    private_class_method :probe_in_fresh_box, :in_fresh_box, :ipv4_text, :bounded_runner, :accepted?, :free_listener,
+                         :network_block
 
     def parse_entry(entry)
       raise BadEntry, "sandbox_network allow entry #{entry.inspect} is not a string (quote it: \"192.0.2.10:443\")" unless entry.is_a?(String)

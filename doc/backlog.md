@@ -771,6 +771,34 @@ Uploaded checkers run in the job's isolate box (`lib/cafe_judge/checker.rb`,
   outside the standard library (2026-12-03); `isolate_options: checker:`
   takes a mount and `--env=` for a host that needs one.
 
+## Dataset initializers in the sandbox — follow-ups (rev 2384, 2026-12-03)
+
+Initializers run in the job's isolate box (`lib/cafe_judge/initializer_run.rb`);
+`checker_sandbox: false` runs them on the host as before, and goes with the
+checker item above.
+
+- **What a Ruby program inherited on the host.** The grader runs under
+  Bundler, so a Ruby checker or initializer started from it got
+  `RUBYOPT=-rbundler/setup`: the bundle's gems, and `Pathname`, `IPAddr` and
+  `IPSocket` defined without a `require`. The PostgreSQL initializer
+  template uses `Pathname` without requiring it, so the initializer box sets
+  `RUBYOPT=-rpathname` (`InitializerRun::RUBY_OPTIONS`); the checker box sets
+  nothing. In the local copy of the largest server's data no Ruby checker
+  uses one of the three without a `require` (2026-12-03); a server's other
+  checkers are not known. Decide whether the checker box gets the same
+  option. Small.
+- **The PostgreSQL pre-check runs only when a worker initializes the
+  dataset.** A dataset already ready on a worker when the network gate is
+  installed without `postgres: true` is not initialized again, and its
+  submissions' runs cannot reach PostgreSQL either: wrong answers, not the
+  grader error. Check in the evaluate job of a `postgres` submission too (as
+  the network datasets' gate is), or mark the worker's PostgreSQL datasets
+  for initialization when the gate changes. Small.
+- **Which datasets are PostgreSQL datasets** is read from the evaluation type
+  `postgres` or a `postgresql_config.yml` among the initializer files; most
+  PostgreSQL datasets are graded with `default`. A dataset field would say it
+  directly. Small.
+
 ## The compile's chmod run writes `meta.json` in the current directory (found 2026-12-03)
 
 `CafeJudge::Compiler#compile_in_sandbox`: the `chmod -R 0777` run uses

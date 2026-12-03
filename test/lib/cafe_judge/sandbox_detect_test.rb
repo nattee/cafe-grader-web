@@ -202,7 +202,7 @@ class SandboxDetectTest < ActiveSupport::TestCase
     assert_equal '/bin/sh', CafeJudge::SandboxDetect.find_on_path('sh', "#{@root}:/bin:/usr/bin")
   end
 
-  # --- the checker box: interpreters outside the box ---
+  # --- the checker and initializer boxes: interpreters outside the box ---
 
   def interpreter(relative)
     file = outside(relative)
@@ -210,13 +210,13 @@ class SandboxDetectTest < ActiveSupport::TestCase
     file.to_s
   end
 
-  test 'a Ruby outside what the box sees: its installation directory, for the checker box only' do
+  test 'a Ruby outside what the box sees: its installation directory, for the checker and the initializer boxes' do
     ruby = interpreter('opt/ruby/bin/ruby')
     d = CafeJudge::SandboxDetect.new(compilers: { ruby: ruby }, which: ->(_) { })
     mount = "-d #{@root}/opt/ruby"
     assert_equal ["#{@root}/opt/ruby"], d.interpreter_mounts
-    assert_equal({ 'checker' => mount }, d.options, 'no initializer line until initializers run in a box')
-    assert_equal({ 'checker' => mount }, d.all['isolate_options'])
+    assert_equal({ 'checker' => mount, 'initializer' => mount }, d.options)
+    assert_equal({ 'checker' => mount, 'initializer' => mount }, d.all['isolate_options'])
     assert_equal [], d.refused
   end
 
@@ -247,7 +247,7 @@ class SandboxDetectTest < ActiveSupport::TestCase
     d = CafeJudge::SandboxDetect.new(compilers: { ruby: loose }, judge_dir: judge, homes: [])
     assert_equal [], d.interpreter_mounts
     assert_equal({}, d.options)
-    assert_equal ["checker: cannot propose a mount for #{loose}: #{@root}/srv/grader is or holds the judge directory; " \
+    assert_equal ["checker, initializer: cannot propose a mount for #{loose}: #{@root}/srv/grader is or holds the judge directory; " \
                   'install the interpreter under a system path or mount it by hand'], d.refused
     assert_match(/is or holds the application root;/,
                  CafeJudge::SandboxDetect.new(compilers: { ruby: loose }, rails_root: @root + 'srv/grader/app', homes: []).refused.first)
@@ -297,13 +297,16 @@ class SandboxDetectTest < ActiveSupport::TestCase
     assert_equal '--env=X=1', d.merged_line(' --env=X=1 ', nil), 'nothing detected: the line as it is'
     assert_equal '-d /opt/ruby', d.merged_line(nil, '-d /opt/ruby')
     assert_equal '', d.merged_line(nil, nil)
-    assert_equal({ 'isolate_options' => %w[checker] }, CafeJudge::SandboxDetect::SHARED)
+    assert_equal({ 'isolate_options' => %w[checker initializer] }, CafeJudge::SandboxDetect::SHARED)
   end
 
-  test 'a checker box without the detected interpreter mount is reported' do
+  test 'a checker or initializer box without the detected interpreter mount is reported' do
     d = CafeJudge::SandboxDetect.new(compilers: { ruby: interpreter('opt/ruby/bin/ruby') })
     found = d.problems(effective: ->(_) { '' }, host: {}, compiler: {})
-    assert_equal ["checker: the sandbox does not mount #{@root}/opt/ruby — run `bin/rails engine:detect WRITE=1`"], found
+    assert_equal %w[checker initializer].map { |box| "#{box}: the sandbox does not mount #{@root}/opt/ruby — run `bin/rails engine:detect WRITE=1`" },
+                 found
+    found = d.problems(effective: ->(box) { box == 'checker' ? "-d #{@root}/opt/ruby" : '' }, host: {}, compiler: {})
+    assert_equal ["initializer: the sandbox does not mount #{@root}/opt/ruby — run `bin/rails engine:detect WRITE=1`"], found
     assert_equal [], d.problems(effective: ->(_) { "-d #{@root}/opt/ruby --env=X=1" }, host: {}, compiler: {})
   end
 

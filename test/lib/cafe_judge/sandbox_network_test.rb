@@ -259,6 +259,65 @@ class SandboxNetworkTest < ActiveSupport::TestCase
     assert_equal :error, CafeJudge::SandboxNetwork.probe(box_id: 98, host: host, isolate_cmd: '/nonexistent/isolate')
   end
 
+  # --- box_can_connect?: the PostgreSQL pre-check of the initializer box ---
+
+  # run_bounded answers by isolate step: init and cleanup succeed unless
+  # init_ok is false; the run gives the status run_ok (or times out).
+  def connect_with(init_ok: true, run_ok: true, run_timed_out: false, commands: [], &block)
+    runner = Object.new
+    runner.define_singleton_method(:run_bounded) do |cmd, timeout:|
+      commands << [cmd, timeout]
+      case cmd[1]
+      when '--init' then ['', '', FakeStatus.new(init_ok), false]
+      when '--run' then ['', run_ok ? '' : "/bin/bash: connect: Connection refused\n", FakeStatus.new(run_ok), run_timed_out]
+      else ['', '', FakeStatus.new(true), false]
+      end
+    end
+    CafeJudge::SandboxNetwork.stub(:bounded_runner, runner, &block)
+  end
+
+  def can_connect?(**kw)
+    CafeJudge::SandboxNetwork.box_can_connect?(box_id: 98, host: host({ isolate_path: '/usr/local/bin/isolate' }),
+                                               address: '127.0.0.1', port: 5432, **kw)
+  end
+
+  test 'box_can_connect? runs bash with the host network in a fresh box, 5 s of wall clock, and says whether it connected' do
+    commands = []
+    assert_equal true, connect_with(commands: commands) { can_connect? }
+    assert_equal [['/usr/local/bin/isolate', '--init', '-b', '98'],
+                  ['/usr/local/bin/isolate', '--run', '-b', '98', '--share-net', '-w', '5', '-E', 'LC_ALL=C', '--',
+                   '/bin/bash', '-c', 'exec 3<>/dev/tcp/127.0.0.1/5432'],
+                  ['/usr/local/bin/isolate', '--cleanup', '-b', '98']], commands.map(&:first)
+    assert_equal [10, 10, 10], commands.map(&:last)
+  end
+
+  test 'box_can_connect? is false when the connection fails or times out, and the box is cleaned either way' do
+    commands = []
+    assert_equal false, connect_with(run_ok: false, commands: commands) { can_connect? }
+    assert_equal %w[--init --run --cleanup], commands.map { |c| c.first[1] }
+    assert_equal false, connect_with(run_timed_out: true) { can_connect? }
+  end
+
+  test 'box_can_connect? is false when the box cannot be set up, and cleans nothing' do
+    commands = []
+    assert_equal false, connect_with(init_ok: false, commands: commands) { can_connect? }
+    assert_equal %w[--init], commands.map { |c| c.first[1] }
+  end
+
+  test 'box_can_connect? is false when isolate cannot be started' do
+    assert_equal false, CafeJudge::SandboxNetwork.box_can_connect?(box_id: 98, host: host({ isolate_path: '/nonexistent/isolate' }),
+                                                                   address: '127.0.0.1', port: 5432)
+  end
+
+  test 'box_can_connect? takes only an IPv4 address and a port number' do
+    connect_with do
+      ['localhost', '::1', '127.0.0.1; true', '1.2.3'].each do |address|
+        assert_raises(ArgumentError, address) { can_connect?(address: address) }
+      end
+      [0, 70_000, '5432'].each { |port| assert_raises(ArgumentError, port.inspect) { can_connect?(port: port) } }
+    end
+  end
+
   # --- engine:netgate pieces ---
 
   UNIT_GOLDEN = <<~UNIT

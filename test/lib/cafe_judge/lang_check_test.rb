@@ -1,5 +1,5 @@
 require 'test_helper'
-require_relative '../../support/checker_box_on_host'
+require_relative '../../support/initializer_box_on_host'
 
 # CafeJudge::LangCheck (bin/rails engine:langcheck) compiles and runs a
 # built-in program per language in the real sandbox. The sandbox itself
@@ -141,8 +141,8 @@ class LangCheckTest < ActiveSupport::TestCase
     end
   end
 
-  test 'the two checker rows come after the languages, each with a script for its interpreter' do
-    assert_equal CafeJudge::LangCheck::PROGRAMS.keys + %w[checker:ruby checker:python], CafeJudge::LangCheck.languages
+  test 'the two checker rows come after the languages, each with a script for its interpreter, then the initializer row' do
+    assert_equal CafeJudge::LangCheck::PROGRAMS.keys + %w[checker:ruby checker:python initializer:ruby], CafeJudge::LangCheck.languages
     assert_equal ['ruby', '#!/usr/bin/env ruby'], [CafeJudge::LangCheck::CHECKERS['checker:ruby'].first,
                                                    CafeJudge::LangCheck::CHECKERS['checker:ruby'][1].lines.first.strip]
     assert_equal '#!/usr/bin/env python3', CafeJudge::LangCheck::CHECKERS['checker:python'][1].lines.first.strip
@@ -213,6 +213,84 @@ class LangCheckTest < ActiveSupport::TestCase
       r = checker_langcheck(host: { checker_sandbox: false }).check('checker:ruby')
       assert_equal :pass, r.verdict
       assert_match(/checker_sandbox: false/, r.detail)
+      assert_empty @box.calls
+    end
+  end
+
+  # ---- the initializer box: initializer:ruby ----
+
+  def initializer_langcheck(box: InitializerBoxOnHost.new, **kw) = checker_langcheck(box: box, **kw)
+
+  test 'the initializer row is a Ruby script, as every uploaded initializer is' do
+    program, script, = CafeJudge::LangCheck::INITIALIZERS['initializer:ruby']
+    assert_equal ['ruby', '#!/usr/bin/env ruby'], [program, script.lines.first.strip]
+  end
+
+  test 'no ruby on the host is "not configured" for the initializer row' do
+    r = initializer_langcheck(which: ->(_) { }).check('initializer:ruby')
+    assert_equal :not_configured, r.verdict
+    assert_match(/no ruby on this host's PATH: a `#!\/usr\/bin\/env ruby` initializer/, r.detail)
+    assert_empty @box.calls
+  end
+
+  test 'with a fake box: the Ruby initializer runs in the initializer box with its three arguments, and passes' do
+    with_judge_dir do |judge|
+      r = initializer_langcheck(host: { isolate_options: { initializer: '-d /opt/ruby' } }).check('initializer:ruby')
+      assert_equal :pass, r.verdict, r.detail
+      assert_equal "ran #{ruby_here} (prefix #{ruby_prefix_here})", r.detail
+      assert_equal '-d /opt/ruby', r.options
+      run = @box.runs.first
+      argv = run.prog.shellsplit
+      assert_equal ['/cj/init/initializer', '/cj/init/config.yml', '/cj/work'], argv.values_at(0, 2, 3)
+      assert_equal({ 'testcases' => { '1' => { 'inp_file' => '/cj/problem/1/input/input.txt', 'ans_file' => '/cj/problem/1/answer.txt' } } },
+                   JSON.parse(argv[1]))
+      base = judge + 'isolate_submission/langcheck_initializer_ruby'
+      assert_equal({ '/cj/problem': base + 'problem', '/cj/init': base + 'init', '/etc': CafeJudge::InitializerRun::ETC_DIR }, run.input)
+      assert_not_includes run.isolate_args, '--share-net', 'a check needs no network'
+    end
+  end
+
+  test 'with a fake box: an initializer the box cannot start is a run failure that points at the initializer mount' do
+    with_judge_dir do
+      box = InitializerBoxOnHost.new
+      box.define_singleton_method(:run) do |*, **|
+        ['', "/usr/bin/env: 'ruby': No such file or directory\n", nil, { 'status' => 'RE', 'exitcode' => 127 }, false]
+      end
+      r = initializer_langcheck(box: box, which: ->(program) { "/usr/bin/#{program}" }).check('initializer:ruby')
+      assert_equal [:fail, :run], [r.verdict, r.phase]
+      assert_equal "ruby (/usr/bin/ruby here), in the initializer box: /usr/bin/env: 'ruby': No such file or directory " \
+                   '— an interpreter outside /usr needs `isolate_options: initializer:` (bin/rails engine:detect)', r.detail
+    end
+  end
+
+  test 'with a fake box: localhost that does not resolve in the box is a failure naming the box /etc' do
+    with_judge_dir do
+      box = InitializerBoxOnHost.new
+      ruby = ruby_here
+      prefix = ruby_prefix_here
+      box.define_singleton_method(:run) do |*, **|
+        ["cafe-judge-interpreter\t#{ruby}\t#{prefix}\nlocalhost unresolved (no address)\n42\n", '', nil, { 'exitcode' => 0 }, false]
+      end
+      r = initializer_langcheck(box: box).check('initializer:ruby')
+      assert_equal [:fail, :run], [r.verdict, r.phase]
+      assert_equal "in the initializer box `localhost` is not 127.0.0.1 (localhost unresolved (no address)): the box's /etc is " \
+                   "#{CafeJudge::InitializerRun::ETC_DIR}, which every sandbox user must be able to read", r.detail
+    end
+  end
+
+  test 'with a fake box: a sandbox that could not run the initializer is a run failure with its message' do
+    with_judge_dir do
+      r = initializer_langcheck(box: InitializerBoxOnHost.new(meta: { 'status' => 'XX', 'message' => 'Cannot mount /x' }))
+          .check('initializer:ruby')
+      assert_equal [:fail, :run, 'dataset initializer could not run in the sandbox: Cannot mount /x'], [r.verdict, r.phase, r.detail]
+    end
+  end
+
+  test 'with checker_sandbox: false the initializer row runs on the host and says so' do
+    with_judge_dir do
+      r = initializer_langcheck(host: { checker_sandbox: false }).check('initializer:ruby')
+      assert_equal :pass, r.verdict, r.detail
+      assert_match(/checker_sandbox: false — uploaded initializers run on the host/, r.detail)
       assert_empty @box.calls
     end
   end

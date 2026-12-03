@@ -9,10 +9,11 @@
 require 'open3'
 
 module JudgeBase
-  # Wall-clock bounds, in seconds, for the dataset programs that run on the
-  # judge host outside isolate: the checker (per testcase) and the
-  # initializer (once per dataset per worker). A host overrides them in
-  # worker.yml under `limits:` (see worker.yml.SAMPLE); these are the defaults.
+  # Time bounds, in seconds, of the dataset programs staff upload: the
+  # checker (per testcase) and the initializer (once per dataset per
+  # worker). A host overrides them in worker.yml under `limits:` (see
+  # worker.yml.SAMPLE); the grader reads them, and these same defaults, from
+  # CafeJudge::HostConfig.
   CHECKER_TIMEOUT = 30
   INITIALIZER_TIMEOUT = 120
 
@@ -340,50 +341,35 @@ module JudgeBase
     end
   end
 
+  # The dataset's initializer, run by the library (CafeJudge::InitializerRun:
+  # in the job's box, or on the host under `checker_sandbox: false`), with
+  # the job's submission's envelope over every testcase of the dataset and
+  # the directories prepared above. Its failure (a timeout, a sandbox that
+  # could not run it, a PostgreSQL dataset on a host whose sandbox cannot
+  # reach PostgreSQL) is raised as the GraderError the job chain handles,
+  # inside prepare_worker_dataset's WorkerDataset transaction: the rollback
+  # returns testcases_status to 'created' and the next job on this worker
+  # downloads and initializes the dataset again.
   def run_initializer(dataset)
-    # build all testcases files into a json
-    tc_hash = {testcases: Hash.new { |h, k| h[k] = {} } }
-    dataset.testcases.each do |tc|
+    testcases = dataset.testcases.to_a
+    paths = testcases.to_h do |tc|
       prepare_testcase_directory(nil, tc)
-      tc_hash[:testcases][tc.id][:inp_file] = @input_file
-      tc_hash[:testcases][tc.id][:ans_file] = @ans_file
+      [tc.id, CafeJudge::TestcasePaths.new(input_dir: @input_path, input_file: @input_file, answer_file: @ans_file)]
     end
-
-    # argv form: system(*argv) bypasses the shell, so no quoting/escaping is
-    # needed. The previous single-string `system(init_cmd.join ' ')` used
-    # String#dump — Ruby-source escaping, NOT shell escaping — to "quote" three
-    # of the four args (and left @prob_init_file unquoted), which breaks on any
-    # space / $ / backtick in a path. Nothing here is student-controlled, but
-    # argv is the robust form regardless.
-    init_cmd = [@prob_init_file.to_s,
-                tc_hash.to_json,
-                @prob_config_file.to_s,
-                @prob_init_work_path.to_s,
-               ]
-    judge_log "init file = #{@prob_init_file}"
-    judge_log "init command = #{init_cmd.join ' '}"
-    timeout = worker_limit(:initializer_timeout, INITIALIZER_TIMEOUT)
-    out, err, status, timed_out = run_bounded(init_cmd, timeout: timeout)
-    judge_log "init finished: #{status}#{' (timed out)' if timed_out}\n-- stdout --\n#{out}-- stderr --\n#{err}"
-    # Raised inside prepare_worker_dataset's WorkerDataset transaction, so the
-    # rollback returns testcases_status to 'created' and the next job on this
-    # worker downloads and initializes the dataset again.
-    raise GraderError.new("dataset initializer timed out after #{timeout} s", submission_id: @sub&.id) if timed_out
+    envelope = CafeJudge::Envelope.new(EnvelopeBuilder.new(@sub, dataset, testcases: testcases).build)
+    workspace = library_workspace
+    workspace.testcases = paths
+    CafeJudge::InitializerRun.new(envelope: envelope, host: LegacyHost.config, workspace: workspace,
+                                  box_id: @box_id, log: method(:judge_log)).run
+  rescue CafeJudge::Error => e
+    raise GraderError.new(e.message, submission_id: @sub&.id, message_for_user: e.message_for_user,
+                                     end_job: e.end_job, update_submission: e.update_submission)
   end
 
   # Run argv (no shell) with a wall-clock bound; see CafeJudge::BoundedRun.
   # Returns [out, err, status, timed_out].
   def run_bounded(cmd, timeout:)
     CafeJudge::BoundedRun.call(cmd, timeout: timeout)
-  end
-
-  def worker_limit(key, default)
-    cfg = LegacyHost.config
-    case key
-    when :checker_timeout then cfg.checker_timeout
-    when :initializer_timeout then cfg.initializer_timeout
-    else Rails.configuration.worker.dig(:limits, key) || default
-    end
   end
 
   # True when a rejudge has started a newer job chain for @sub since this
