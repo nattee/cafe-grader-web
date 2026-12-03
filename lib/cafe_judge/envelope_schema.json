@@ -1,0 +1,146 @@
+{
+  "$schema": "http://json-schema.org/draft-06/schema#",
+  "title": "CafeJudge job envelope, protocol 1 (spec 6.3)",
+  "definitions": {
+    "file_ref": {
+      "type": "object",
+      "required": ["sha256", "bytes"],
+      "properties": {
+        "sha256": {"type": "string"},
+        "bytes": {"type": "integer", "minimum": 0}
+      }
+    },
+    "named_file": {
+      "type": "object",
+      "required": ["name", "sha256", "bytes"],
+      "properties": {
+        "name": {"type": "string"},
+        "sha256": {"type": "string"},
+        "bytes": {"type": "integer", "minimum": 0},
+        "mode": {"type": "string"}
+      }
+    },
+    "testcase": {
+      "type": "object",
+      "required": ["id", "num", "group", "weight"],
+      "properties": {
+        "id": {"type": "integer"},
+        "num": {"type": "integer"},
+        "code_name": {"type": ["string", "null"]},
+        "group": {"type": ["integer", "null"]},
+        "weight": {"type": ["integer", "null"]},
+        "input": {"$ref": "#/definitions/file_ref"},
+        "answer": {"$ref": "#/definitions/file_ref"}
+      }
+    },
+    "envelope": {
+      "type": "object",
+      "required": ["protocol", "job", "submission", "language", "dataset"],
+      "properties": {
+        "protocol": {"type": "integer", "enum": [1]},
+        "job": {
+          "type": "object",
+          "required": ["kind", "requires"],
+          "properties": {
+            "id": {"type": "integer"},
+            "kind": {"type": "string", "enum": ["grade"]},
+            "shadow": {"type": "boolean"},
+            "priority": {"type": "integer"},
+            "attempt": {"type": "integer"},
+            "lease": {"type": "object"},
+            "cost": {"type": "object"},
+            "requires": {"type": "array", "items": {"type": "string"}}
+          }
+        },
+        "server": {"type": "object"},
+        "submission": {
+          "type": "object",
+          "required": ["id", "language", "source"],
+          "properties": {
+            "id": {"type": "integer"},
+            "language": {"type": "string"},
+            "source": {
+              "type": "object",
+              "required": ["filename"],
+              "properties": {
+                "inline": {"type": "string"},
+                "encoding": {"type": "string", "enum": ["base64"]},
+                "sha256": {"type": "string"},
+                "bytes": {"type": "integer", "minimum": 0},
+                "filename": {"type": "string"}
+              },
+              "anyOf": [{"required": ["inline"]}, {"required": ["sha256"]}]
+            }
+          }
+        },
+        "language": {
+          "type": "object",
+          "required": ["name", "pretty_name", "exec_filename", "need_cg", "isolate_options",
+                       "compile_timeout_s", "compile_wall_s"],
+          "properties": {
+            "name": {"type": "string"},
+            "pretty_name": {"type": ["string", "null"]},
+            "exec_filename": {"type": "string"},
+            "need_cg": {"type": "boolean"},
+            "isolate_options": {"type": "string"},
+            "compile_timeout_s": {"type": "number", "exclusiveMinimum": 0},
+            "compile_wall_s": {"type": "number", "exclusiveMinimum": 0}
+          }
+        },
+        "dataset": {
+          "type": "object",
+          "required": ["id", "problem_id", "problem_name", "time_limit", "cpu_kill_s", "wall_limit_s",
+                       "memory_limit", "network_access", "evaluation_type", "score_type",
+                       "compilation_type", "testcases"],
+          "properties": {
+            "id": {"type": "integer"},
+            "problem_id": {"type": "integer"},
+            "problem_name": {"type": ["string", "null"]},
+            "time_limit": {"type": "number", "exclusiveMinimum": 0},
+            "cpu_kill_s": {"type": "number", "exclusiveMinimum": 0},
+            "wall_limit_s": {"type": "number", "exclusiveMinimum": 0},
+            "memory_limit": {"type": "integer", "minimum": 1},
+            "network_access": {"type": "boolean"},
+            "evaluation_type": {
+              "type": "string",
+              "enum": ["default", "exact", "relative", "custom_cafe", "custom_testlib", "postgres",
+                       "custom_testlib_raw", "cms_comparator"]
+            },
+            "score_type": {"type": "string", "enum": ["sum", "group_min", "raw_sum"]},
+            "compilation_type": {"type": "string", "enum": ["self_contained", "with_managers"]},
+            "main_filename": {"type": ["string", "null"]},
+            "initializer_filename": {"type": ["string", "null"]},
+            "files": {
+              "type": "object",
+              "properties": {
+                "checker": {"$ref": "#/definitions/named_file"},
+                "managers": {"type": "array", "items": {"$ref": "#/definitions/named_file"}},
+                "initializers": {"type": "array", "items": {"$ref": "#/definitions/named_file"}},
+                "data_files": {"type": "array", "items": {"$ref": "#/definitions/named_file"}}
+              }
+            },
+            "testcases": {"type": "array", "items": {"$ref": "#/definitions/testcase"}}
+          }
+        }
+      }
+    },
+    "envelope_files": {
+      "allOf": [
+        {"$ref": "#/definitions/envelope"},
+        {
+          "type": "object",
+          "properties": {
+            "dataset": {
+              "type": "object",
+              "required": ["files"],
+              "properties": {
+                "files": {"required": ["managers", "initializers", "data_files"]},
+                "testcases": {"items": {"required": ["input", "answer"]}}
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

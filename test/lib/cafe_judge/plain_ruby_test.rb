@@ -19,6 +19,12 @@ class CafeJudgePlainRubyTest < ActiveSupport::TestCase
       loader.setup
       loader.eager_load
       abort 'Rails is loaded' if defined?(Rails) || defined?(ActiveSupport)
+      begin
+        CafeJudge::Envelope.validate!({})
+        abort 'an empty envelope was accepted'
+      rescue CafeJudge::Envelope::Invalid
+        nil
+      end
       puts CafeJudge::HostConfig.name
     RUBY
     out, err, status = Open3.capture3(RbConfig.ruby, '-e', script, Rails.root.join('lib/cafe_judge').to_s)
