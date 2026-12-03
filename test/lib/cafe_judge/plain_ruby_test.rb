@@ -25,6 +25,14 @@ class CafeJudgePlainRubyTest < ActiveSupport::TestCase
       rescue CafeJudge::Envelope::Invalid
         nil
       end
+      abort 'box paths' unless CafeJudge::BoxPaths::STDOUT_FILE.to_s == '/output/stdout.txt'
+      abort 'checker result' unless CafeJudge::CheckerResult.by_score(score: 1).result == :correct
+      abort 'isolate' unless CafeJudge::Isolate.new(path: 'isolate', box_id: 1).command_for('x').include?('--run -b 1')
+      sink = CafeJudge::RecordingSink.new
+      sink.failed(:boom)
+      abort 'sink' unless sink.calls == [[:failed, :boom]]
+      out, _e, _s, timed = CafeJudge::BoundedRun.call(['echo', 'hi'], timeout: 5)
+      abort 'bounded' unless out == "hi\n" && !timed
       puts CafeJudge::HostConfig.name
     RUBY
     out, err, status = Open3.capture3(RbConfig.ruby, '-e', script, Rails.root.join('lib/cafe_judge').to_s)
