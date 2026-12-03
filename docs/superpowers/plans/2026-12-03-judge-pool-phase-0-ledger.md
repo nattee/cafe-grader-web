@@ -90,3 +90,50 @@ isolate are pinned by unit tests instead (Tasks 4 and 7).
 | 4 checkers (covers 3) | 2364 | 334 | 0 | 5 | 0 | 0 | 0 |
 | 5–7 languages | 2371 | 581 | 0 | 4 | 0 | 0 | 0 |
 | 5–7 checkers | 2371 | 331 | 1 | 7 | 0 | 0 | 0 |
+
+## Checker census (Task 8)
+
+Local copy of the main production database, 2026-12-03. Counts are datasets.
+
+Uploaded checkers (35 with a file here, 2 whose file is not in the local
+storage copy, 1 dataset with the type set and no checker attached):
+
+| evaluation type | compiled, dynamic | compiled, static | `#!/usr/bin/env python3` | `#!/usr/bin/env ruby` |
+|---|---|---|---|---|
+| custom_cafe | 7 | 0 | 12 | 4 |
+| custom_testlib | 0 | 3 | 1 | 0 |
+| custom_testlib_raw | 0 | 6 | 0 | 0 |
+| cms_comparator | 0 | 0 | 0 | 0 |
+
+Sizes: median 2 KB, largest 2.4 MB (a static binary).
+
+Initializers: 57 datasets, each with one Ruby script (`.rb`, named in
+`initializer_filename`) and one `.yml` beside it. Only 2 of the 57 have their
+files in the local storage copy; both start with `#!/usr/bin/env ruby`.
+
+What a checker or initializer box must see:
+
+- **python3** through `env`: `/usr/bin/python3` is under isolate's default
+  mounts. A checker that imports a package from a virtualenv would need that
+  directory mounted too; none of the 13 Python checkers was read for imports
+  here, so Task 9's replay of every checker dataset is the proof.
+- **ruby** through `env`: on the development machine Ruby is rvm under
+  `/usr/share/rvm`, which is inside the default `/usr` mount, but its `bin`
+  directory is not on a box's default `PATH`. Where the judge hosts keep
+  their Ruby was not measured here; an rvm in a home directory would not be
+  visible in a box at all. Either way the box needs the Ruby `bin` directory
+  on `PATH`, and a mount under `isolate_options: checker:` and
+  `isolate_options: initializer:` when it lies outside the default mounts.
+  Task 9 makes `engine:detect` propose this and `engine:langcheck` report a
+  missing interpreter.
+- **dynamic binaries** (7): need the shared libraries they were linked
+  against; `/lib` and `/usr/lib` are default mounts.
+
+Other servers: not measured in this task. The local numbers come from the
+largest server. For dae to run on each other web server before its judge
+hosts turn the checker sandbox on (read-only):
+
+    bin/rails runner 'p Dataset.where(evaluation_type: %w[custom_cafe custom_testlib custom_testlib_raw cms_comparator]).group(:evaluation_type).count; p Dataset.where.not(initializer_filename: [nil, ""]).count'
+
+and then `bin/rails engine:langcheck` on its judge hosts, which after Task 9
+names any interpreter a checker there needs and the box cannot see.
