@@ -27,5 +27,7 @@ Benign count of the baseline compared with itself on the same machine:
 
 ## Replay after each task
 
-| task | rev | exact | benign | mismatch | structural | errored |
-|---|---|---|---|---|---|---|
+`timing` counts a submission with a testcase whose result changed where one side is a time-limit verdict (and the change is not time limit to correct); the unchanged engine does this by itself on testcases near the limit, see the noise floor.
+
+| task | rev | exact | benign | timing | mismatch | structural | errored |
+|---|---|---|---|---|---|---|---|

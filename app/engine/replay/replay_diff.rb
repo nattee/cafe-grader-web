@@ -1,7 +1,10 @@
 module Replay
   # Pure classifier: compares a stored grading string against a fresh re-grade.
-  # Only T->P and x->P (machine speed / memory) are benign; everything else is a
-  # real mismatch. Grading chars: P pass, T tle, x invalid/mle, - wrong, s partial.
+  # Only T->P and x->P (machine speed / memory) are benign. A change where either
+  # side is a time-limit verdict (T) and that is not benign is :timing: the
+  # unchanged engine does it by itself on testcases near the limit, so the
+  # caller counts it against an allowance. Everything else is a real mismatch.
+  # Severity: structural > mismatch > timing > benign > exact. Grading chars: P pass, T tle, x invalid/mle, - wrong, s partial.
   module ReplayDiff
     module_function
 
@@ -21,16 +24,18 @@ module Replay
       orig_gc.chars.each_with_index do |from, i|
         to = new_gc[i]
         next if from == to
-        kind = BENIGN.include?([from, to]) ? :benign : :mismatch
+        kind = if BENIGN.include?([from, to]) then :benign
+        elsif from == 'T' || to == 'T' then :timing
+        else :mismatch
+        end
         positions << { i: i, from: from, to: to, kind: kind }
       end
 
-      verdict = if positions.empty?
-        :exact
-      elsif positions.all? { |p| p[:kind] == :benign }
-        :benign
-      else
-        :mismatch
+      kinds = positions.map { |p| p[:kind] }
+      verdict = if positions.empty? then :exact
+      elsif kinds.include?(:mismatch) then :mismatch
+      elsif kinds.include?(:timing) then :timing
+      else :benign
       end
       result = { verdict: verdict, positions: positions, points: [orig_points, new_points] }
       # Same grading string, different points: only a benign position may move
@@ -44,7 +49,8 @@ module Replay
 
     # before_rows / after_rows: [{testcase_id:, result:, score:}]. One row per
     # testcase whose result or score differs; a testcase on one side only is
-    # :structural, time_limit->correct and crash->correct are :benign.
+    # :structural, time_limit->correct and crash->correct are :benign, any other
+    # change with a time_limit on either side is :timing.
     def classify_testcases(before_rows, after_rows)
       before = before_rows.index_by { |r| r[:testcase_id] }
       after = after_rows.index_by { |r| r[:testcase_id] }
@@ -55,7 +61,11 @@ module Replay
           next { testcase_id: id, from: b && b[:result], to: a && a[:result], kind: :structural }
         end
         next if b[:result].to_s == a[:result].to_s && same_number?(b[:score], a[:score])
-        kind = BENIGN_RESULTS.include?([b[:result].to_s, a[:result].to_s]) ? :benign : :mismatch
+        pair = [b[:result].to_s, a[:result].to_s]
+        kind = if BENIGN_RESULTS.include?(pair) then :benign
+        elsif pair.include?('time_limit') then :timing
+        else :mismatch
+        end
         { testcase_id: id, from: b[:result], to: a[:result], kind: kind }
       end
     end

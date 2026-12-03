@@ -25,6 +25,21 @@ class Replay::EngineReplayTest < ActiveSupport::TestCase
     assert_equal 0, r[:mismatch]
   end
 
+  test 'a testcase that flipped to time_limit is counted as timing, not mismatch' do
+    old = record(1)
+    new = record(1, gc: 'PT', points: '50', testcases: [{ testcase_id: 1, result: 'correct', score: '1.0' }, { testcase_id: 2, result: 'time_limit', score: nil }])
+    r = E.compare([old], [new])
+    assert_equal [1, 0], r.values_at(:timing, :mismatch)
+    assert_equal :timing, r[:details].first[:verdict]
+  end
+
+  test 'one timing and one mismatch: the submission is a mismatch' do
+    old = record(1, gc: 'PPP')
+    new = record(1, gc: 'T-P', points: '30', testcases: [{ testcase_id: 1, result: 'time_limit', score: nil }, { testcase_id: 2, result: 'wrong', score: '0.0' }, { testcase_id: 3, result: 'correct', score: '1.0' }])
+    r = E.compare([old], [new])
+    assert_equal [0, 1], r.values_at(:timing, :mismatch)
+  end
+
   test 'a changed score is a mismatch and names the submission' do
     old = record(7)
     new = record(7)

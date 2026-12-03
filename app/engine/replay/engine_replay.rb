@@ -7,7 +7,7 @@ module Replay
   # change. Records hold submission ids and grades; they live under tmp/replay/
   # and are never committed.
   class EngineReplay
-    VERDICT_RANK = { exact: 0, benign: 1, mismatch: 2, structural: 3 }.freeze
+    VERDICT_RANK = { exact: 0, benign: 1, timing: 2, mismatch: 3, structural: 4 }.freeze
 
     def initialize(box_id: 99, smoke: EngineSmoke)
       @box_id = box_id
@@ -29,7 +29,7 @@ module Replay
     def self.compare(baseline_records, new_records)
       baseline = baseline_records.map(&:deep_symbolize_keys)
       by_id = new_records.map(&:deep_symbolize_keys).index_by { |r| r[:submission_id] }
-      out = { exact: 0, benign: 0, mismatch: 0, structural: 0, errored: 0, known_errors: 0, recovered: 0, details: [] }
+      out = { exact: 0, benign: 0, timing: 0, mismatch: 0, structural: 0, errored: 0, known_errors: 0, recovered: 0, details: [] }
       baseline.each do |old|
         id = old[:submission_id]
         new = by_id[id]

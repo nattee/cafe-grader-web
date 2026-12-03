@@ -16,10 +16,11 @@ class Replay::ReplayDiffTest < ActiveSupport::TestCase
     assert r[:positions].all? { |p| p[:kind] == :benign }
   end
 
-  test "P->T (or any other change) is a mismatch" do
+  test "P->T is timing (not benign), P->- is a mismatch" do
     r = D.classify("PPP", 100, "PPT", 66)
-    assert_equal :mismatch, r[:verdict]
-    assert_equal({ i: 2, from: "P", to: "T", kind: :mismatch }, r[:positions].first)
+    assert_equal :timing, r[:verdict]
+    assert_equal({ i: 2, from: "P", to: "T", kind: :timing }, r[:positions].first)
+    assert_equal :mismatch, D.classify("PPP", 100, "PP-", 66)[:verdict]
   end
 
   test "wrong-answer flip is a mismatch, not benign" do
@@ -76,5 +77,28 @@ class Replay::ReplayDiffTest < ActiveSupport::TestCase
   test 'per-testcase: identical rows give nothing' do
     rows = [{testcase_id: 1, result: 'correct', score: 1.to_d}]
     assert_empty Replay::ReplayDiff.classify_testcases(rows, rows.dup)
+  end
+
+  def tc_kind(from, to)
+    Replay::ReplayDiff.classify_testcases([{testcase_id: 1, result: from, score: nil}], [{testcase_id: 1, result: to, score: nil}]).first[:kind]
+  end
+
+  test 'per-testcase: a change with a time_limit on either side is timing unless it is time_limit to correct' do
+    assert_equal :timing, tc_kind('time_limit', 'wrong')
+    assert_equal :timing, tc_kind('wrong', 'time_limit')
+    assert_equal :timing, tc_kind('crash', 'time_limit')
+    assert_equal :timing, tc_kind('correct', 'time_limit')
+    assert_equal :benign, tc_kind('time_limit', 'correct')
+    assert_equal :mismatch, tc_kind('wrong', 'correct')
+  end
+
+  test 'grading string: a non-benign T change is timing, even with different points' do
+    d = Replay::ReplayDiff.classify('PT', 50, 'P-', 40)
+    assert_equal :timing, d[:verdict]
+    assert_equal :timing, Replay::ReplayDiff.classify('PP', 100, 'PT', 50)[:verdict]
+  end
+
+  test 'grading string: a timing and a mismatch position roll up to mismatch' do
+    assert_equal :mismatch, Replay::ReplayDiff.classify('PT-', 50, 'P-P', 60)[:verdict]
   end
 end

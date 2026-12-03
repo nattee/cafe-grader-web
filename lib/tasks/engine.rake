@@ -76,10 +76,17 @@ namespace :engine do
       records = replay.run(baseline.filter_map { |r| subs[r[:submission_id]] }, &progress)
       result = Replay::EngineReplay.compare(baseline, records)
       table.call(records)
-      puts "exact #{result[:exact]}, benign #{result[:benign]}, mismatch #{result[:mismatch]}, " \
+      allowed = ENV['MAX_TIMING'] ? Integer(ENV['MAX_TIMING']) : [5, (records.size * 0.04).ceil].max
+      puts "exact #{result[:exact]}, benign #{result[:benign]}, timing #{result[:timing]} (allowed #{allowed}), mismatch #{result[:mismatch]}, " \
            "structural #{result[:structural]}, errored #{result[:errored]} (errors on both sides: #{result[:known_errors]}; baseline errors now fixed: #{result[:recovered]})"
-      result[:details].each { |d| puts "  #{d[:verdict].to_s.upcase} submission #{d[:submission_id]}: #{d.except(:submission_id, :verdict).compact.to_json}" }
-      exit 1 if (result[:mismatch] + result[:structural] + result[:errored]).positive?
+      result[:details].reject { |d| d[:verdict] == :timing }.each do |d|
+        puts "  #{d[:verdict].to_s.upcase} submission #{d[:submission_id]}: #{d.except(:submission_id, :verdict).compact.to_json}"
+      end
+      result[:details].select { |d| d[:verdict] == :timing }.each do |d|
+        tcs = (d[:testcases] || []).select { |t| t[:kind] == :timing }.map { |t| "tc #{t[:testcase_id]} #{t[:from]}->#{t[:to]}" }
+        puts "  TIMING submission #{d[:submission_id]}: #{tcs.join(', ')} (#{d[:grader_comment]&.join(' -> ')})"
+      end
+      exit 1 if (result[:mismatch] + result[:structural] + result[:errored]).positive? || result[:timing] > allowed
     elsif ENV['SAVE']
       path = ENV['SAVE']
       abort 'SAVE must be a path under tmp/ (result files hold ids and grades and are never committed)' unless Pathname.new(path).cleanpath.to_s.start_with?('tmp/')
