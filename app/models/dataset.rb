@@ -71,7 +71,7 @@ class Dataset < ApplicationRecord
   # are attached, points main_filename at the first manager if the
   # current value isn't a member of the manager set (covers blank,
   # stale, and renamed-file cases). When managers are empty, clears
-  # the field. See app/engine/compiler.rb:87/158, compiler/python.rb:33
+  # the field. See lib/cafe_judge/compiler.rb and lib/cafe_judge/compiler/python.rb (post_compile)
   # for how main_filename is consumed at compile time.
   before_validation :update_main_filename
 

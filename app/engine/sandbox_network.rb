@@ -22,7 +22,7 @@ module SandboxNetwork
   DEFAULT_UIDS = (60000..60999)
 
   # Where the PostgreSQL language's student programs connect. Hard-coded the
-  # same way in app/engine/compiler/postgres.rb (`psql postgres://...@127.0.0.1/`,
+  # same way in lib/cafe_judge/compiler/postgres.rb (`psql postgres://...@127.0.0.1/`,
   # default port); keep the two together. The self-test's own listener uses an
   # ephemeral port, and `probe` skips any port that is a 127.0.0.1 pair of the
   # rule list, so it cannot coincide with an accepted pair.
