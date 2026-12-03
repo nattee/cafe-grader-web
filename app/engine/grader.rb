@@ -37,16 +37,17 @@ class Grader
     host_options = (Rails.configuration.worker[:isolate_options] || {}).to_h
     judge_log "Host isolate options (worker.yml isolate_options): #{host_options.empty? ? 'none' : host_options.map { |lang, opts| "#{lang}: #{opts}" }.join('; ')}"
     judge_log "Sandbox network: #{sandbox_network_summary}"
-    SandboxNetwork.share_net_warnings.each { |w| judge_log w, Logger::WARN }
+    CafeJudge::SandboxNetwork.share_net_warnings(LegacyHost.config).each { |w| judge_log w, Logger::WARN }
   end
 
   # "<n> address(es) allowed, gate <proven|NOT proven|not configured>" for the
   # start-up log. An empty list runs no probe; a bad entry is "NOT proven".
   def sandbox_network_summary
-    count = SandboxNetwork.allow_list.size
+    host = LegacyHost.config
+    count = CafeJudge::SandboxNetwork.allow_list(host).size
     return '0 address(es) allowed, gate not configured' if count.zero?
 
-    "#{count} address(es) allowed, gate #{SandboxNetwork.gate_proven?(box_id: @box_id) ? 'proven' : 'NOT proven'}"
+    "#{count} address(es) allowed, gate #{LegacyHost::NetworkGate.gate_proven?(box_id: @box_id, host: host) ? 'proven' : 'NOT proven'}"
   rescue StandardError => e
     "gate NOT proven (#{e.message})"
   end

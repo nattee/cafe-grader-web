@@ -448,10 +448,11 @@ module JudgeBase
       @sub_testcase_path.mkpath
       @output_path.mkpath
       @output_path.chmod(0777)
-      # Create-only: never delete here. This helper is shared, and Checker#process
-      # re-runs it after the evaluator has written stdout.txt (rev 2045 put an
-      # rm_f here and took every deployed grader down on 2026-08-30). Clearing a
-      # stale output is Evaluator#clear_stale_output's job, right before the run.
+      # Create-only: never delete here. This helper is shared, and the checker
+      # used to re-run it after the program had written stdout.txt (rev 2045 put
+      # an rm_f here and took every deployed grader down on 2026-08-30). Clearing
+      # a stale output is CafeJudge::Evaluator#clear_stale_output's job, right
+      # before the run.
     end
   end
 

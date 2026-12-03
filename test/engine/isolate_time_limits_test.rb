@@ -56,15 +56,19 @@ class IsolateTimeLimitsTest < ActiveSupport::TestCase
     assert_includes opts, '--env=OMP_NUM_THREADS=1'
   end
 
-  # Evaluator#evaluate for a run isolate stopped; returns the stored time (ms).
+  def library_evaluator(sub, tc)
+    envelope = CafeJudge::Envelope.new(EnvelopeBuilder.new(sub, tc.dataset, testcases: [tc]).build)
+    CafeJudge::Evaluator.new(envelope: envelope, host: LegacyHost.config, workspace: CafeJudge::Workspace.new(testcases: {}),
+                             box_id: 7)
+  end
+
+  # The verdict of a run isolate stopped (CafeJudge::Evaluator#evaluate),
+  # written as the evaluate job writes it; returns the Evaluation row.
   def stored_time_for(meta)
     sub = submissions(:add1_by_admin)
     tc = testcases(:tc_add_1)
-    ev = Evaluator.new('test-worker', 7)
-    ev.instance_variable_set(:@sub, sub)
-    ev.instance_variable_set(:@testcase, tc)
-    ev.define_singleton_method(:superseded?) { |*| false }
-    ev.evaluate('', meta, '')
+    result = library_evaluator(sub, tc).evaluate(tc, meta, '')
+    ActiveRecordSink.new(sub, dataset: tc.dataset).testcase(result)
     e = Evaluation.find_by!(submission: sub, testcase: tc)
     assert_equal 'time_limit', e.result
     e
@@ -85,7 +89,7 @@ class IsolateTimeLimitsTest < ActiveSupport::TestCase
   end
 
   test 'a CPU timeout is told apart from a wall-clock one by the message of isolate' do
-    ev = Evaluator.new('test-worker', 7)
+    ev = library_evaluator(submissions(:add1_by_admin), testcases(:tc_add_1))
     assert_not ev.wall_clock_timeout?('status' => 'TO', 'message' => 'Time limit exceeded')
     assert ev.wall_clock_timeout?('status' => 'TO', 'message' => 'Time limit exceeded (wall clock)')
     assert_not ev.wall_clock_timeout?('status' => 'TO')

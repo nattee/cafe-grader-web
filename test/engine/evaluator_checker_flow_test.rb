@@ -1,15 +1,16 @@
 require 'test_helper'
 require 'tmpdir'
 
-# The grading path the unit tests never crossed: Evaluator#execute running a
-# testcase, then handing the output to Checker#process for the compare. Only
-# the sandbox (IsolateRunner) and the two network fetches (dataset files,
-# compiled binary) are replaced by minimal fakes; the judge directory layout,
-# the checker's own re-prepare of that directory, the real `diff`, and the
-# Evaluation row are the production code. Regression guard for the
-# 2026-08-30 outage (rev 2045 deleted stdout.txt in the shared
-# prepare_testcase_directory, which the checker re-runs after the program has
-# written it): on that code this test fails with
+# The grading path the unit tests never crossed: the app's Evaluator#execute
+# preparing the judge directories and running a testcase through the library
+# (CafeJudge::Evaluator), which hands the output to CafeJudge::Checker for the
+# compare. Only the sandbox (CafeJudge::Isolate) and the two network fetches
+# (dataset files, compiled binary) are replaced by minimal fakes; the judge
+# directory layout, the real `diff`, and the Evaluation row are the
+# production code. Regression guard for the 2026-08-30 outage (rev 2045
+# deleted stdout.txt in the shared prepare_testcase_directory, which the
+# checker re-ran after the program had written it): on that code this test
+# fails with
 #   RuntimeError: Output file [...]/stdout.txt does not exists
 # and CI has no isolate, so nothing else would have.
 class EvaluatorCheckerFlowTest < ActiveSupport::TestCase
@@ -27,14 +28,40 @@ class EvaluatorCheckerFlowTest < ActiveSupport::TestCase
     FileUtils.rm_rf(@judge_dir)
   end
 
-  # An Evaluator whose sandbox "runs" the program by writing program_stdout
-  # where isolate would have (the host dir bound to /output) and reports a
-  # clean run, and whose downloads leave the testcase files where
-  # download_dataset would have. Everything else is the real class.
+  # A sandbox that "runs" the program by writing program_stdout where isolate
+  # would have (the host dir bound to /output) and reports a clean run; it
+  # remembers the isolate args of each program run.
+  class FakeBox
+    attr_reader :seen_args
+
+    def initialize(program_stdout)
+      @program_stdout = program_stdout
+      @seen_args = []
+    end
+
+    def setup(_cg = false) = nil
+    def cleanup(_cg = false) = nil
+
+    def run(prog, output: {}, isolate_args: [], **)
+      return ['', '', nil, {}] if prog.start_with?('/usr/bin/chmod')   # the post-run chmod step
+
+      @seen_args << isolate_args
+      File.write(Pathname.new(output.values.first.to_s) + 'stdout.txt', @program_stdout)
+      ['', "OK (0.010 sec real, 0.012 sec wall)\n", nil,
+       {'time' => 0.01, 'time-wall' => 0.012, 'max-rss' => 1234, 'exitcode' => 0}]
+    end
+  end
+
+  # An Evaluator whose box is a FakeBox, and whose downloads leave the
+  # testcase files where download_dataset would have. Everything else is the
+  # real class and the real library.
   def evaluator_with_fake_sandbox(program_stdout:)
     ev = Evaluator.new('test-worker', 7)
-    ev.define_singleton_method(:setup_isolate)   { |*| }
-    ev.define_singleton_method(:cleanup_isolate) { |*| }
+    box = FakeBox.new(program_stdout)
+    ev.define_singleton_method(:seen_args) { box.seen_args }
+    ev.define_singleton_method(:execute) do |*args, **kw|
+      CafeJudge::Isolate.stub(:new, ->(**) { box }) { super(*args, **kw) }
+    end
     ev.define_singleton_method(:prepare_executable) do
       @mybin_path = @bin_path + @box_id.to_s
       @mybin_path.mkpath
@@ -45,12 +72,6 @@ class EvaluatorCheckerFlowTest < ActiveSupport::TestCase
         File.write(@input_file, t.input)
         File.write(@ans_file, t.sol)
       end
-    end
-    ev.define_singleton_method(:run_isolate) do |prog, **_opts|
-      next ['', '', nil, {}] if prog.start_with?('/usr/bin/chmod')   # the post-run chmod step
-      File.write(@output_file, program_stdout)
-      ['', "OK (0.010 sec real, 0.012 sec wall)\n", nil,
-       {'time' => 0.01, 'time-wall' => 0.012, 'max-rss' => 1234, 'exitcode' => 0}]
     end
     ev
   end
@@ -125,23 +146,15 @@ class EvaluatorCheckerFlowTest < ActiveSupport::TestCase
 
   # --- the network gate ---
 
-  # an Evaluator whose run_isolate records the isolate args it was given
+  # an Evaluator whose box records the isolate args of the program run
   def recording_evaluator
-    ev = evaluator_with_fake_sandbox(program_stdout: @tc.sol)
-    ev.instance_variable_set(:@seen_args, [])
-    ev.define_singleton_method(:seen_args) { @seen_args }
-    plain = ev.method(:run_isolate)
-    ev.define_singleton_method(:run_isolate) do |prog, **opts|
-      @seen_args << opts[:isolate_args] unless prog.start_with?('/usr/bin/chmod')
-      plain.call(prog, **opts)
-    end
-    ev
+    evaluator_with_fake_sandbox(program_stdout: @tc.sol)
   end
 
   test 'a network dataset on a host with no proven gate is a grader error and runs nothing' do
     @tc.dataset.update_columns(network_access: true)
     ev = recording_evaluator
-    SandboxNetwork.stub(:gate_proven?, false) do
+    LegacyHost::NetworkGate.stub(:gate_proven?, false) do
       error = assert_raises(GraderError) { ev.execute(@sub, @tc) }
       assert_equal 'The grader is not set up for problems that need network access. Please tell the staff.', error.message_for_user
       assert_match(/engine:netgate/, error.message)
@@ -153,7 +166,7 @@ class EvaluatorCheckerFlowTest < ActiveSupport::TestCase
   test 'a network dataset on a host with a proven gate runs with --share-net' do
     @tc.dataset.update_columns(network_access: true)
     ev = recording_evaluator
-    SandboxNetwork.stub(:gate_proven?, true) { ev.execute(@sub, @tc) }
+    LegacyHost::NetworkGate.stub(:gate_proven?, true) { ev.execute(@sub, @tc) }
     assert_includes ev.seen_args.last.join(' '), '--share-net'
   end
 
@@ -162,13 +175,13 @@ class EvaluatorCheckerFlowTest < ActiveSupport::TestCase
     ds.define_singleton_method(:has_attribute?) { |name| name.to_s == 'network_access' ? false : super(name) }
     ds.define_singleton_method(:network_access?) { raise NoMethodError, 'network_access?' }
     ev = recording_evaluator
-    SandboxNetwork.stub(:gate_proven?, ->(**) { flunk 'the gate must not be asked' }) { ev.execute(@sub, @tc) }
+    LegacyHost::NetworkGate.stub(:gate_proven?, ->(**) { flunk 'the gate must not be asked' }) { ev.execute(@sub, @tc) }
     assert_not_includes ev.seen_args.last.join(' '), '--share-net'
   end
 
   test 'an ordinary dataset runs without --share-net and never asks about the gate' do
     ev = recording_evaluator
-    SandboxNetwork.stub(:gate_proven?, ->(**) { flunk 'the gate must not be asked' }) { ev.execute(@sub, @tc) }
+    LegacyHost::NetworkGate.stub(:gate_proven?, ->(**) { flunk 'the gate must not be asked' }) { ev.execute(@sub, @tc) }
     assert_not_includes ev.seen_args.last.join(' '), '--share-net'
   end
 

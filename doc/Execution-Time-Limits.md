@@ -128,7 +128,7 @@ time — it spends its limit faster.
 
 - The rule lives in `app/engine/isolate_runner.rb` (`EXTRA_TIME`,
   `wall_limit_for`, `kill_point_for`); what is stored for a timed-out testcase
-  is decided in `Evaluator#evaluate`.
+  is decided in `CafeJudge::Evaluator#evaluate` (`lib/cafe_judge/evaluator.rb`).
 - It is passed to [isolate](https://github.com/ioi/isolate) as
   `--time=L --extra-time=L+0.2 --wall-time=2L+1`. Note that isolate counts
   `--extra-time` from zero, not from the limit: it kills once CPU time is past

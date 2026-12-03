@@ -71,6 +71,48 @@ class CafeJudgePlainRubyTest < ActiveSupport::TestCase
           abort('compile ' + lang) unless result.ok
         end
       end
+      # the network gate, the text helpers, the checker, the evaluator and langcheck
+      net = CafeJudge::HostConfig.from_hash({ sandbox_network: { allow: ['192.0.2.10:443'] }, isolate_options: { python: '--share-net' } },
+                                            builtin_checker_dir: '/c')
+      abort 'gate list' unless CafeJudge::SandboxNetwork.allow_list(net) == [['192.0.2.10', 443]]
+      abort 'gate rule' unless CafeJudge::SandboxNetwork.ruleset(allow: CafeJudge::SandboxNetwork.rule_pairs(net), uids: 1..2).include?('192.0.2.10')
+      abort 'gate warning' unless CafeJudge::SandboxNetwork.share_net_warnings(net).size == 1
+      abort 'text' unless CafeJudge::Text.cut('x' * 300, 250).end_with?('...') && CafeJudge::Text.blank_string?(" \u3000")
+      Dir.mktmpdir do |dir|
+        root = Pathname.new(dir)
+        paths = CafeJudge::TestcasePaths.new(input_dir: root + 'in', input_file: root + 'in/input.txt', answer_file: root + 'answer.txt',
+                                             output_dir: root + 'out', output_file: root + 'out/stdout.txt',
+                                             meta_file: root + 'meta.txt', stderr_file: root + 'stderr.txt')
+        [paths.input_dir, paths.output_dir].each(&:mkpath)
+        File.write(paths.input_file, "1 2\n")
+        File.write(paths.answer_file, "3\n")
+        envelope = CafeJudge::Envelope.new(
+          'protocol' => 1, 'job' => { 'kind' => 'grade', 'requires' => [] },
+          'submission' => { 'id' => 1, 'language' => 'cpp', 'source' => { 'inline' => '', 'filename' => 'a.cpp' } },
+          'language' => { 'name' => 'cpp', 'pretty_name' => 'C++', 'exec_filename' => 'a.out', 'need_cg' => false,
+                          'isolate_options' => '', 'compile_timeout_s' => 10, 'compile_wall_s' => 21 },
+          'dataset' => { 'id' => 1, 'problem_id' => 1, 'problem_name' => 'p', 'time_limit' => 1, 'cpu_kill_s' => 1.2,
+                         'wall_limit_s' => 3, 'memory_limit' => 64, 'network_access' => false, 'evaluation_type' => 'default',
+                         'score_type' => 'sum', 'compilation_type' => 'self_contained', 'main_filename' => nil,
+                         'initializer_filename' => nil, 'testcases' => [{ 'id' => 7, 'num' => 1 }] })
+        ws = CafeJudge::Workspace.new(run_bin_dir: root, data_dir: root, testcases: { 7 => paths })
+        program = Class.new do
+          def setup(_cg = false) = nil
+          def cleanup(_cg = false) = nil
+
+          def run(prog, output: {}, **)
+            File.write(File.join(output.values.first.to_s, 'stdout.txt'), "3\n") unless prog.start_with?('/usr/bin/chmod')
+            ['', '', nil, { 'time' => BigDecimal('0.01'), 'max-rss' => BigDecimal('5') }]
+          end
+        end.new
+        tc = envelope.dataset.testcases.first
+        result = CafeJudge::Evaluator.new(envelope: envelope, host: host = CafeJudge::HostConfig.from_hash({}, builtin_checker_dir: dir),
+                                          workspace: ws, box_id: 1, isolate: program).run_testcase(tc)
+        abort 'evaluate' unless result.fields[:result] == :correct && result.isolate_status.nil?
+        abort 'check' unless CafeJudge::Checker.new(envelope: envelope, host: host, workspace: ws).check(tc).result == :correct
+        langcheck = CafeJudge::LangCheck.new(host: host, languages: ->(_) { raise 'not reached' })
+        abort 'langcheck' unless langcheck.check('cpp').verdict == :not_configured
+      end
       puts CafeJudge::HostConfig.name
     RUBY
     out, err, status = Open3.capture3(RbConfig.ruby, '-e', script, Rails.root.join('lib/cafe_judge').to_s)

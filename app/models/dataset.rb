@@ -11,7 +11,7 @@ class Dataset < ApplicationRecord
 
   # How a submission's output is judged against the expected answer.
   # Behavior of each value is documented in doc/dataset-scoring-and-evaluation.md
-  # and consumed by app/engine/checker.rb (check_command, process_result).
+  # and consumed by lib/cafe_judge/checker.rb (check_command, process_result).
   # Quick reference:
   #   default        diff -b -B -Z (ignores whitespace + blank lines)
   #   exact          diff -q (strict)

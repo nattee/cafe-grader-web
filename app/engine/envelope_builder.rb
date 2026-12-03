@@ -2,8 +2,9 @@ require 'base64'
 require 'digest'
 
 # Builds the job envelope (CafeJudge::Envelope, spec 6.3) for one submission
-# against one dataset, from the database. Nothing on the grading path calls
-# it yet; the legacy chain still reads the records itself.
+# against one dataset, from the database. The compile and evaluate jobs of
+# the legacy chain build one each (Compiler#compile, Evaluator#execute) and
+# hand it to the library.
 #
 # `files: false` (the legacy adapter's form) leaves out the file sections;
 # `files: true` names every dataset and testcase file by SHA-256 and size.
@@ -26,6 +27,16 @@ class EnvelopeBuilder
     @digest = digest
   end
 
+  # The language section of a built-in program of engine:langcheck
+  # (CafeJudge::LangCheck's `languages:`): what a submission in that language
+  # gets, with the pretty name from the Language row when there is one, plus
+  # 'ext', the extension of the program's source file.
+  def self.langcheck_language(name)
+    language = Language.find_by(name: name)
+    new(nil, nil).send(:language_fields, name, language&.pretty_name || name, Problem.new.exec_filename(Language.new(name: name)))
+                 .merge('ext' => language ? language.ext : name)
+  end
+
   def build
     {
       'protocol' => PROTOCOL,
@@ -44,7 +55,17 @@ class EnvelopeBuilder
   # a NULL column reaches the legacy engine as nil and fails there
   # (nil * 1024 for memory, nil arithmetic for the wall limit). The envelope
   # carries the documented defaults instead, so it always holds numbers.
-  def time_limit = (@dataset.time_limit || 1).to_f
+  def column_time_limit = @dataset.time_limit || 1
+
+  def time_limit = column_time_limit.to_f
+
+  # The kill point and the wall clock are worked out on the column's decimal
+  # and only then made floats: isolate gets the text of these numbers, and
+  # on floats 1.1 + 0.2 is 1.3000000000000003 where the decimal column (and
+  # the engine before the envelope) gave 1.3.
+  def cpu_kill_s = IsolateRunner.kill_point_for(column_time_limit).to_f
+
+  def wall_limit_s = IsolateRunner.wall_limit_for(column_time_limit).to_f
 
   def memory_limit = @dataset.memory_limit || 512
 
@@ -94,14 +115,16 @@ class EnvelopeBuilder
     problem.submission_filename.blank? ? language.default_submission_filename : problem.submission_filename
   end
 
+  def language_section = language_fields(language.name, language.pretty_name, problem.exec_filename(language))
+
   # Language-level options only: the host's own are added by whoever runs the job.
-  def language_section
-    compile_limit = compile_time_limit_by_lang(language.name)
+  def language_fields(name, pretty_name, exec_filename)
+    compile_limit = compile_time_limit_by_lang(name)
     {
-      'name' => language.name, 'pretty_name' => language.pretty_name,
-      'exec_filename' => problem.exec_filename(language),
-      'need_cg' => isolate_need_cg_by_lang(language.name),
-      'isolate_options' => builtin_isolate_options(language.name),
+      'name' => name, 'pretty_name' => pretty_name,
+      'exec_filename' => exec_filename,
+      'need_cg' => isolate_need_cg_by_lang(name),
+      'isolate_options' => builtin_isolate_options(name),
       'compile_timeout_s' => compile_limit,
       'compile_wall_s' => IsolateRunner.wall_limit_for(compile_limit)
     }
@@ -111,8 +134,7 @@ class EnvelopeBuilder
     out = {
       'id' => @dataset.id, 'problem_id' => problem.id, 'problem_name' => problem.name,
       'time_limit' => time_limit,
-      'cpu_kill_s' => IsolateRunner.kill_point_for(time_limit),
-      'wall_limit_s' => IsolateRunner.wall_limit_for(time_limit),
+      'cpu_kill_s' => cpu_kill_s, 'wall_limit_s' => wall_limit_s,
       'memory_limit' => memory_limit, 'network_access' => network_access,
       'evaluation_type' => @dataset.evaluation_type, 'score_type' => @dataset.score_type,
       'compilation_type' => problem.compilation_type,

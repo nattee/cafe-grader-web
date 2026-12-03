@@ -49,6 +49,25 @@ class EnvelopeBuilderTest < ActiveSupport::TestCase
     assert_in_delta 0.5, d['time_limit'], 1e-9
   end
 
+  # isolate gets the text of these numbers: worked out on the decimal
+  # column, 1.1 s gives a kill point of 1.3, not the float 1.3000000000000003
+  test 'the kill point and the wall clock print as their decimals' do
+    { 1.1 => %w[1.1 1.3 3.2], 0.1 => %w[0.1 0.3 1.2], 0.37 => %w[0.37 0.57 1.74], 2 => %w[2.0 2.2 5.0] }.each do |limit, texts|
+      @ds.update_columns(time_limit: limit)
+      d = EnvelopeBuilder.new(@sub, @ds.reload).build['dataset']
+      assert_equal texts, d.values_at('time_limit', 'cpu_kill_s', 'wall_limit_s').map(&:to_s), limit
+      assert(d.values_at('time_limit', 'cpu_kill_s', 'wall_limit_s').all?(Float))
+    end
+  end
+
+  test 'langcheck_language: the language section of a submission, plus the extension' do
+    section = EnvelopeBuilder.langcheck_language('java')
+    assert_equal builder_for_language('java').build['language'].merge('ext' => 'java'), section
+    assert_equal({ 'name' => 'cobol', 'pretty_name' => 'cobol', 'exec_filename' => 'submission', 'need_cg' => false,
+                   'isolate_options' => '', 'compile_timeout_s' => 10, 'compile_wall_s' => 21, 'ext' => 'cobol' },
+                 EnvelopeBuilder.langcheck_language('cobol'), 'no Language row: the name stands in')
+  end
+
   test 'compile limits: 10 s CPU and 21 s wall, Go 30 and 61' do
     l = builder_for_language('cpp').build['language']
     assert_equal [10, 21], [l['compile_timeout_s'], l['compile_wall_s']]

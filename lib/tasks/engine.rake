@@ -184,9 +184,12 @@ namespace :engine do
       puts "SKIPPED: no enabled grader boxes for worker #{worker_id} on this host — nothing grades here"
       exit 0
     end
-    languages = ENV['ONLY'] ? ENV['ONLY'].split(',').map(&:strip) : LangCheck.languages
+    languages = ENV['ONLY'] ? ENV['ONLY'].split(',').map(&:strip) : CafeJudge::LangCheck.languages
 
-    results = LangCheck.new(box_id: box).run(languages)
+    judge = Compiler.new(worker_id, box)
+    host = LegacyHost.config
+    results = CafeJudge::LangCheck.new(host: host, box_id: box, languages: EnvelopeBuilder.method(:langcheck_language),
+                                       log: judge.method(:judge_log)).run(languages)
     label = { pass: 'PASS', fail: 'FAIL', not_configured: 'not configured' }
     results.each do |r|
       line = "  #{r.language.ljust(8)} #{label[r.verdict]}"
@@ -196,7 +199,6 @@ namespace :engine do
       puts "           isolate options: #{r.options}" if r.verdict == :fail && r.options.present?
     end
 
-    judge = Compiler.new(worker_id, box)
     worker_conf = Rails.configuration.worker
     config_problems = CafeJudge::SandboxDetect.new(compilers: worker_conf[:compiler] || {}).problems(
       effective: ->(lang) { judge.isolate_options_by_lang(lang) },
@@ -207,27 +209,28 @@ namespace :engine do
     puts "#{results.count { |r| r.verdict == :pass }} pass, #{failed} fail, " \
          "#{results.count { |r| r.verdict == :not_configured }} not configured (box #{box}); " \
          'not covered: digital, postgres, archive, text'
-    puts "  sandbox network: #{SandboxNetwork.check_line(box_id: box).last}"
+    puts "  sandbox network: #{CafeJudge::SandboxNetwork.check_line(box_id: box, host: host).last}"
     exit 1 if failed.positive? || config_problems.any?
   end
 
   desc 'Write the firewall rule that limits sandboxed programs to worker.yml `sandbox_network: allow:`. CHECK=1 tests the installed rule [BOX=99, a box no running grader uses]'
   task netgate: :environment do
     if ENV['CHECK'] == '1'
-      verdict, text = SandboxNetwork.check_line(box_id: Integer(ENV.fetch('BOX', '99')))
+      verdict, text = CafeJudge::SandboxNetwork.check_line(box_id: Integer(ENV.fetch('BOX', '99')), host: LegacyHost.config)
       puts text
       exit 1 unless verdict == :proven
       next
     end
 
+    host = LegacyHost.config
     begin
-      rule, unit = SandboxNetwork.write_install_files(Rails.root.join('tmp', 'netgate'))
-    rescue SandboxNetwork::BadEntry => e
+      rule, unit = CafeJudge::SandboxNetwork.write_install_files(Rails.root.join('tmp', 'netgate'), host)
+    rescue CafeJudge::SandboxNetwork::BadEntry => e
       puts e.message
       exit 1
     end
-    if SandboxNetwork.postgres_endpoint
-      puts "added #{SandboxNetwork::POSTGRES_ENDPOINT.join(':')} for PostgreSQL datasets (sandbox_network: postgres: true)"
+    if CafeJudge::SandboxNetwork.postgres_endpoint(host)
+      puts "added #{CafeJudge::SandboxNetwork::POSTGRES_ENDPOINT.join(':')} for PostgreSQL datasets (sandbox_network: postgres: true)"
     else
       puts 'PostgreSQL datasets will not run on this host once the rule is installed; ' \
            'set `sandbox_network: postgres: true` in worker.yml if this host grades them.'
@@ -244,6 +247,6 @@ namespace :engine do
     puts 'Then restart the graders: they read worker.yml only at start.',
          'Rerun this task and these commands after every change of the list.',
          'Check once: `sudo ss -xlp | grep -F \' @\'` lists local sockets a network program can also reach.'
-    SandboxNetwork.share_net_warnings.each { |w| puts "WARNING: #{w}" }
+    CafeJudge::SandboxNetwork.share_net_warnings(host).each { |w| puts "WARNING: #{w}" }
   end
 end

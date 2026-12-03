@@ -4,13 +4,14 @@ require 'tmpdir'
 # Regression guard for the 2026-08-30 fleet outage: rev 2045 put
 # FileUtils.rm_f(stdout.txt) inside JudgeBase#prepare_testcase_directory to
 # clear a stale output before a rerun — but that helper is shared, and
-# Checker#process re-runs it *after* the evaluator has produced the output,
+# Checker#process re-ran it *after* the evaluator had produced the output,
 # so every testcase lost its stdout.txt between the run and the compare and
 # every submission on every deployed server ended in grader_error.
 #
 # The rule these tests pin: prepare_testcase_directory only creates paths
-# and never deletes; clearing a stale output is the Evaluator's job, done
-# once, immediately before it runs the program.
+# and never deletes; clearing a stale output is the library evaluator's job
+# (CafeJudge::Evaluator#clear_stale_output), done once, immediately before
+# it runs the program.
 #
 # Only @problem_path / @submission_path are needed by the helper (normally
 # filled by prepare_dataset_directory / prepare_submission_directory from a
@@ -35,6 +36,12 @@ class TestcaseOutputLifecycleTest < ActiveSupport::TestCase
     j.instance_variable_set(:@problem_path, @dir + 'problem')
     j.instance_variable_set(:@submission_path, @dir + 'submission')
     j
+  end
+
+  # the library's evaluator on the directories judge j prepared
+  def library(j)
+    envelope = CafeJudge::Envelope.new(EnvelopeBuilder.new(submissions(:add1_by_admin), datasets(:ds_add)).build)
+    CafeJudge::Evaluator.new(envelope: envelope, host: LegacyHost.config, workspace: j.library_workspace(@tc), box_id: 'test-box')
   end
 
   def write_output(j)
@@ -64,21 +71,21 @@ class TestcaseOutputLifecycleTest < ActiveSupport::TestCase
     assert_path_exists out
   end
 
-  test 'Evaluator#clear_stale_output removes a leftover stdout.txt before the run' do
+  test 'CafeJudge::Evaluator#clear_stale_output removes a leftover stdout.txt before the run' do
     evaluator = judge(Evaluator)
     evaluator.prepare_testcase_directory(:sub, @tc)
     out = write_output(evaluator)
 
-    evaluator.clear_stale_output
+    library(evaluator).clear_stale_output(@tc)
 
     refute File.exist?(out), 'a stale output from an earlier run must be gone before isolate opens it'
     assert_path_exists out.dirname, 'only the file goes; the 0777 output dir stays for the bind mount'
   end
 
-  test 'Evaluator#clear_stale_output is a no-op when there is nothing to clear' do
+  test 'CafeJudge::Evaluator#clear_stale_output is a no-op when there is nothing to clear' do
     evaluator = judge(Evaluator)
     evaluator.prepare_testcase_directory(:sub, @tc)
 
-    assert_nothing_raised { evaluator.clear_stale_output }
+    assert_nothing_raised { library(evaluator).clear_stale_output(@tc) }
   end
 end

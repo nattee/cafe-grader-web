@@ -1,9 +1,11 @@
 require 'test_helper'
 
 # JudgeBase#isolate_options_by_lang is the per-language extra argv for
-# isolate, applied to both the compile and the run sandbox (compiler.rb,
-# evaluator.rb): the built-in options, then the host's own from worker.yml
-# `isolate_options:`. Checker is the lightest class that mixes JudgeBase in.
+# isolate, applied to both the compile and the run sandbox (the library's
+# CafeJudge::Compiler and CafeJudge::Evaluator build the same from the
+# envelope and the HostConfig): the built-in options, then the host's own from
+# worker.yml `isolate_options:`. Checker is the lightest class that mixes
+# JudgeBase in.
 class IsolateOptionsTest < ActiveSupport::TestCase
   setup do
     @judge = Checker.new('test-worker', 'test-box')
@@ -64,21 +66,31 @@ class IsolateOptionsTest < ActiveSupport::TestCase
     assert_equal '-d /opt/extra', @judge.isolate_options_by_lang('cpp')
   end
 
+  # the envelope engine:langcheck builds for a built-in program in the language
+  def envelope_for(lang)
+    CafeJudge::LangCheck.new(host: LegacyHost.config, languages: EnvelopeBuilder.method(:langcheck_language))
+                        .envelope_for(lang, '')
+  end
+
+  # the library's run options (CafeJudge::Evaluator#run_isolate_args) for the language
+  def run_isolate_args(lang, network: false)
+    CafeJudge::Evaluator.new(envelope: envelope_for(lang), host: LegacyHost.config, box_id: 'test-box',
+                             workspace: CafeJudge::Workspace.new(testcases: {}))
+                        .run_isolate_args(network: network)
+  end
+
   test 'the compile sandbox and the run sandbox both carry the host options' do
     @worker_conf[:isolate_options] = { java: '-d /etc/java-21-openjdk' }
-    evaluator = Evaluator.new('test-worker', 'test-box')
-    assert_includes evaluator.run_isolate_args('java').join(' '), '-d /etc/java-21-openjdk'
+    assert_includes run_isolate_args('java').join(' '), '-d /etc/java-21-openjdk'
   end
 
   test 'run_isolate_args adds --share-net only for a network run' do
-    evaluator = Evaluator.new('test-worker', 'test-box')
-    assert_not_includes evaluator.run_isolate_args('cpp').join(' '), '--share-net'
-    assert_equal 1, evaluator.run_isolate_args('cpp', network: true).join(' ').scan('--share-net').size
+    assert_not_includes run_isolate_args('cpp').join(' '), '--share-net'
+    assert_equal 1, run_isolate_args('cpp', network: true).join(' ').scan('--share-net').size
   end
 
   test 'a language that already shares the network does not get --share-net twice' do
-    evaluator = Evaluator.new('test-worker', 'test-box')
-    assert_equal 1, evaluator.run_isolate_args('postgres', network: true).join(' ').scan('--share-net').size
+    assert_equal 1, run_isolate_args('postgres', network: true).join(' ').scan('--share-net').size
   end
 
   test 'the run sandbox has its own /dev and /dev/shm' do
@@ -98,7 +110,7 @@ class IsolateOptionsTest < ActiveSupport::TestCase
 
   # worker.yml `compiler_options:` — host-dependent compiler flags
   def pascal_command
-    compiler = CafeJudge::Compiler::Pascal.new(envelope: LangCheck.new(compilers: {}).envelope_for('pas', ''),
+    compiler = CafeJudge::Compiler::Pascal.new(envelope: envelope_for('pas'),
                                                host: LegacyHost.config, box_id: 'test-box',
                                                workspace: CafeJudge::Workspace.new(source_dir: Pathname.new('/w/source')))
     compiler.build_compile_command('/source/submission.pas', '/mybin/submission')

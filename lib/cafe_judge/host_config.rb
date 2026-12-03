@@ -29,7 +29,9 @@ module CafeJudge
       @initializer_timeout = limits[:initializer_timeout] || DEFAULT_INITIALIZER_TIMEOUT
       @checker_memory_mb = (limits[:checker_memory_mb] || DEFAULT_CHECKER_MEMORY_MB).to_i
       @checker_sandbox = h[:checker_sandbox] != false
-      @sandbox_network = h[:sandbox_network] || {}
+      # {} when absent; any other value is kept as written, so SandboxNetwork
+      # reports a non-mapping one (`sandbox_network: false`) as a bad block
+      @sandbox_network = h[:sandbox_network].nil? ? {} : h[:sandbox_network]
       judge_path = (h[:directory] || {})[:judge_path]
       @judge_dir = judge_path && Pathname.new(judge_path.to_s)
       @builtin_checker_dir = Pathname.new(builtin_checker_dir.to_s)
@@ -55,6 +57,11 @@ module CafeJudge
       return configured if jar.empty? || configured.match?(MY_LIB_MOUNT)
 
       ["-d /my_lib=#{Pathname.new(jar).dirname}", configured].reject(&:empty?).join(' ')
+    end
+
+    # The languages the file gives isolate options for, in file order.
+    def isolate_options_languages
+      @isolate_options.keys
     end
 
     def compiler_options_for(language_name)
