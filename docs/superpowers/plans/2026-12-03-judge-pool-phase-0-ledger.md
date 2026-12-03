@@ -137,3 +137,14 @@ hosts turn the checker sandbox on (read-only):
 
 and then `bin/rails engine:langcheck` on its judge hosts, which after Task 9
 names any interpreter a checker there needs and the box cannot see.
+| 7 fixes languages | 2373 | 579 | 0 | 6 | 0 | 0 | 0 |
+| 7 fixes checkers | 2373 | 334 | 0 | 5 | 0 | 0 | 0 |
+| 9 checkers (in the box) | 2377 | 333 | 0 | 6 | 0 | 0 | 0 |
+| 9 fixes checkers | 2382 | 336 | 0 | 3 | 0 | 0 | 0 |
+| 9 fixes languages | 2382 | 581 | 0 | 3 | 1 | 0 | 0 |
+
+The one mismatch at 2382 is a Java submission on which one testcase went from
+wrong to crash and one from wrong to time limit, with no change in points,
+while other sandbox trials were loading the machine. Regraded alone three
+times on the same code it gave the baseline result each time, so it is
+counted as load, not as a change in the engine.
