@@ -9,7 +9,7 @@ cold: one for the pre-phase-0 hardening fixes (§3), one for the spec revision
 - **Spec:** `docs/superpowers/specs/2026-10-04-judge-worker-pool-design.md`,
   committed on `master` as rev 2229 (not pushed). Approach B, the protocol
   worker. Status: *revision 3 written 2026-12-02 after review round 2;
-  waiting for dae's approval, then phase-0 planning* (revision 1 = rev
+  approved by dae 2026-12-03; next is phase-0 planning* (revision 1 = rev
   2229, revision 2 = rev 2262; `hg log -l 3` on the spec file gives the
   revision 3 commit).
 - **Review round 2 (2026-12-02):** an independent session reviewed
@@ -17,7 +17,7 @@ cold: one for the pre-phase-0 hardening fixes (§3), one for the spec revision
   eleven were verified against the code and are folded into revision 3.
   The table is at the end of §2; the choices revision 3 made beyond the
   review are marked "Claude's choice" in the spec's decision log (§15,
-  2026-12-02 entries) for dae to check.
+  2026-12-02 entries); dae approved all three on 2026-12-03.
 - **Review round 1:** an independent session reviewed rev 2229 and raised nine
   main points plus four smaller ones. Every citation was verified against the
   code and the local prod copy of cp-grader's DB; the outcomes are in §2.
@@ -295,9 +295,9 @@ Round-2 verification thread (this repo, new session), first message:
 > on master, and append the round-2 table to this handoff §2.
 
 Round 2 is done (2026-12-02): the review ran, its eleven points are in the
-second table of §2, and the spec is at revision 3. What is left before
-phase-0 planning is dae's approval of revision 3, in particular the three
-entries marked "Claude's choice" in the spec's decision log.
+second table of §2, and the spec is at revision 3. dae approved revision 3 on 2026-12-03,
+with the three entries marked "Claude's choice" in the spec's decision
+log, so the phase-0 planning thread below can start.
 
 Phase-0 planning thread, first message (only after the spec is approved):
 > Read `doc/judge-worker-handoff-2026-10-04.md`, then the approved spec. Use

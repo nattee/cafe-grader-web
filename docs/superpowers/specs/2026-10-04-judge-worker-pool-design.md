@@ -2,9 +2,9 @@
 
 **Date:** 2026-10-04 (revision 1), 2026-10-08 (revision 2), 2026-12-02
 (revision 3)
-**Status:** Revision 3, written after review round 2; pending dae's
-approval, then phase-0 planning. Approach approved in discussion (dae,
-2026-10-03/04).
+**Status:** Revision 3, written after review round 2; **approved by dae
+2026-12-03**, the three choices marked in §15 included. Next: phase-0
+planning. Approach approved in discussion (dae, 2026-10-03/04).
 **Revisions:** revision 1 = rev 2229. Revision 2 adds what review round 1
 decided (`doc/judge-worker-handoff-2026-10-04.md` §2), the server-side
 state-transition table (§7.8), the fault domains (§6.7), the interim trust
@@ -1374,7 +1374,7 @@ re-queues them).
   "proportional wall slack" row are removed, since rev 2342 is that rule
   (§6.3, §9.6, §14).
 - **2026-12-02** — **Ceiling per stage, from the agent's own deadlines**
-  (F2). *Claude's choice, for dae to check:* three stages (claim,
+  (F2). *Claude's choice, approved by dae 2026-12-03:* three stages (claim,
   `compiled`, `run_started`) with a new `run_started` event, and a fixed
   10 minutes for the wait between compile and run. The reviewer asked only
   that the ceiling be the sum of the deadlines and restart at `compiled`;
@@ -1384,7 +1384,7 @@ re-queues them).
   §4.5): `dataset.network_access` in the snapshot, `requires: net` from
   it, `sandbox_network` in `agent.yml` instead of `allow_share_net`. `net`
   is proven by the self-test and proven again before a network run, within
-  60 seconds. *Claude's choice:* a fourth fault domain, **capability**, for
+  60 seconds. *Claude's choice, approved by dae 2026-12-03:* a fourth fault domain, **capability**, for
   `net_gate_missing` — the job goes back unspent and the worker drops the
   capability, instead of pausing the worker for every server (§6.6, §6.7,
   §7.8 T10a, §9.6, §9.9, §10).
@@ -1392,7 +1392,7 @@ re-queues them).
   test from inside a box, because on a gated host the config alone does
   not say whether a box can reach PostgreSQL (§9.6).
 - **2026-12-02** — **A job no worker can take is shown, not converted**
-  (F10). *Claude's choice:* the health line lists it after 5 minutes with
+  (F10). *Claude's choice, approved by dae 2026-12-03:* the health line lists it after 5 minutes with
   *Send to legacy*; no automatic conversion, because the legacy queue does
   not route by host (§7.2, §7.5, §7.8 T15a).
 - **2026-12-02** — **Only a non-shadow `grade` row starts a chain** (F4);
@@ -1408,3 +1408,5 @@ re-queues them).
 - **2026-12-02** — **Phase 0 carries the host tools** (F11): detect,
   langcheck and the network gate move onto the library in slices 0.2 and
   0.3, with a gated-host check and a test of the network run path (§12).
+- **2026-12-03** — **Revision 3 approved** (dae), with the three choices
+  above. Phase-0 planning starts.
