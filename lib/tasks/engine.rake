@@ -115,11 +115,11 @@ namespace :engine do
 
   desc 'Show the per-language settings this host needs (worker.yml `isolate_options:`, `compiler_options:`, missing `compiler:` paths). WRITE=1 writes them to config/worker.yml'
   task detect: :environment do
-    detected = SandboxDetect.new.all
+    detected = CafeJudge::SandboxDetect.new(compilers: Rails.configuration.worker[:compiler] || {}).all
     file = Rails.root.join('config', 'worker.yml')
     # per section, only the lines detection owns (the compiler section has many others)
     read = ->(conf) do
-      SandboxDetect::OWNED.to_h { |section, langs| [section, (conf[section.to_sym] || {}).to_h.transform_keys(&:to_s).slice(*langs)] }
+      CafeJudge::SandboxDetect::OWNED.to_h { |section, langs| [section, (conf[section.to_sym] || {}).to_h.transform_keys(&:to_s).slice(*langs)] }
     end
     current = read.call(Rails.configuration.worker)
     show = ->(sections) do
@@ -145,7 +145,7 @@ namespace :engine do
 
     # Only the lines detection owns are compared and written; a line a person
     # added for another language stays.
-    changes = SandboxDetect::OWNED.flat_map do |section, langs|
+    changes = CafeJudge::SandboxDetect::OWNED.flat_map do |section, langs|
       langs.filter_map do |lang|
         want = detected.dig(section, lang)
         [section, lang, want] unless current[section][lang].to_s == want.to_s
@@ -163,7 +163,7 @@ namespace :engine do
     end
 
     original = File.read(file)
-    patched = changes.reduce(original) { |text, (section, lang, want)| WorkerConfigPatch.apply(text, lang, want, section: section) }
+    patched = changes.reduce(original) { |text, (section, lang, want)| CafeJudge::WorkerConfigPatch.apply(text, lang, want, section: section) }
     File.write(file, patched)
     # Read the file back the way Rails does; put the old text back if the
     # edit did not produce exactly the detected values.
@@ -197,7 +197,10 @@ namespace :engine do
     end
 
     judge = Compiler.new(worker_id, box)
-    config_problems = SandboxDetect.new.problems(effective: ->(lang) { judge.isolate_options_by_lang(lang) })
+    worker_conf = Rails.configuration.worker
+    config_problems = CafeJudge::SandboxDetect.new(compilers: worker_conf[:compiler] || {}).problems(
+      effective: ->(lang) { judge.isolate_options_by_lang(lang) },
+      host: worker_conf[:isolate_options] || {}, compiler: worker_conf[:compiler_options] || {})
     config_problems.each { |msg| puts "  CONFIG #{msg}" }
 
     failed = results.count { |r| r.verdict == :fail }

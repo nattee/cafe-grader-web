@@ -6,7 +6,7 @@
 # Why it exists: engine:smoke regrades an existing C++/C/Python submission, so
 # a language nobody had a passing submission in could stay broken unnoticed —
 # Java failed every compile on cp-grader for 15 months (a host-dependent
-# sandbox mount, see SandboxDetect), Pascal and PHP never compiled at all.
+# sandbox mount, see CafeJudge::SandboxDetect), Pascal and PHP never compiled at all.
 #
 # It drives the same sandbox calls as real grading — the library's
 # CafeJudge::Compiler#compile_in_sandbox with the language's own subclass, on

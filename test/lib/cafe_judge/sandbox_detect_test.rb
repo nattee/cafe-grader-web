@@ -1,6 +1,6 @@
 require 'test_helper'
 
-# SandboxDetect works out the host-dependent isolate options that
+# CafeJudge::SandboxDetect works out the host-dependent isolate options that
 # `bin/rails engine:detect` writes to worker.yml. The JDK layouts are built in
 # a temp dir: <root>/jdk/bin/javac plus conf/ and lib/ entries, with <root>/etc
 # standing in for the host's /etc.
@@ -18,7 +18,7 @@ class SandboxDetectTest < ActiveSupport::TestCase
 
   # the temp JDK itself counts as visible, the way /usr/lib/jvm is
   def detect(javac: (@jdk + 'bin/javac').to_s)
-    SandboxDetect.new(compilers: { javac: javac }, visible: [@jdk.to_s])
+    CafeJudge::SandboxDetect.new(compilers: { javac: javac }, visible: [@jdk.to_s])
   end
 
   def outside(relative)
@@ -51,7 +51,7 @@ class SandboxDetectTest < ActiveSupport::TestCase
     # mount_for only does path arithmetic on the resolved target, so a fake
     # Pathname is enough to pin the /etc case without touching /etc
     link = Struct.new(:realpath).new(Pathname.new('/etc/java-21-openjdk/security/java.security'))
-    assert_equal '/etc/java-21-openjdk', SandboxDetect.new(compilers: {}).send(:mount_for, link)
+    assert_equal '/etc/java-21-openjdk', CafeJudge::SandboxDetect.new(compilers: {}).send(:mount_for, link)
   end
 
   test 'symlinks that stay inside what the sandbox sees are ignored' do
@@ -59,7 +59,7 @@ class SandboxDetectTest < ActiveSupport::TestCase
     File.symlink(@jdk + 'lib/real.cfg', @jdk + 'lib/alias.cfg')
     visible = Struct.new(:realpath).new(Pathname.new('/etc/alternatives/java'))
     assert_equal [], detect.java_mounts
-    assert_nil SandboxDetect.new(compilers: {}).send(:mount_for, visible)
+    assert_nil CafeJudge::SandboxDetect.new(compilers: {}).send(:mount_for, visible)
   end
 
   test 'a dangling symlink is ignored' do
@@ -131,7 +131,7 @@ class SandboxDetectTest < ActiveSupport::TestCase
     real_cfg = outside('etc/fpc-3.2.2.cfg')
     File.symlink(real_cfg, @root + 'fpc.cfg')
     answers = { '-PB' => (@root + 'bin/ppcx64').to_s, '-iTP' => 'x86_64', '-iTO' => 'linux' }
-    SandboxDetect.new(compilers: { pas: (@root + 'bin/fpc').to_s },
+    CafeJudge::SandboxDetect.new(compilers: { pas: (@root + 'bin/fpc').to_s },
                       visible: config_visible ? [@root.to_s] : [(@root + 'fpc').to_s],
                       fpc_config: (@root + 'fpc.cfg').to_s, fpc_query: ->(switch) { answers.fetch(switch) },
                       which: ->(_) { }) # no other compiler installed, whatever this machine has
@@ -154,8 +154,8 @@ class SandboxDetectTest < ActiveSupport::TestCase
   end
 
   test 'no fpc configured, or no config file on the host, needs no flag' do
-    assert_equal({}, SandboxDetect.new(compilers: {}).compiler_options)
-    d = SandboxDetect.new(compilers: { pas: (@jdk + 'bin/javac').to_s }, fpc_config: (@root + 'nope.cfg').to_s,
+    assert_equal({}, CafeJudge::SandboxDetect.new(compilers: {}).compiler_options)
+    d = CafeJudge::SandboxDetect.new(compilers: { pas: (@jdk + 'bin/javac').to_s }, fpc_config: (@root + 'nope.cfg').to_s,
                           fpc_query: ->(_) { flunk 'fpc must not be asked when there is no config file' })
     assert_equal({}, d.compiler_options)
   end
@@ -177,23 +177,23 @@ class SandboxDetectTest < ActiveSupport::TestCase
   # --- a compiler path worker.yml lacks ---
 
   test 'an installed compiler with no line in worker.yml gets its path' do
-    d = SandboxDetect.new(compilers: { cpp: '/usr/bin/g++' }, which: ->(program) { "/usr/bin/#{program}" })
+    d = CafeJudge::SandboxDetect.new(compilers: { cpp: '/usr/bin/g++' }, which: ->(program) { "/usr/bin/#{program}" })
     assert_equal({ 'php' => '/usr/bin/php' }, d.compiler_paths)
     assert_equal({ 'php' => '/usr/bin/php' }, d.all['compiler'])
   end
 
   test 'a path worker.yml already has is kept as it is, wherever the program is installed' do
-    d = SandboxDetect.new(compilers: { php: '/opt/php/bin/php' }, which: ->(_) { '/usr/bin/php' })
+    d = CafeJudge::SandboxDetect.new(compilers: { php: '/opt/php/bin/php' }, which: ->(_) { '/usr/bin/php' })
     assert_equal({ 'php' => '/opt/php/bin/php' }, d.compiler_paths)
   end
 
   test 'a compiler that is not installed is left out' do
-    d = SandboxDetect.new(compilers: {}, which: ->(_) { nil })
+    d = CafeJudge::SandboxDetect.new(compilers: {}, which: ->(_) { nil })
     assert_equal({}, d.compiler_paths)
     assert_nil d.all['compiler']
   end
 
   test 'the default lookup finds a program on PATH' do
-    assert_equal '/bin/sh', SandboxDetect.new(compilers: {}).instance_variable_get(:@which).call('sh').sub(%r{\A/usr}, '')
+    assert_equal '/bin/sh', CafeJudge::SandboxDetect.new(compilers: {}).instance_variable_get(:@which).call('sh').sub(%r{\A/usr}, '')
   end
 end

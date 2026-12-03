@@ -31,6 +31,8 @@ class CafeJudgePlainRubyTest < ActiveSupport::TestCase
       abort 'isolate' unless CafeJudge::Isolate.new(path: 'isolate', box_id: 1).command_for('x').include?('--run -b 1')
       sink = CafeJudge::RecordingSink.new
       sink.failed(:boom)
+      abort 'detect' unless CafeJudge::SandboxDetect.new(compilers: {}, which: ->(_) { nil }).all.empty?
+      abort 'patch' unless CafeJudge::WorkerConfigPatch.apply("shared:\n  a: 1\n", 'java', '-d /x').include?('java: "-d /x"')
       abort 'sink' unless sink.calls == [[:failed, :boom]]
       out, _e, _s, timed = CafeJudge::BoundedRun.call(['echo', 'hi'], timeout: 5)
       abort 'bounded' unless out == "hi\n" && !timed
