@@ -21,8 +21,9 @@ class Evaluator
     @sub = sub
     @testcase = testcase
     @working_dataset = @testcase.dataset
+    ensure_limits_set
     host = LegacyHost.config
-    sink = ActiveRecordSink.new(@sub, dataset: @working_dataset)
+    sink = ActiveRecordSink.new(@sub, dataset: @working_dataset, testcases: [@testcase])
     envelope = CafeJudge::Envelope.new(EnvelopeBuilder.new(@sub, @working_dataset, testcases: [@testcase]).build)
 
     # a network dataset runs with the host network only behind a proven gate;
@@ -53,6 +54,22 @@ class Evaluator
     # save final result
     judge_log "#{rb_sub(@sub)} Testcase: #{rb_testcase(@testcase)} Evaluation #{Rainbow('done').color(COLOR_EVALUATION_DONE)}"
     return EngineResponse::Result.success(result_description: "Evaluation completed successfully")
+  end
+
+  # A dataset whose time or memory limit is empty stops here, before
+  # anything is prepared or run: the envelope would carry the documented
+  # defaults (1 s, 512 MB), and a problem must not be graded with limits
+  # nobody set. Before the run moved into the library, such a run crashed
+  # in the engine (nil arithmetic) and ended after three retries as
+  # "Internal grading error".
+  def ensure_limits_set
+    { time_limit: 'time limit', memory_limit: 'memory limit' }.each do |column, name|
+      next unless @working_dataset.public_send(column).nil?
+
+      raise GraderError.new("Dataset ##{@working_dataset.id} has no #{name} (#{column} is empty)",
+                            submission_id: @sub.id,
+                            message_for_user: "This problem's dataset has no #{name} set; ask the staff to set it.")
+    end
   end
 
   def library_evaluator(envelope, host = LegacyHost.config)

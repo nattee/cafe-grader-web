@@ -26,9 +26,10 @@ module CafeJudge
                                :compile_timeout_s, :compile_wall_s)
 
     TestcaseInfo = Data.define(:id, :num, :code_name, :group, :weight, :input, :answer) do
-      # The directory name of the testcase; the same rule as Testcase#get_name_for_dir.
+      # The directory name of the testcase; the same rule as Testcase#get_name_for_dir
+      # (code_name.blank?, so a name of Unicode spaces counts as none).
       def dir_name
-        code_name.nil? || code_name.strip.empty? ? num.to_s : code_name
+        code_name.nil? || Text.blank_string?(code_name) ? num.to_s : code_name
       end
     end
 

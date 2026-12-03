@@ -45,10 +45,13 @@ class CafeJudgeEnvelopeTest < ActiveSupport::TestCase
     assert CafeJudge::Envelope.new(h).dataset.with_managers?
   end
 
-  test 'dir_name is the code name unless it is nil or empty' do
-    tcs = ['a b', '', '  ', nil].each_with_index.map { |c, i| { 'id' => i, 'num' => i + 1, 'code_name' => c, 'group' => 1, 'weight' => 1 } }
+  test 'dir_name is the code name unless it is nil or blank, as Testcase#get_name_for_dir' do
+    codes = ['a b', '', '  ', nil, ' ', "\u3000", " \u00a0\t", "x\u3000"]
+    tcs = codes.each_with_index.map { |c, i| { 'id' => i, 'num' => i + 1, 'code_name' => c, 'group' => 1, 'weight' => 1 } }
     names = CafeJudge::Envelope.new(sample(testcases: tcs)).dataset.testcases.map(&:dir_name)
-    assert_equal ['a b', '2', '3', '4'], names
+    assert_equal ['a b', '2', '3', '4', '5', '6', '7', "x\u3000"], names
+    legacy = codes.each_with_index.map { |c, i| Testcase.new(code_name: c, num: i + 1).get_name_for_dir }
+    assert_equal legacy, names
   end
 
   test 'a base64 source comes back byte-identical' do

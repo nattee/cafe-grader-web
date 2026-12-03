@@ -17,6 +17,16 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
   earlier run (`SAVE=tmp/replay/x.json`, then `AGAINST=...`); exit status 1 on
   any mismatch. The result files hold ids and grades and are never committed.
 
+### Changed
+
+- **A dataset with an empty time or memory limit now stops grading at once,
+  with a message naming the empty limit** (rev 2373). Its submissions used to
+  crash in the grader on every testcase and end, after three retries, as
+  "Internal grading error after 3 retries, please rejudge."; the student now
+  sees "This problem's dataset has no time limit set; ask the staff to set
+  it." (or "no memory limit"), and nothing is run. Set the limit on the
+  dataset and rejudge.
+
 ## [4.10.0] — 2026-12-05
 
 ### Security

@@ -132,13 +132,14 @@ class EvaluatePinTest < ActiveSupport::TestCase
 
   def stopped(meta) = run_ok(stdout: nil, err: "#{meta['message']}\n", meta: meta)
 
-  def evaluate!(on_run: run_ok, checker: nil, answers: true, chain_id: nil)
+  def evaluate!(on_run: run_ok, checker: nil, answers: true, chain_id: nil, on_prepare: nil)
     @fake = FakeIsolate.new(CafeJudge::Isolate.new(path: ISOLATE, box_id: BOX), on_run)
     fake = @fake
     prepared = @prepared
     ev = Evaluator.get_evaluator(@sub).new('test-worker', BOX)
     ev.define_singleton_method(:prepare_worker_dataset) do |ds, type|
       prepared << type
+      on_prepare&.call
       prepare_dataset_directory(ds)
       ds.testcases.each do |t|
         prepare_testcase_directory(nil, t)
@@ -494,11 +495,72 @@ class EvaluatePinTest < ActiveSupport::TestCase
     assert_equal 'correct', row['result']
   end
 
+  test 'with no evaluation row yet, the row is created' do
+    Evaluation.where(submission: @sub).delete_all
+    assert_equal success, evaluate!
+    assert_equal BEFORE.merge('result' => 'correct', 'time' => 10, 'memory' => 1234, 'score' => '1.0', 'result_text' => '',
+                              'isolate_message' => nil, 'output' => nil), row
+    assert_equal 1, Evaluation.where(submission: @sub).count
+  end
+
+  # The job loaded the testcase before it was deleted: the row is still
+  # written for it (there is no foreign key), and the job ends as usual.
+  test 'a testcase deleted during the job still gets its row, and the job completes' do
+    Evaluation.where(submission: @sub).delete_all
+    plain = run_ok
+    deleted = lambda do |prog, kw|
+      Testcase.where(id: @tc.id).delete_all
+      plain.call(prog, kw)
+    end
+    assert_equal success, evaluate!(on_run: deleted)
+    assert_equal ['correct', 1], [Evaluation.find_by!(submission: @sub, testcase_id: @tc.id).result,
+                                  Evaluation.where(submission: @sub).count]
+  end
+
+  test 'a blank code name (Unicode spaces too) makes the directory the testcase number' do
+    [nil, '', ' ', "\u3000"].each do |code|
+      @tc.update_columns(code_name: code)
+      FileUtils.rm_rf(sub_dir)
+      assert_equal success, evaluate!, code.inspect
+      assert_includes calls[1], ' --meta=SUB/1/meta.txt ', code.inspect
+      assert_includes calls[1], ' -d /output=SUB/1/output:rw ', code.inspect
+      assert_equal "3\n", File.read("#{sub_dir}/1/output/stdout.txt"), code.inspect
+      assert_equal 'correct', row['result']
+    end
+  end
+
   test 'a superseded chain writes no evaluation' do
     old = Job.create!(job_type: :compile, arg: @sub.id, status: :process)
     Job.create!(job_type: :compile, arg: @sub.id, status: :wait)
     assert_equal EngineResponse::Result.failure(error: Job::SUPERSEDED_RESULT), evaluate!(chain_id: old.id)
     assert_equal BEFORE, row
+  end
+
+  # ---- empty limits ----
+
+  { time_limit: 'time limit', memory_limit: 'memory limit' }.each do |column, name|
+    test "an empty #{name} is a grader error before anything is prepared or run" do
+      @dataset.update_columns(column => nil, network_access: true)
+      @conf[:sandbox_network] = { allow: ['192.0.2.10:443'] }
+      isolate_commands = []
+      CafeJudge::BoundedRun.stub(:call, ->(cmd, **) { isolate_commands << cmd }) do
+        error = assert_raises(GraderError) { evaluate! }
+        assert_equal ["Dataset ##{@dataset.id} has no #{name} (#{column} is empty)",
+                      "This problem's dataset has no #{name} set; ask the staff to set it.", @sub.id, true, true],
+                     [error.message, error.message_for_user, error.submission_id, error.end_job, error.update_submission]
+      end
+      assert_empty @fake.calls
+      assert_empty isolate_commands, 'not even the gate self-test'
+      assert_empty @prepared
+      assert_not File.exist?(sub_dir)
+      assert_equal BEFORE, row
+    end
+  end
+
+  test 'both limits empty: the time limit is named' do
+    @dataset.update_columns(time_limit: nil, memory_limit: nil)
+    assert_equal "This problem's dataset has no time limit set; ask the staff to set it.",
+                 assert_raises(GraderError) { evaluate! }.message_for_user
   end
 
   # ---- the network gate ----
@@ -549,6 +611,33 @@ class EvaluatePinTest < ActiveSupport::TestCase
                  calls[1]
     assert_equal chmod_line, calls[2], 'the chmod run has no network'
     assert_equal 'correct', row['result']
+  end
+
+  test 'more than 60 s between the two gate questions: the self-test runs again' do
+    @dataset.update_columns(network_access: true)
+    use('cpp')
+    gate = defined?(CafeJudge::SandboxNetwork) ? CafeJudge::SandboxNetwork : SandboxNetwork
+    now = 1000.0
+    probes = gate.stub(:monotonic_now, -> { now }) do
+      with_proven_gate { assert_equal success, evaluate!(on_prepare: -> { now += 61 }) }
+    end
+    three = ["#{ISOLATE} --init -b 99",
+             "#{ISOLATE} --run -b 99 --share-net -w 5 -E LC_ALL=C -- /bin/bash -c exec 3<>/dev/tcp/127.0.0.1/PORT",
+             "#{ISOLATE} --cleanup -b 99"]
+    assert_equal three * 2, probes
+    assert_equal 1, calls[1].scan('--share-net').size
+    assert_equal 'correct', row['result']
+  end
+
+  test "a host's isolate_options with --share-net is used as written: once, among the options" do
+    @conf[:isolate_options] = { cpp: '--share-net' }
+    use('cpp')
+    evaluate!
+    assert_includes calls[1], ' -E PATH --share-net -o /output/stdout.txt '
+    @dataset.update_columns(network_access: true)
+    with_proven_gate { evaluate! }
+    assert_includes calls[1], ' -E PATH --share-net -o /output/stdout.txt '
+    assert_equal 1, calls[1].scan('--share-net').size
   end
 
   test 'postgres already shares the network: a network dataset does not add it twice' do

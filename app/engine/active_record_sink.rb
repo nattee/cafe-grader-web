@@ -11,10 +11,12 @@ class ActiveRecordSink
   FALLBACK_STORED_SCORE_MAX = 99.999999.to_d
 
   # dataset: the dataset a testcase result belongs to (its evaluation type
-  # sets the bounds of a stored score); not needed for compile results.
-  def initialize(submission, dataset: nil)
+  # sets the bounds of a stored score); testcases: the Testcase records the
+  # results are for. Neither is needed for compile results.
+  def initialize(submission, dataset: nil, testcases: [])
     @sub = submission
     @dataset = dataset
+    @testcases = testcases.index_by(&:id)
   end
 
   def compiled(result)
@@ -30,12 +32,15 @@ class ActiveRecordSink
   # One row per (submission, testcase), held by a unique index: find first,
   # and if two writers race to create it, the loser finds the winner's row.
   # Only the fields the result carries are written (an isolate XX leaves
-  # time, memory, score and result_text as they were).
+  # time, memory, score and result_text as they were). The row is made with
+  # the Testcase record the job loaded, as before the move: its belongs_to
+  # check then passes even when the testcase was deleted during the job.
   def testcase(result)
     fields = result.fields
     fields = fields.merge(score: normalize_score_for_storage(fields[:score])) if fields.key?(:score)
-    e = Evaluation.find_by(submission: @sub, testcase_id: result.testcase_id) ||
-        Evaluation.create_or_find_by!(submission: @sub, testcase_id: result.testcase_id)
+    key = @testcases.key?(result.testcase_id) ? { testcase: @testcases[result.testcase_id] } : { testcase_id: result.testcase_id }
+    e = Evaluation.find_by(submission: @sub, **key) ||
+        Evaluation.create_or_find_by!(submission: @sub, **key)
     e.update(fields)
   end
 
