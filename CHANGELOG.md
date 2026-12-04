@@ -82,6 +82,12 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ### Fixed
 
+- **The login page says when the usage agreement is unticked** (rev 2358).
+  With `right.bypass_agreement` off, pressing Login without ticking the
+  agreement relied on the browser's own warning bubble, which phone browsers
+  did not show, so Login silently did nothing. The page now shows its own
+  red line under the checkbox, on every browser.
+
 - **Contest problem order works on a phone** (rev 2357). The ▶ that opens a
   collapsed row of the contest Problems table has a cell of its own; it used
   to share the ⠿ drag handle's cell, so a tap there started a drag, the row
