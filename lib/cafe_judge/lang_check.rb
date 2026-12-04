@@ -176,7 +176,8 @@ module CafeJudge
     # section for a program in that language ('name', 'pretty_name',
     # 'exec_filename', 'need_cg', 'isolate_options', 'compile_timeout_s',
     # 'compile_wall_s') plus 'ext', the extension of its source file. The
-    # library has no table of languages of its own yet; the app passes
+    # values are LanguageProfile's; the pretty name and the extension are the
+    # app's (its Language rows), so the app passes
     # EnvelopeBuilder.method(:langcheck_language).
     # log: nil or a callable ->(message, severity = Logger::INFO).
     # which: program name -> its path on this host's PATH, or nil (for the

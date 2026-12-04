@@ -44,90 +44,33 @@ module JudgeBase
     judge_log "#{self.class} created"
   end
 
-  def isolate_need_cg_by_lang(language_name)
-    case language_name
-    when 'java', 'digital', 'go', 'python'
-      true
-    else
-      false
-    end
-  end
+  # The values of each language (cgroups, built-in isolate options, compile
+  # CPU limit, stdin redirection) are CafeJudge::LanguageProfile's.
+  def isolate_need_cg_by_lang(language_name) = CafeJudge::LanguageProfile.for(language_name).need_cg
 
   # Extra isolate options for a language, applied to both the compile and the
-  # run sandbox: the built-in ones below, then whatever this host adds in
-  # worker.yml under `isolate_options: <language>:` (see worker.yml.SAMPLE).
+  # run sandbox: the built-in ones (the profile's), then whatever this host adds
+  # in worker.yml under `isolate_options: <language>:` (see worker.yml.SAMPLE).
   # The host part is for what depends on the machine, not on the language —
   # e.g. Debian/Ubuntu's OpenJDK keeps its conf files in /etc/java-<N>-openjdk,
   # which the sandbox does not see unless it is mounted. Nothing is detected
   # here: `bin/rails engine:detect` works the host part out and writes it to
   # worker.yml, so what a grader uses is always readable in that file.
   def isolate_options_by_lang(language_name)
-    [builtin_isolate_options(language_name), host_isolate_options(language_name)].reject(&:blank?).join(' ')
+    CafeJudge::LanguageProfile.for(language_name).isolate_options_with(LegacyHost.config)
   end
 
   def host_isolate_options(language_name)
     LegacyHost.config.isolate_options_for(language_name)
   end
 
-  def builtin_isolate_options(language_name)
-    case language_name
-    when 'pas', 'php'
-      '-d /etc/alternatives'
-    when 'python'
-      # The two *_NUM_THREADS: numpy's OpenBLAS starts one thread per core of
-      # the host at import, and the CPU limit counts every thread — a bare
-      # `import numpy` cost 1.3-1.7 s of CPU on a 20-core judge host against
-      # 0.08 s with one thread (2026-11-20), so the verdict depended on the
-      # host's core count.
-      '-p -d /venv -E HOME -d /etc/alternatives --env=OPENBLAS_NUM_THREADS=1 --env=OMP_NUM_THREADS=1'
-    when 'java'
-      '-p -d /etc/alternatives'
-    when 'haskell'
-      # -p: the runtime of GHC 9.x starts a timer thread at program start, and
-      # isolate allows a single process/thread without it — every run died
-      # with "Ticker: Failed to spawn thread" (signal 6) from the judge hosts'
-      # move to Ubuntu 24.04 in 2025-07 until 2026-11.
-      '-p -d /var/lib/ghc --dir=/tmp:tmp'
-    when 'digital'
-      '-p -d /etc --dir=/tmp:tmp'
-    when 'rust'
-      '-p -d /etc/alternatives'
-    when 'go'
-      # --open-files: isolate caps the sandbox at 64 open files by default;
-      # `go build` of anything importing fmt/os runs out ("pipe2: too many
-      # open files", issue #40). Applies to the run phase too — harmless.
-      '-p -d /gocache:tmp --env=GOCACHE=/gocache --open-files=1024'
-    when 'postgres'
-      '-p --share-net'
-    else
-      ''
-    end
-  end
+  def builtin_isolate_options(language_name) = CafeJudge::LanguageProfile.for(language_name).isolate_options
 
-  # CPU seconds a compile may use (isolate -t counts every thread of every
-  # process). Go gets more: its build cache is a fresh tmpfs per compile
-  # (GOCACHE=/gocache, see the options above), so each `go build` first
-  # compiles the standard library — 6.8 CPU seconds for a five-line program on
-  # a 32-core dev machine with the judge host's Go 1.22 (2 s of wall clock);
-  # on the judge host, under load, compiles crossed the
-  # common 10 and came back as "Time limit exceeded" (4 of the last 6 Go
-  # submissions on cp-grader, 2026-10).
-  COMPILE_TIME_LIMIT = 10
-  GO_COMPILE_TIME_LIMIT = 30
-
-  def compile_time_limit_by_lang(language_name)
-    language_name == 'go' ? GO_COMPILE_TIME_LIMIT : COMPILE_TIME_LIMIT
-  end
+  # CPU seconds a compile may use (isolate -t counts every thread of every process)
+  def compile_time_limit_by_lang(language_name) = CafeJudge::LanguageProfile.for(language_name).compile_time_limit
 
   # return true when we must redirect the input into stdin
-  def input_redirect_by_lang(language_name)
-    case language_name
-    when 'digital'
-      return false
-    else
-      return true
-    end
-  end
+  def input_redirect_by_lang(language_name) = CafeJudge::LanguageProfile.for(language_name).input_redirect
 
   # download (via worker controller) files from the web server at url
   # and save to dest (which is a Pathname), raise exception on any error

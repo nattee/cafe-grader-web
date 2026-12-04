@@ -32,6 +32,7 @@ class CafeJudgePlainRubyTest < ActiveSupport::TestCase
       sink = CafeJudge::RecordingSink.new
       sink.failed(:boom)
       abort 'detect' unless CafeJudge::SandboxDetect.new(compilers: {}, which: ->(_) { nil }).all.empty?
+      abort 'profile' unless CafeJudge::LanguageProfile.for('go').compile_time_limit == 30 && CafeJudge::LanguageProfile.for('x').exec_filename == 'submission'
       abort 'patch' unless CafeJudge::WorkerConfigPatch.apply("shared:\n  a: 1\n", 'java', '-d /x').include?('java: "-d /x"')
       abort 'sink' unless sink.calls == [[:failed, :boom]]
       out, _e, _s, timed = CafeJudge::BoundedRun.call(['echo', 'hi'], timeout: 5)

@@ -213,7 +213,7 @@ namespace :engine do
     worker_conf = Rails.configuration.worker
     config_problems = CafeJudge::SandboxDetect.new(compilers: worker_conf[:compiler] || {}, judge_dir: host.judge_dir,
                                                    rails_root: Rails.root).problems(
-      effective: ->(lang) { judge.isolate_options_by_lang(lang) },
+      effective: ->(lang) { CafeJudge::LanguageProfile.for(lang).isolate_options_with(host) },
       host: worker_conf[:isolate_options] || {}, compiler: worker_conf[:compiler_options] || {})
     config_problems += CafeJudge::SandboxDetect.new(compilers: {}).private_area_problems(worker_conf[:isolate_options] || {})
     config_problems.each { |msg| puts "  CONFIG #{msg}" }

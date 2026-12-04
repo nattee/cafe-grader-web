@@ -191,9 +191,9 @@ module CafeJudge
 
     # stdin from the input file and stderr into the output, for every
     # language but digital, whose run script reads /input/input.txt itself
-    # (the rule of JudgeBase#input_redirect_by_lang).
+    # (LanguageProfile#input_redirect).
     def input_redirect?
-      @envelope.language.name != 'digital'
+      LanguageProfile.for(@envelope.language.name).input_redirect
     end
 
     def ms(seconds)

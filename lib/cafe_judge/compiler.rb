@@ -44,36 +44,21 @@ module CafeJudge
     COMPILE_RESULT_META_FILENAME = 'compile_meta'
 
     # language name => the `compiler:` keys of worker.yml its subclass needs
-    # a path under. Languages that need no program (archive, text) are
-    # absent. test/engine/compiler_configured_test.rb checks each subclass
-    # against this list.
-    COMPILER_PATH_KEYS = {
-      'cpp' => %i[cpp], 'c' => %i[c], 'python' => %i[python], 'ruby' => %i[ruby],
-      'java' => %i[javac], 'digital' => %i[digital], 'haskell' => %i[haskell],
-      'php' => %i[php], 'pas' => %i[pas], 'rust' => %i[rust], 'go' => %i[go],
-      'postgres' => %i[ruby]
-    }.freeze
+    # a path under: the table of LanguageProfile, without the languages that
+    # need no program (archive, text). test/engine/compiler_configured_test.rb
+    # checks each subclass against this list.
+    COMPILER_PATH_KEYS = LanguageProfile.names.to_h { |name| [name, LanguageProfile.for(name).compiler_keys] }
+                                        .reject { |_, keys| keys.empty? }.freeze
 
     WHITESPACE_ONLY = /\A[[:space:]]*\z/
 
-    # The subclass for a language name; CafeJudge::Error for an unknown one.
+    # The subclass for a language name (LanguageProfile#compiler_class_name);
+    # CafeJudge::Error for an unknown one.
     def self.for(language_name)
-      case language_name
-      when 'cpp' then Cpp
-      when 'c' then C
-      when 'python' then Python
-      when 'ruby' then Ruby
-      when 'java' then Java
-      when 'digital' then Digital
-      when 'haskell' then Haskell
-      when 'php' then Php
-      when 'pas' then Pascal
-      when 'rust' then Rust
-      when 'go' then Go
-      when 'postgres' then Postgres
-      when 'archive', 'text' then Blank
-      else raise CafeJudge::Error, "Unsupported language (#{language_name})"
-      end
+      class_name = LanguageProfile.for(language_name).compiler_class_name
+      raise CafeJudge::Error, "Unsupported language (#{language_name})" unless class_name
+
+      const_get(class_name, false)
     end
 
     # nil when this host has every compiler the language needs; otherwise the
@@ -83,7 +68,7 @@ module CafeJudge
     # (the class read a key the file does not have) as `execve("-O1")` — both
     # blamed on the student, for years. A grader error is the honest verdict.
     def self.configuration_error(language_name, pretty_name, host)
-      COMPILER_PATH_KEYS.fetch(language_name, []).each do |key|
+      LanguageProfile.for(language_name).compiler_keys.each do |key|
         path = host.compiler(key)
         problem = if path.empty?
           "worker.yml has no `compiler: #{key}:` path"

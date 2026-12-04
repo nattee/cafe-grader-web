@@ -6,7 +6,7 @@ require 'etc'
 # flags (`compiler_options:`) — so they can be written to worker.yml instead
 # of being guessed while grading. Entry point: `bin/rails engine:detect`
 # (lib/tasks/engine.rake). The grader never calls this — it only reads
-# worker.yml (JudgeBase#isolate_options_by_lang) — so what a box uses is
+# worker.yml (CafeJudge::LanguageProfile#isolate_options_with) — so what a box uses is
 # always a plain line in that file.
 #
 # Java (isolate option). Debian/Ubuntu's OpenJDK replaces the files under

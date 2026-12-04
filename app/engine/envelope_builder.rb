@@ -39,7 +39,7 @@ class EnvelopeBuilder
   # 'ext', the extension of the program's source file.
   def self.langcheck_language(name)
     language = Language.find_by(name: name)
-    new(nil, nil).send(:language_fields, name, language&.pretty_name || name, Problem.new.exec_filename(Language.new(name: name)))
+    new(nil, nil).send(:language_fields, name, language&.pretty_name || name)
                  .merge('ext' => language ? language.ext : name)
   end
 
@@ -122,7 +122,7 @@ class EnvelopeBuilder
 
   def requires
     out = ["lang:#{language.name}"]
-    out << 'cg' if isolate_need_cg_by_lang(language.name)
+    out << 'cg' if CafeJudge::LanguageProfile.for(language.name).need_cg
     out << 'postgres' if language.name == 'postgres'
     out << 'net' if network_access
     out
@@ -150,16 +150,18 @@ class EnvelopeBuilder
     problem.submission_filename.blank? ? language.default_submission_filename : problem.submission_filename
   end
 
-  def language_section = language_fields(language.name, language.pretty_name, problem.exec_filename(language))
+  def language_section = language_fields(language.name, language.pretty_name)
 
   # Language-level options only: the host's own are added by whoever runs the job.
-  def language_fields(name, pretty_name, exec_filename)
-    compile_limit = compile_time_limit_by_lang(name)
+  # (CafeJudge::LanguageProfile holds the values.)
+  def language_fields(name, pretty_name)
+    profile = CafeJudge::LanguageProfile.for(name)
+    compile_limit = profile.compile_time_limit
     {
       'name' => name, 'pretty_name' => pretty_name,
-      'exec_filename' => exec_filename,
-      'need_cg' => isolate_need_cg_by_lang(name),
-      'isolate_options' => builtin_isolate_options(name),
+      'exec_filename' => profile.exec_filename,
+      'need_cg' => profile.need_cg,
+      'isolate_options' => profile.isolate_options,
       'compile_timeout_s' => compile_limit,
       'compile_wall_s' => IsolateRunner.wall_limit_for(compile_limit)
     }

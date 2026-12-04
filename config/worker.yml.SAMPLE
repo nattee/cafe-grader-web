@@ -50,7 +50,7 @@ shared:
   # checker_sandbox: false
 
   # extra isolate options THIS host needs, per language, added after the
-  # built-in ones (JudgeBase#builtin_isolate_options) for both compiling and
+  # built-in ones (CafeJudge::LanguageProfile) for both compiling and
   # running. Do not write it by hand: `bin/rails engine:detect` shows what the
   # host needs and `bin/rails engine:detect WRITE=1` writes it here; then
   # restart the graders and run `bin/rails engine:langcheck`. Today only Java

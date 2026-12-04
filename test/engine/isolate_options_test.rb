@@ -1,6 +1,7 @@
 require 'test_helper'
 
-# JudgeBase#isolate_options_by_lang is the per-language extra argv for
+# JudgeBase#isolate_options_by_lang (CafeJudge::LanguageProfile's built-in
+# options plus the host's) is the per-language extra argv for
 # isolate, applied to both the compile and the run sandbox (the library's
 # CafeJudge::Compiler and CafeJudge::Evaluator build the same from the
 # envelope and the HostConfig): the built-in options, then the host's own from
