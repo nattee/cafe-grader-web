@@ -10,6 +10,8 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ## [Unreleased]
 
+## [4.9.0] — 2026-12-04
+
 ### Added
 
 - **`bin/rails engine:netgate` and the `sandbox_network:` block of
