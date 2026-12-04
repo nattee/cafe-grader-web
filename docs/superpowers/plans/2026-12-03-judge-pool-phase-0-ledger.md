@@ -9,6 +9,12 @@ machine, with `bin/rails engine:replay` (box 99). The web server must be up
 on the `worker.yml` `web:` address while it runs: the engine fetches testcase
 files from it.
 
+**Revision numbers (2026-12-05):** the phase was built on top of rev 2354 and
+moved onto release 4.9.0 afterwards, so every phase-0 revision number in
+this file is 11 higher than when the run it names was made (the first
+phase-0 commit is 2366, the last of the build 2401). Release 4.9.0 already
+carries the compile and run hardening of Task 9 (its rev 2362).
+
 ## Coverage of the baseline
 
 Per language (`baseline-langs.json`):
@@ -52,7 +58,7 @@ Python submissions whose compiled file gives 404 on download.
 
 ## Noise floor
 
-The unchanged engine (rev 2357, engine code identical to 2354) re-grading its
+The unchanged engine (rev 2368, engine code identical to 2354) re-grading its
 own baseline on the same machine:
 
 | file | records | exact | benign | timing | mismatch | structural | new errors |
@@ -84,12 +90,12 @@ isolate are pinned by unit tests instead (Tasks 4 and 7).
 
 | task | rev | exact | benign | timing | mismatch | structural | errored |
 |---|---|---|---|---|---|---|---|
-| 2 languages | 2359 | 583 | 0 | 2 | 0 | 0 | 0 |
-| 2 checkers | 2359 | 336 | 0 | 3 | 0 | 0 | 0 |
-| 4 languages (covers 3) | 2364 | 582 | 0 | 3 | 0 | 0 | 0 |
-| 4 checkers (covers 3) | 2364 | 334 | 0 | 5 | 0 | 0 | 0 |
-| 5–7 languages | 2371 | 581 | 0 | 4 | 0 | 0 | 0 |
-| 5–7 checkers | 2371 | 331 | 1 | 7 | 0 | 0 | 0 |
+| 2 languages | 2370 | 583 | 0 | 2 | 0 | 0 | 0 |
+| 2 checkers | 2370 | 336 | 0 | 3 | 0 | 0 | 0 |
+| 4 languages (covers 3) | 2375 | 582 | 0 | 3 | 0 | 0 | 0 |
+| 4 checkers (covers 3) | 2375 | 334 | 0 | 5 | 0 | 0 | 0 |
+| 5–7 languages | 2382 | 581 | 0 | 4 | 0 | 0 | 0 |
+| 5–7 checkers | 2382 | 331 | 1 | 7 | 0 | 0 | 0 |
 
 ## Checker census (Task 8)
 
@@ -137,31 +143,31 @@ hosts turn the checker sandbox on (read-only):
 
 and then `bin/rails engine:langcheck` on its judge hosts, which after Task 9
 names any interpreter a checker there needs and the box cannot see.
-| 7 fixes languages | 2373 | 579 | 0 | 6 | 0 | 0 | 0 |
-| 7 fixes checkers | 2373 | 334 | 0 | 5 | 0 | 0 | 0 |
-| 9 checkers (in the box) | 2377 | 333 | 0 | 6 | 0 | 0 | 0 |
-| 9 fixes checkers | 2382 | 336 | 0 | 3 | 0 | 0 | 0 |
-| 9 fixes languages | 2382 | 581 | 0 | 3 | 1 | 0 | 0 |
+| 7 fixes languages | 2384 | 579 | 0 | 6 | 0 | 0 | 0 |
+| 7 fixes checkers | 2384 | 334 | 0 | 5 | 0 | 0 | 0 |
+| 9 checkers (in the box) | 2388 | 333 | 0 | 6 | 0 | 0 | 0 |
+| 9 fixes checkers | 2393 | 336 | 0 | 3 | 0 | 0 | 0 |
+| 9 fixes languages | 2393 | 581 | 0 | 3 | 1 | 0 | 0 |
 
-The one mismatch at 2382 is a Java submission on which one testcase went from
+The one mismatch at 2393 is a Java submission on which one testcase went from
 wrong to crash and one from wrong to time limit, with no change in points,
 while other sandbox trials were loading the machine. Regraded alone three
 times on the same code it gave the baseline result each time, so it is
 counted as load, not as a change in the engine.
-| 9–10 checkers | 2385 | 333 | 0 | 6 | 0 | 0 | 0 |
-| 9–10 languages | 2385 | 584 | 0 | 1 | 0 | 0 | 0 |
+| 9–10 checkers | 2396 | 333 | 0 | 6 | 0 | 0 | 0 |
+| 9–10 languages | 2396 | 584 | 0 | 1 | 0 | 0 | 0 |
 
-The run at 2385 was made with nothing else using the sandbox; the Java
-mismatch of 2382 did not come back.
+The run at 2396 was made with nothing else using the sandbox; the Java
+mismatch of 2393 did not come back.
 
 | task | rev | exact | benign | timing | mismatch | structural | errored |
 |---|---|---|---|---|---|---|---|
-| final (11 + fix round) checkers | 2389 | 337 | 0 | 2 | 0 | 0 | 0 |
-| final (11 + fix round) languages | 2389 | 580 | 0 | 5 | 0 | 0 | 0 |
+| final (11 + fix round) checkers | 2400 | 337 | 0 | 2 | 0 | 0 | 0 |
+| final (11 + fix round) languages | 2400 | 580 | 0 | 5 | 0 | 0 | 0 |
 
-Rev 2388 (Task 11) was not replayed by itself: its run was stopped when the
-fix round landed, and the run at 2389 covers both. At 2389 `engine:detect`
-printed the same proposal as at 2388, `engine:langcheck` passed 13 of 13
+Rev 2399 (Task 11) was not replayed by itself: its run was stopped when the
+fix round landed, and the run at 2400 covers both. At 2400 `engine:detect`
+printed the same proposal as at 2399, `engine:langcheck` passed 13 of 13
 rows, `engine:namecheck` found no refused name in the local data, and
 `bin/rails check` passed (2,105 tests, 154 API examples, swagger fresh).
 

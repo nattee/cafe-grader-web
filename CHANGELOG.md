@@ -10,6 +10,106 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ## [Unreleased]
 
+### Security
+
+- **Dataset initializers run inside the sandbox** (revs 2395, 2397). A dataset's
+  initializer (today the PostgreSQL datasets' setup script) ran on the judge
+  host as the grader's user. It now runs in an isolate box of its own, once
+  per dataset per worker as before. It sees the problem's files on the judge
+  host (its testcases and its datasets' checker, managers, data files and
+  initializer files) and its own initializer directory, all read-only, plus
+  what every box sees; its `/etc` holds only a `hosts` file naming
+  `localhost` (127.0.0.1) and `nsswitch.conf`, and `/etc/alternatives`. It
+  can write only to its work directory, its working directory, `/tmp` and
+  `/dev/shm`, which belong to the box and go with it; it has at most 64
+  processes, 120 s of CPU time and of wall clock (`limits:
+  initializer_timeout`) and 2,048 MB of memory (`limits:
+  checker_memory_mb`); its stdout and stderr go to the judge log, the first
+  256 KB of each. Only a PostgreSQL dataset's initializer (evaluation type
+  `postgres`, or a `postgresql_config.yml` among its initializer files) has
+  the network, the host's, so on a host with the network gate it reaches
+  only what the gate accepts. When a worker first prepares a PostgreSQL
+  dataset, before the initializer runs (and also under `checker_sandbox:
+  false`, since the submissions' runs are sandboxed either way), the grader
+  checks from a sandbox that PostgreSQL (127.0.0.1:5432) can be reached;
+  when it cannot, the submission gets a grader error whose text for the
+  staff says why — the gate refuses it ("This judge host's sandbox cannot
+  reach PostgreSQL (127.0.0.1:5432): set `sandbox_network: postgres: true`
+  in worker.yml and reinstall the firewall rule (bin/rails
+  engine:netgate)"), nothing listens there, or the check's sandbox did not
+  run — and the student sees "The grader is not set up for database
+  problems. Please tell the staff." instead of wrong answers on every
+  testcase. A dataset this host prepared before its gate was installed is
+  not checked again: set `postgres: true` before installing the rule, or
+  afterwards run `bin/rails engine:reset_datasets TYPE=postgres CONFIRM=1`
+  (new) so this host prepares its PostgreSQL datasets again, and rejudge
+  the submissions that got the error or wrong answers meanwhile;
+  `engine:netgate` says the same. Its arguments are as before, with paths
+  inside the box (`/cj/problem/<testcase id>/input/input.txt`,
+  `/cj/init/postgresql_config.yml`, `/cj/work`). Visible differences: the
+  work directory is the box's, so the translated files no longer stay in
+  the judge directory's `init_workspace`; Ruby in the box starts with
+  `pathname` loaded instead of the grader's Bundler environment (the
+  PostgreSQL template uses `Pathname` without requiring it; the template now
+  requires it); and a box that cannot run the initializer, or cannot start
+  it (exit 126 or 127: the program or the interpreter its first line names
+  is not visible in the box), is a grader error ("dataset initializer could
+  not run in the sandbox: ..."; the student sees "The grader could not
+  prepare this problem's dataset. Please tell the staff."), after which the
+  next job runs it again. Any other exit status is still not judged; a
+  non-zero one, or a signal, is logged as a warning.
+
+- **The checker and initializer boxes have the private `/dev`, `/dev/shm` and
+  `/tmp`** that the compile and run boxes got in 4.9.0 (rev 2391).
+
+- **The grader's own files in the compile directory are always written as new
+  files** (revs 2389, 2394), and removals there never follow a link. This
+  adds to 4.9.0's rule that only regular files are taken from a compile.
+
+- **Checkers uploaded with a dataset run inside the sandbox** (revs 2386,
+  2388). The evaluation types `custom_cafe`, `custom_testlib`,
+  `custom_testlib_raw` and `cms_comparator` ran their checker program on the
+  judge host as the grader's user. It now runs in an isolate box of its own
+  after the submission's run. It sees this testcase's input and answer, the
+  submission's output and its own file, all read-only, and what isolate
+  shows every box (`/usr`, `/bin`, `/lib`, `/dev`) plus `/etc/alternatives`;
+  it can write only to its
+  working directory, `/tmp` and `/dev/shm`, which belong to the box and go
+  with it; it has no network, at most 64 processes, 30 s of CPU time and of
+  wall clock (`limits: checker_timeout`) and 2,048 MB of memory
+  (`limits: checker_memory_mb`). Its stdout and stderr come back through
+  isolate, the first 256 KB of each. Its arguments are in the same order,
+  now with paths inside the box (`/cj/tc/input/input.txt`,
+  `/cj/out/stdout.txt`, `/cj/tc/answer.txt`), and its output is read as
+  before. Two visible differences: the "ERROR IN CHECKER!!!" comment of a
+  failing checker ends `-- status -- exit 3` instead of `-- status -- pid
+  1234 exit 3`, and a box that cannot start the checker is a grader error on
+  that testcase ("sandbox failed: ..."). A script checker finds its
+  interpreter through `#!/usr/bin/env` on the grader's PATH, so a Ruby or
+  Python installed outside `/usr` needs the `isolate_options: checker:`
+  mount (see Changed), and packages it imports must be installed outside
+  home directories. The built-in comparisons (`default`, `exact`,
+  `relative`, `postgres`) still run on the host.
+
+- **File and directory names on a sandbox's command line are quoted**
+  (revs 2388, 2390, 2394). The host directories on isolate's command line and the
+  file names in the compile and run commands (the submission's file name,
+  a dataset's main file and manager files) are each one argument, whatever
+  characters they hold, in every sandbox; command lines of ordinary names
+  are unchanged. A name that cannot be a file or directory name now stops
+  grading with a grader error that names it ("This problem's dataset has a
+  file name the grader cannot use; ask the staff to fix it."). Everywhere:
+  `/`, a control character, `.` and `..`. A testcase code name also: `:`, a
+  leading `-`, and the directory names of the submission directory
+  (`compile`, `compile_result`, `bin`, `source`, `source_manager`, `lib`). A
+  file name also: a leading `-`. A dataset name may hold `:` or start with
+  `-`. **Before deploying**, run `bin/rails engine:namecheck` on each server:
+  it is read-only, prints how many problems have a refused testcase code
+  name, dataset name or file name (ids only) and exits 1 if any; no such
+  name exists in the data checked so far. Also note that
+  `engine:langcheck` does not cover the `digital` and `postgres` languages;
+  smoke those by hand.
+
 ### Added
 
 - **`bin/rails engine:replay`** re-grades a sample of stored submissions in
@@ -17,15 +117,62 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
   earlier run (`SAVE=tmp/replay/x.json`, then `AGAINST=...`); exit status 1 on
   any mismatch. The result files hold ids and grades and are never committed.
 
+- **`bin/rails engine:reset_datasets TYPE=postgres`** (rev 2397) has this
+  judge host prepare its PostgreSQL datasets again: with `CONFIRM=1` it
+  removes the host's `worker_datasets` rows of those datasets, so the next
+  job of each downloads it, checks that a sandbox reaches PostgreSQL and
+  runs its initializer; without it, it prints how many there are and
+  changes nothing. Run it when no PostgreSQL submission is being judged on
+  the host, because the dataset is prepared again. For a host that installed the network gate before
+  setting `sandbox_network: postgres: true` (see Security); rejudge the
+  submissions graded in between.
+
 ### Changed
 
 - **A dataset with an empty time or memory limit now stops grading at once,
-  with a message naming the empty limit** (rev 2373). Its submissions used to
+  with a message naming the empty limit** (rev 2384). Its submissions used to
   crash in the grader on every testcase and end, after three retries, as
   "Internal grading error after 3 retries, please rejudge."; the student now
   sees "This problem's dataset has no time limit set; ask the staff to set
   it." (or "no memory limit"), and nothing is run. Set the limit on the
   dataset and rejudge.
+
+- **`checker_sandbox: false` in `worker.yml` runs uploaded checkers and
+  dataset initializers on the host as before** (revs 2386, 2395), the way
+  back for one release if a checker or an initializer that worked no longer
+  does in the sandbox (see Security). New in `worker.yml`: `limits:
+  checker_memory_mb` (default 2048, the memory of both sandboxes) and the
+  `isolate_options:` keys `checker:` and `initializer:`, extra options of
+  the two sandboxes. `bin/rails engine:detect` now proposes a mount on both
+  lines for the configured Ruby or Python when it is installed outside
+  `/usr` (for example a virtualenv, `/venv/grader` in the sample file); it
+  only adds a missing mount to a line, never rewrites or removes what a
+  person wrote, and it
+  never proposes a directory that is or holds a home directory (under
+  `/home`, `/root`, or the user database's home of the user running it and
+  of the judge directory's owner), the Rails root or the judge directory —
+  it prints a "cannot propose" line instead.
+  `bin/rails engine:langcheck` has three more rows, `checker:ruby` and
+  `checker:python` (a small script checker run in the checker sandbox) and
+  `initializer:ruby` (a small Ruby initializer run in the initializer
+  sandbox, which also checks that `localhost` resolves there); the row
+  shows the interpreter that ran it and its prefix, and fails when the
+  sandbox cannot start it or ran another one than this host's PATH gives,
+  or the same one with another prefix (a virtualenv the sandbox does not
+  see). A `checker:` or `initializer:` line that lacks the detected mount
+  is a CONFIG problem (exit status 1), and so is any `isolate_options:` line that
+  mounts something at `/dev` or `/tmp` or mounts the host's `/dev` or
+  `/tmp` (the sandboxes keep their own; `engine:detect` prints the same
+  line). After the deploy, on each judge host: `bin/rails engine:detect`,
+  then `WRITE=1` if it proposes a line, restart the graders, `bin/rails
+  engine:langcheck` (revs 2386, 2388, 2392, 2394, 2395).
+
+### Fixed
+
+- **Checker output that is not valid UTF-8 no longer makes the evaluate job
+  fail** (rev 2394). A byte of a checker's score line or comment that is
+  not valid UTF-8 becomes U+FFFD before the output is read, and the
+  testcase gets its verdict as usual; valid output is read as before.
 
 ## [4.10.0] — 2026-12-05
 
