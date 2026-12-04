@@ -801,17 +801,13 @@ checker item above.
   PostgreSQL datasets are graded with `default`. A dataset field would say it
   directly. Small.
 
-## The compile's chmod run writes `meta.json` in the current directory (found 2026-12-03)
-
-`CafeJudge::Compiler#compile_in_sandbox`: the `chmod -R 0777` run uses
-Isolate's default meta name, so every `engine:smoke` and `engine:langcheck`
-run leaves `meta.json` wherever it was started. Give that run `meta: nil` or
-a path in `compile_result/`; the compile pin's chmod line changes. Small.
-(The other half of this entry, a compile directory left behind by another
-box, was fixed in rev 2378: the directory is emptied before each compile.)
-
 ## Judge sandboxes — follow-ups (found 2026-12-03)
 
+- **Testcase code names equal to an entry of the dataset directory**
+  (`checker`, `data`, `initializers`, `init_workspace`, `source_manager`)
+  pass the name rule; the per-testcase link in the dataset directory is then
+  silently not made. Nothing reads that link today. Add them to the reserved
+  names or drop the link. Small.
 - **A compile directory per box.** Two compiles of one submission on two
   boxes share `isolate_submission/<id>/compile` today; a directory of each
   box's own would keep them apart and leave nothing of one box's user in

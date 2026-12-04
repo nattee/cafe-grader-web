@@ -154,6 +154,17 @@ counted as load, not as a change in the engine.
 The run at 2385 was made with nothing else using the sandbox; the Java
 mismatch of 2382 did not come back.
 
+| task | rev | exact | benign | timing | mismatch | structural | errored |
+|---|---|---|---|---|---|---|---|
+| final (11 + fix round) checkers | 2389 | 337 | 0 | 2 | 0 | 0 | 0 |
+| final (11 + fix round) languages | 2389 | 580 | 0 | 5 | 0 | 0 | 0 |
+
+Rev 2388 (Task 11) was not replayed by itself: its run was stopped when the
+fix round landed, and the run at 2389 covers both. At 2389 `engine:detect`
+printed the same proposal as at 2388, `engine:langcheck` passed 13 of 13
+rows, `engine:namecheck` found no refused name in the local data, and
+`bin/rails check` passed (2,105 tests, 154 API examples, swagger fresh).
+
 ## Not run on this machine
 
 - **Network run path (Task 7) and the gate cases of the PostgreSQL pre-check
@@ -171,3 +182,49 @@ mismatch of 2382 did not come back.
   submissions: no toolchain or no submissions here (see coverage above);
   covered by unit and pin tests only.
 - **`cms_comparator`:** no dataset of this type exists in the data.
+- **`rust` and `go`:** no submissions in the data; proven only by the
+  `engine:langcheck` row (compile and run of a fixed program).
+- **Evaluation type `postgres`:** its replay records fail the same way before
+  and after (see table loading above), so the replay gives no signal for it.
+- **An uploaded checker or initializer that needs a gem, a Python package or
+  an environment variable the box does not have:** the census read the
+  checkers of this data set only. On each server, run `engine:langcheck`
+  (rows `checker:ruby`, `checker:python`, `initializer:ruby`) and read the
+  initializers and any checker the census did not cover before the first
+  graded exam. `checker_sandbox: false` in `worker.yml` is the way back.
+
+## Open points for later phases
+
+These are known and deliberately not settled in phase 0. The phase that
+needs each one is named.
+
+- **The library trusts the envelope it is given** (before a remote agent
+  exists, phase 1.8 / 2): the name rule lives in the app's `EnvelopeBuilder`,
+  not in the library; `Envelope.validate!` is not called on the library's
+  entry points; isolate options travel as one string. Before an envelope
+  arrives over the wire, the library must check names and limits itself and
+  take options as a list.
+- **Initializer exit status is not judged** (phase 1, with the failure
+  classes): a failing initializer is logged and grading goes on, as before
+  phase 0. Only "could not be started" (exit 126 / 127) is a grader error.
+- **No whole-job driver** (phase 2): the library has `Compiler` and
+  `Evaluator`; the sequence compile → every testcase → score for one
+  submission is still the job chain's.
+- **Built-in comparisons run outside the box** (`default`, `exact`,
+  `relative`, …): they are the worker's own code reading the output file, with
+  a size cap and a regular-file check. Moving them into the box is optional;
+  decide in phase 2.
+- **The checker's fallback to the host** (`checker_sandbox: false`) must not
+  exist in the agent (phase 2): a pool worker serves several servers.
+- **Directory layout is assumed, not passed** (phase 2): `Workspace` and
+  `BoxPaths` know the old worker's `isolate_submission/<id>/…` tree. The
+  agent's cache by content hash needs its own layout object.
+- **Output directory per box or per grading** (before two workers can grade
+  one submission, phase 2): see `doc/backlog.md`, "Judge sandboxes —
+  follow-ups".
+- **Per-language process limits** (independent of the pool; `doc/backlog.md`,
+  marked "before the next exam").
+- **Mapping to `agent.yml`, `input_redirect` in the envelope, and the failure
+  classes of spec §6.2** (phase 1): `HostConfig` reads `worker.yml` keys
+  today; the envelope has no field for a language's input redirection.
+

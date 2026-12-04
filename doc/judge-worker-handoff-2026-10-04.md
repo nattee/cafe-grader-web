@@ -24,8 +24,23 @@ cold: one for the pre-phase-0 hardening fixes (§3), one for the spec revision
 - **Fleet facts** behind the design (host sizing, traffic share, peak load,
   the 2024–25 polling root cause) are in the spec §3 and in Claude's memory
   note `cafe-grader-worker-overhaul`.
-- **No pool code yet.** The three hardening fixes of §3 shipped in 4.7.2;
-  phase 0 has not started.
+- **Phase 0 is built (2026-12-04), not deployed and not pushed.** Plan:
+  `docs/superpowers/plans/2026-12-03-judge-pool-phase-0.md`; its ledger
+  (`…-phase-0-ledger.md`, same directory) holds the replay table, what was
+  not proven on the development machine, and the open points for later
+  phases. The commits are `hg log -r 'desc("judge pool phase 0")'` on
+  `master`. What exists now: the grading engine as a plain-Ruby library
+  under `lib/cafe_judge/` that reads a job envelope and reports through a
+  result sink; the old worker is that library plus three adapters in
+  `app/engine/` (`EnvelopeBuilder`, `ActiveRecordSink`, `LegacyHost`).
+  Uploaded checkers and dataset initializers run in the sandbox. The job
+  chain, the `jobs` table and the worker's HTTP calls are unchanged; there
+  is still no agent, no judge API and no `grade` job kind.
+- **Deploying phase 0** needs steps on each judge host (`engine:namecheck`
+  on the server first, then `engine:detect WRITE=1`, a grader restart and
+  `engine:langcheck`; PostgreSQL hosts also need the step in `CHANGELOG.md`).
+  Not within 7 days of an exam. The release order is dae's call and is
+  tracked outside this repo.
 - **Resumed 2026-11-19** after the exam pause (parked 2026-10-10). dae
   weighed a feature bookmark for the pool work and kept the rule that it
   lands on `master` in releasable slices; the spec's decision log (§15,
@@ -299,7 +314,18 @@ second table of §2, and the spec is at revision 3. dae approved revision 3 on 2
 with the three entries marked "Claude's choice" in the spec's decision
 log, so the phase-0 planning thread below can start.
 
-Phase-0 planning thread, first message (only after the spec is approved):
+Phase 0 is planned and built (2026-12-04; §1). The next thread:
+
+Phase-1 planning thread, first message (only after phase 0 is deployed and
+has graded on the fleet without a report):
+> Read `doc/judge-worker-handoff-2026-10-04.md` §1, the approved spec, and
+> the phase-0 ledger's "Open points for later phases". Use the writing-plans
+> skill to write the phase-1 plan only (the judge API and the `grade` job
+> kind on the server, per the spec's slice list), with a ledger, under
+> `docs/superpowers/plans/`. Settle the ledger's open points that the spec
+> assigns to phase 1 in that plan; say which ones stay open.
+
+For the record, the phase-0 planning message was:
 > Read `doc/judge-worker-handoff-2026-10-04.md`, then the approved spec. Use
 > the writing-plans skill to write the phase-0 plan only (engine extraction,
 > slices 0.1–0.5 plus the sandboxed checker from §4 as its own slice with
