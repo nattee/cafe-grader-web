@@ -51,6 +51,16 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ### Changed
 
+- **Contest, user and admin pages fit a phone screen** (rev 2356). The row
+  of buttons next to a page title now wraps under the title, and wide tables
+  scroll sideways inside their card, so a page no longer grows wider than
+  the phone and the nav bar's menu button stays on screen. Pages: contest
+  Manage, Watch and Viva check; Users list and user edit; Problems and
+  problem edit; Groups; Score and Submission reports; Graders;
+  Announcements; Audit log. On a desktop the only visible change is the
+  Watch page's score table, which now scrolls inside its card instead of
+  widening the whole page.
+
 - **A busy judge host no longer times out a run that was under its time
   limit.** A testcase is timed against two clocks: CPU time (seconds spent
   computing, all threads added up) and the wall clock (real elapsed seconds).
