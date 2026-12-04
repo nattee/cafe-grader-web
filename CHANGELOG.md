@@ -82,6 +82,12 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ### Fixed
 
+- **Contest problem order works on a phone** (rev 2357). The ▶ that opens a
+  collapsed row of the contest Problems table has a cell of its own; it used
+  to share the ⠿ drag handle's cell, so a tap there started a drag, the row
+  never opened, and the Enable / Allow LLM switches and the ↑↓ arrows were
+  out of reach.
+
 - **numpy no longer times out on judge hosts with many cores.** numpy's
   OpenBLAS starts one thread per core at import and the CPU limit counts
   every thread, so a bare `import numpy` cost 1.3–1.7 s of CPU on a 20-core
