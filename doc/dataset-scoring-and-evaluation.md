@@ -128,4 +128,4 @@ data-collection problems, surface it via the enum first.
   sandbox can reach PostgreSQL (127.0.0.1:5432), whatever
   `checker_sandbox` says; when it cannot, the grading error says why. A
   dataset prepared before a network gate was installed is not checked
-  again: `bin/rails engine:reset_datasets TYPE=postgres CONFIRM=1`.
+  again: `bin/rails engine:reset_datasets TYPE=postgres CONFIRM=1` (run it when no PostgreSQL submission is being judged on the host, because the dataset is prepared again).

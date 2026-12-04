@@ -173,7 +173,7 @@ class LangCheckTest < ActiveSupport::TestCase
       box = CheckerBoxOnHost.new(meta: { 'status' => 'RE', 'exitcode' => 127, 'message' => 'Exited with error status 127' })
       r = checker_langcheck(box: box, which: ->(program) { "/usr/bin/#{program}" }).check('checker:ruby')
       assert_equal [:fail, :run], [r.verdict, r.phase]
-      assert_match %r{\Aruby \(/usr/bin/ruby here\), in the checker box: grader_error \| -- status -- exit 127 — }, r.detail
+      assert_match %r{\Aruby \(/usr/bin/ruby here\), in the checker box: grader_error \| -- status -- exit 127 \| \(the checker or the interpreter .*engine:langcheck.* — }, r.detail
       assert_match(/isolate_options: checker:/, r.detail)
     end
   end

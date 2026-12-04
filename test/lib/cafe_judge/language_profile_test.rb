@@ -40,14 +40,15 @@ class LanguageProfileTest < ActiveSupport::TestCase
     assert_equal EXPECTED.keys - ['brainfuck'], CafeJudge::LanguageProfile.names
   end
 
-  test 'the JudgeBase methods and Problem#exec_filename forward to the profile' do
-    judge = Checker.new('test-worker', 'test-box')
-    EXPECTED.each do |name, (exec, cg, options, limit, redirect, _keys, _klass)|
+  test 'Problem#exec_filename forwards to the profile' do
+    EXPECTED.each do |name, (exec, *)|
       assert_equal exec, Problem.new.exec_filename(Language.new(name: name)), name
-      assert_equal cg, judge.isolate_need_cg_by_lang(name), name
-      assert_equal options, judge.builtin_isolate_options(name), name
-      assert_equal limit, judge.compile_time_limit_by_lang(name), name
-      assert_equal redirect, judge.input_redirect_by_lang(name), name
+    end
+  end
+
+  test 'every compiler key LangCheck uses for a language is one the profile lists' do
+    CafeJudge::LangCheck::PROGRAMS.each do |lang, (key, _source)|
+      assert_includes CafeJudge::LanguageProfile.for(lang).compiler_keys, key, lang
     end
   end
 

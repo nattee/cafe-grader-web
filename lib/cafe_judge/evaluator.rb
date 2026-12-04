@@ -101,6 +101,8 @@ module CafeJudge
     # it), the output file, stdin from the input file and stderr into the
     # output (except digital, whose run script reads the input file itself),
     # and a 50 MB cap on what the program writes.
+    # The language-then-host order is the same as in
+    # LanguageProfile#isolate_options_with and Compiler#compile_isolate_args.
     def run_isolate_args(network: false)
       language = @envelope.language
       isolate_args = %w[-E PATH] + Isolate::PRIVATE_DEV

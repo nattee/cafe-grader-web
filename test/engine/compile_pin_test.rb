@@ -161,7 +161,7 @@ class CompilePinTest < ActiveSupport::TestCase
   def calls = @fake.calls.map { |name, arg| name == :run ? norm(arg) : [name, arg] }
 
   def chmod_run
-    "#{ISOLATE} --run -b 99 --meta=meta.json -t 1 -x 1.2 -w 3 -m 1048576 -d /mybin=SUB/compile:rw -- /usr/bin/chmod -R 0777 /mybin"
+    "#{ISOLATE} --run -b 99 -t 1 -x 1.2 -w 3 -m 1048576 -d /mybin=SUB/compile:rw -- /usr/bin/chmod -R 0777 /mybin"
   end
 
   def assert_compiled(result, message: 'compiled')

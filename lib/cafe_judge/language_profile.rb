@@ -107,6 +107,9 @@ module CafeJudge
 
     # The options a sandbox of this language gets on a host: the language's
     # own, then the host's (HostConfig#isolate_options_for), as one string.
+    # Compiler#compile_isolate_args and Evaluator#run_isolate_args join the
+    # same two parts by hand; the three must keep this order (language
+    # options, then host options).
     def isolate_options_with(host)
       [isolate_options, host.isolate_options_for(name)].reject { |part| Text.blank_string?(part) }.join(' ')
     end

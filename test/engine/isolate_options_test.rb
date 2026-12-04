@@ -33,11 +33,6 @@ class IsolateOptionsTest < ActiveSupport::TestCase
     assert_includes @judge.isolate_options_by_lang('haskell').split, '-p'
   end
 
-  test 'a Go compile gets more CPU time than the others, which keep 10 seconds' do
-    assert_equal 30, @judge.compile_time_limit_by_lang('go')
-    %w[cpp c java python pas haskell rust].each { |lang| assert_equal 10, @judge.compile_time_limit_by_lang(lang) }
-  end
-
   test 'digital gets its /my_lib mount exactly once, as before the host config split' do
     jar = Rails.configuration.worker[:compiler][:digital]
     expected = "-p -d /etc --dir=/tmp:tmp -d /my_lib=#{Pathname.new(jar).dirname}"

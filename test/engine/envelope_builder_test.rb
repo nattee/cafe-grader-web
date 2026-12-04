@@ -158,12 +158,16 @@ class EnvelopeBuilderTest < ActiveSupport::TestCase
 
   # ---- names the judge host cannot use ----
 
-  UNUSABLE = ['a/b', '.', '..', '-x', 'a:b', "a\nb", "a\tb"].freeze
+  UNUSABLE = ['a/b', '.', '..', '-x', "a\nb", "a\tb"].freeze
+  RULES = {
+    'testcase code name' => :code, 'dataset name' => :dataset
+  }.freeze
 
   def assert_unusable(what, name)
+    kind = RULES.fetch(what, :file)
     err = assert_raises(GraderError, name.inspect) { EnvelopeBuilder.new(@sub.reload, Dataset.find(@ds.id)).build }
     assert_equal "Dataset ##{@ds.id}: the #{what} #{name.inspect} cannot be used on the judge host " \
-                 "(a name must not contain '/', ':' or a control character, be '.' or '..', or start with '-')", err.message
+                 "(#{EnvelopeBuilder::NAME_RULES.fetch(kind)})", err.message
     assert_equal ["This problem's dataset has a file name the grader cannot use; ask the staff to fix it.", @sub.id, true, true],
                  [err.message_for_user, err.submission_id, err.end_job, err.update_submission]
   end
@@ -174,6 +178,12 @@ class EnvelopeBuilderTest < ActiveSupport::TestCase
       tc.update_columns(code_name: name)
       assert_unusable('testcase code name', name)
     end
+    ['a:b', 'compile', 'compile_result', 'bin', 'source', 'source_manager', 'lib'].each do |name|
+      tc.update_columns(code_name: name)
+      assert_unusable('testcase code name', name)
+    end
+    tc.update_columns(code_name: 'binary')
+    assert_nothing_raised { EnvelopeBuilder.new(@sub.reload, Dataset.find(@ds.id)).build }
     tc.update_columns(code_name: '   ')
     assert_nothing_raised { EnvelopeBuilder.new(@sub, Dataset.find(@ds.id), testcases: []).build }
   end
@@ -195,16 +205,24 @@ class EnvelopeBuilderTest < ActiveSupport::TestCase
     @ds.update_columns(main_filename: nil) # attaching may name it the main file
     assert_unusable('manager file name', '-m.cpp')
     @ds.managers.purge
-    @ds.data_files.attach(io: StringIO.new(''), filename: 'a:b.txt')
-    assert_equal 'a-b.txt', @ds.data_files.first.filename.to_s, 'the sanitized form would pass'
-    assert_unusable('data file file name', 'a:b.txt')
+    @ds.data_files.attach(io: StringIO.new(''), filename: '-d.txt')
+    assert_unusable('data file file name', '-d.txt')
   end
 
   test 'an unusable dataset name stops the build' do
-    ['a/b', 'a:b', '..', '-d'].each do |name|
+    ['a/b', '..', "a\nb"].each do |name|
       @ds.update_columns(name: name)
       assert_unusable('dataset name', name)
     end
+  end
+
+  test 'a dataset name may hold a colon or start with a dash; a file name may hold a colon' do
+    ['a:b', '-d'].each do |name|
+      @ds.update_columns(name: name)
+      assert_nothing_raised { EnvelopeBuilder.new(@sub.reload, Dataset.find(@ds.id)).build }
+    end
+    @sub.problem.update_columns(submission_filename: 'a:b.cpp')
+    assert_nothing_raised { EnvelopeBuilder.new(@sub.reload, Dataset.find(@ds.id)).build }
   end
 
   test 'a name with spaces and other characters is usable' do

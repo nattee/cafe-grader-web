@@ -98,7 +98,8 @@ shared:
   #   # without it a dataset this host prepares stops with a grader error
   #   # that says so, and one it prepared before gives wrong answers. Set it
   #   # BEFORE installing the rule, or afterwards run `bin/rails
-  #   # engine:reset_datasets TYPE=postgres CONFIRM=1` and rejudge the
+  #   # engine:reset_datasets TYPE=postgres CONFIRM=1` (when no PostgreSQL
+  #   # submission is being judged here: the dataset is prepared again) and rejudge the
   #   # submissions graded meanwhile.
   #   postgres: true
 

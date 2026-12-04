@@ -815,14 +815,25 @@ box, was fixed in rev 2378: the directory is emptied before each compile.)
 - **A compile directory per box.** Two compiles of one submission on two
   boxes share `isolate_submission/<id>/compile` today; a directory of each
   box's own would keep them apart and leave nothing of one box's user in
-  another box's way. Medium.
+  another box's way. Medium. The testcase output directory
+  (`isolate_submission/<id>/<code name>/output`) wants the same: per box or
+  per grading chain, since two gradings of one submission share it today.
 - **State that outlives a box's cleanup, per box user, should be cleared
   between jobs.** Kernel-level; needs investigation first.
 - **Compiled files have no bound on size or count** and are read whole into
   memory on the evaluate host; give them one. Small.
 - **The name rule should also be checked when a dataset or testcase is
-  saved** (`EnvelopeBuilder::UNUSABLE_NAME`, today checked when grading), so
+  saved** (`EnvelopeBuilder.unusable_name?`, today checked when grading), so
   staff see a rejected name at once. Small.
+- **Per-language process limits (before the next exam).** The boxes that
+  run submissions use an unlimited process count for several languages;
+  give each language a number in `CafeJudge::LanguageProfile`. Needs a
+  replay. Medium.
+- **A missing output file after a clean exit** is retried and then an
+  internal error; consider a wrong answer instead. Small.
+- **The plain-Ruby guard test** (`test/lib/cafe_judge/plain_ruby_test.rb`)
+  should run its child without Bundler's `RUBYOPT` and exercise the
+  initializer and in-box checker paths too. Small.
 - **The Digital box mounts the host's `/etc` read-only** (its Java needs a
   part of it); narrow it to what is needed. Small.
 
@@ -908,8 +919,9 @@ problem accepts is per problem.
 **Still in code, keyed by `Language#name`:** the compile command (one class per
 language under `lib/cafe_judge/compiler/`, chosen by `CafeJudge::Compiler.for`;
 compiler binaries from `config/worker.yml` `compiler:`), the sandbox options
-(`JudgeBase#isolate_options_by_lang`, `#isolate_need_cg_by_lang`), and the
-editor mode (`ApplicationHelper#get_ace_mode`, plus the Ace mode list in
+(now `CafeJudge::LanguageProfile`, the single place those facts live: the
+program name, cgroups, the language's isolate options, the compile CPU
+limit and the compiler keys), and the editor mode (`ApplicationHelper#get_ace_mode`, plus the Ace mode list in
 `config/importmap.rb`).
 
 **Why not a one-day job:** a first slice — `ace_mode`, `isolate_options`,

@@ -147,6 +147,7 @@ Submit authorization is ONE predicate, `User#can_submit_to_problem?` (admin ∨ 
 
 - **Solid Queue** handles Active Job (LLM assist, PDF generation)
 - **Judge workers** are separate processes that poll `Job` records for grading tasks (configured in `config/worker.yml`)
+- The judge engine's logic lives in the plain-Ruby library `lib/cafe_judge/` (no Rails), which works from a job envelope, a host config and a workspace. The classes in `app/engine/` are adapters between it and ActiveRecord (`EnvelopeBuilder`, `ActiveRecordSink`, `LegacyHost`).
 
 ### LLM Integration
 

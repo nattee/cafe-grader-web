@@ -14,15 +14,38 @@ require 'digest'
 # text columns (no attached inp_file / ans_file) cannot build a `files: true`
 # envelope.
 class EnvelopeBuilder
-  include JudgeBase
-
   PROTOCOL = 1
   BLOB_SHA256 = ->(blob) { blob.open { |f| Digest::SHA256.file(f.path).hexdigest } }
 
   # A name the judge host makes a file or directory of, or puts on a
-  # command line, must not contain '/', ':' or a control character, be '.'
-  # or '..', or start with '-'.
-  UNUSABLE_NAME = ->(name) { %w[. ..].include?(name) || name.start_with?('-') || name.match?(%r{[/:[:cntrl:]]}) }
+  # command line, must not contain '/' or a control character, and must not
+  # be '.' or '..'. Three kinds of name, three rules on top of that:
+  #   :code     a testcase code name (a directory of the submission directory,
+  #             also part of a mount spec): no ':', no leading '-', and none
+  #             of the directory names the submission directory itself uses
+  #   :file     a file name (submission, main, initializer, attachments): no
+  #             leading '-'
+  #   :dataset  a dataset name (a link name): any leading character
+  CODE_NAME_RESERVED = [Grader::JudgeSubmissionCompilePath, Grader::JUDGE_SUB_COMPILE_RESULT_PATH,
+                        Grader::JudgeSubmissionBinPath, Grader::JudgeSubmissionSourcePath,
+                        Grader::JUDGE_MANAGER_PATH, Grader::JudgeSubmissionLibPath].freeze
+  NAME_RULES = {
+    code: "a name must not contain '/', ':' or a control character, be '.', '..' or one of " \
+          "#{CODE_NAME_RESERVED.join(', ')}, or start with '-'",
+    file: "a name must not contain '/' or a control character, be '.' or '..', or start with '-'",
+    dataset: "a name must not contain '/' or a control character, or be '.' or '..'"
+  }.freeze
+
+  def self.unusable_name?(kind, name)
+    return true if %w[. ..].include?(name) || name.match?(%r{[/[:cntrl:]]})
+
+    case kind
+    when :code then name.start_with?('-') || name.include?(':') || CODE_NAME_RESERVED.include?(name)
+    when :file then name.start_with?('-')
+    else false
+    end
+  end
+
   UNUSABLE_NAME_MESSAGE_FOR_USER = "This problem's dataset has a file name the grader cannot use; ask the staff to fix it."
 
   def initialize(submission, dataset, testcases: nil, files: false, digest: BLOB_SHA256)
@@ -62,26 +85,27 @@ class EnvelopeBuilder
   # only the envelope's: the dataset download prepares every testcase) is
   # checked before anything is prepared; one unusable name stops the job.
   def check_names!
-    names_in_use.each do |what, name|
-      next unless UNUSABLE_NAME.call(name)
+    names_in_use.each do |kind, what, name|
+      next unless self.class.unusable_name?(kind, name)
 
       raise GraderError.new("Dataset ##{@dataset.id}: the #{what} #{name.inspect} cannot be used on the judge host " \
-                            "(a name must not contain '/', ':' or a control character, be '.' or '..', or start with '-')",
+                            "(#{NAME_RULES.fetch(kind)})",
                             submission_id: @sub.id, message_for_user: UNUSABLE_NAME_MESSAGE_FOR_USER)
     end
   end
 
+  # [kind, what, name] for each name
   def names_in_use
-    names = [['submission file name', source_filename]]
-    names << ['main file name', @dataset.main_filename] if @dataset.main_filename.present?
-    names << ['initializer file name', @dataset.initializer_filename] if @dataset.initializer_filename.present?
-    names << ['dataset name', @dataset.name] if @dataset.name.present? # the dsname_ link of JudgeBase#download_dataset
-    names += @dataset.testcases.pluck(:code_name).select(&:present?).map { |code| ['testcase code name', code] }
+    names = [[:file, 'submission file name', source_filename]]
+    names << [:file, 'main file name', @dataset.main_filename] if @dataset.main_filename.present?
+    names << [:file, 'initializer file name', @dataset.initializer_filename] if @dataset.initializer_filename.present?
+    names << [:dataset, 'dataset name', @dataset.name] if @dataset.name.present? # the dsname_ link of JudgeBase#download_dataset
+    names += @dataset.testcases.pluck(:code_name).select(&:present?).map { |code| [:code, 'testcase code name', code] }
     # each attachment as JudgeBase writes it: the checker by its filename,
     # the others by base + extension of the stored name
-    names << ['checker file name', @dataset.checker.filename.to_s] if @dataset.checker.attached?
+    names << [:file, 'checker file name', @dataset.checker.filename.to_s] if @dataset.checker.attached?
     { 'manager' => @dataset.managers, 'initializer' => @dataset.initializers, 'data file' => @dataset.data_files }.each do |what, files|
-      names += files.map { |file| ["#{what} file name", file.filename.base + file.filename.extension_with_delimiter] }
+      names += files.map { |file| [:file, "#{what} file name", file.filename.base + file.filename.extension_with_delimiter] }
     end
     names
   end

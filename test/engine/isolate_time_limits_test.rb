@@ -50,8 +50,7 @@ class IsolateTimeLimitsTest < ActiveSupport::TestCase
   end
 
   test 'python runs numpy on one thread whatever the core count of the host' do
-    judge = Evaluator.new('test-worker', 7)
-    opts = judge.builtin_isolate_options('python').split
+    opts = CafeJudge::LanguageProfile.for('python').isolate_options.split
     assert_includes opts, '--env=OPENBLAS_NUM_THREADS=1'
     assert_includes opts, '--env=OMP_NUM_THREADS=1'
   end

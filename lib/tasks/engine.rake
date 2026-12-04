@@ -226,7 +226,18 @@ namespace :engine do
     exit 1 if failed.positive? || config_problems.any?
   end
 
-  desc "Prepare this host's PostgreSQL datasets again (download, PostgreSQL check, initializer) on each one's next job, e.g. after the network gate changed. TYPE=postgres CONFIRM=1"
+  desc 'Read-only: count the testcase code names, dataset names and file names in this database that the judge host refuses (EnvelopeBuilder name rule), with the problem ids; exit 1 if any'
+  task namecheck: :environment do
+    found = NameScan.call
+    labels = { code: 'testcase code name(s)', dataset: 'dataset name(s)', file: 'file name(s)' }
+    NameScan::KINDS.each do |kind|
+      ids = found.fetch(kind)
+      puts "#{ids.size} problem(s) with a refused #{labels.fetch(kind)}#{": #{ids.join(', ')}" unless ids.empty?}"
+    end
+    exit(found.values.all?(&:empty?) ? 0 : 1)
+  end
+
+  desc "Prepare this host's PostgreSQL datasets again (download, PostgreSQL check, initializer) on each one's next job, e.g. after the network gate changed. Run it when no PostgreSQL submission is being judged on this host: the dataset is prepared again. TYPE=postgres CONFIRM=1"
   task reset_datasets: :environment do
     abort 'usage: bin/rails engine:reset_datasets TYPE=postgres [CONFIRM=1]   (only TYPE=postgres is known)' unless ENV['TYPE'] == 'postgres'
     worker_id = Rails.configuration.worker[:worker_id]

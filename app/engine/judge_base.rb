@@ -9,14 +9,6 @@
 require 'open3'
 
 module JudgeBase
-  # Time bounds, in seconds, of the dataset programs staff upload: the
-  # checker (per testcase) and the initializer (once per dataset per
-  # worker). A host overrides them in worker.yml under `limits:` (see
-  # worker.yml.SAMPLE); the grader reads them, and these same defaults, from
-  # CafeJudge::HostConfig.
-  CHECKER_TIMEOUT = 30
-  INITIALIZER_TIMEOUT = 120
-
   INPUT_FILENAME = 'input.txt'
   STDOUT_FILENAME = 'stdout.txt'
   StdErrFilename = 'stderr.txt'
@@ -44,10 +36,6 @@ module JudgeBase
     judge_log "#{self.class} created"
   end
 
-  # The values of each language (cgroups, built-in isolate options, compile
-  # CPU limit, stdin redirection) are CafeJudge::LanguageProfile's.
-  def isolate_need_cg_by_lang(language_name) = CafeJudge::LanguageProfile.for(language_name).need_cg
-
   # Extra isolate options for a language, applied to both the compile and the
   # run sandbox: the built-in ones (the profile's), then whatever this host adds
   # in worker.yml under `isolate_options: <language>:` (see worker.yml.SAMPLE).
@@ -59,18 +47,6 @@ module JudgeBase
   def isolate_options_by_lang(language_name)
     CafeJudge::LanguageProfile.for(language_name).isolate_options_with(LegacyHost.config)
   end
-
-  def host_isolate_options(language_name)
-    LegacyHost.config.isolate_options_for(language_name)
-  end
-
-  def builtin_isolate_options(language_name) = CafeJudge::LanguageProfile.for(language_name).isolate_options
-
-  # CPU seconds a compile may use (isolate -t counts every thread of every process)
-  def compile_time_limit_by_lang(language_name) = CafeJudge::LanguageProfile.for(language_name).compile_time_limit
-
-  # return true when we must redirect the input into stdin
-  def input_redirect_by_lang(language_name) = CafeJudge::LanguageProfile.for(language_name).input_redirect
 
   # download (via worker controller) files from the web server at url
   # and save to dest (which is a Pathname), raise exception on any error

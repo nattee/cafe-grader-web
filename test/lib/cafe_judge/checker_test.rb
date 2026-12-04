@@ -372,6 +372,15 @@ class CafeJudgeCheckerTest < ActiveSupport::TestCase
     assert_equal CafeJudge::CheckerResult.grader_error(comment: "ERROR IN CHECKER!!!\n-- stderr --\nbad\n-- status -- exit 3"), result
   end
 
+  test 'exit 127 in the box keeps the ERROR IN CHECKER verdict and adds the interpreter hint' do
+    result = sandboxed_checker('custom_testlib', script: "#!/bin/sh\nexit 127\n").check(@tc)
+    assert_equal :grader_error, result.result
+    assert_includes result.comment, "ERROR IN CHECKER!!!\n-- stderr --\n-- status -- exit 127\n"
+    assert_includes result.comment, 'engine:langcheck'
+    plain = sandboxed_checker('custom_testlib', script: "#!/bin/sh\nexit 3\n").check(@tc)
+    refute_includes plain.comment, 'engine:langcheck'
+  end
+
   test 'a checker killed by a signal is ERROR IN CHECKER with the signal' do
     result = sandboxed_checker('custom_testlib', script: "#!/bin/sh\nkill -SEGV $$\n").check(@tc)
     assert_equal "ERROR IN CHECKER!!!\n-- stderr --\n-- status -- signal 11", result.comment

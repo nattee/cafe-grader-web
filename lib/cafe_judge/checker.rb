@@ -308,7 +308,16 @@ module CafeJudge
         return CheckerResult.grader_error(comment: "(cafe-checker) sandbox failed: #{message}")
       end
 
-      process_result(evaluation_type, out, err, box_status(meta))
+      result = process_result(evaluation_type, out, err, box_status(meta))
+      # exit 126 or 127 in the box: the checker, or the interpreter its first
+      # line names, could not be started. The verdict is the usual
+      # ERROR IN CHECKER; the comment says where to look, as the
+      # initializer's does.
+      if result.result == :grader_error && [126, 127].include?(meta['exitcode'].to_i) && meta['exitcode']
+        result.comment += "\n(the checker or the interpreter its first line names is probably not visible in the box; " \
+                          'run bin/rails engine:langcheck and bin/rails engine:detect)'
+      end
+      result
     end
 
     def box_status(meta)

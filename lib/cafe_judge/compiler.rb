@@ -175,7 +175,8 @@ module CafeJudge
       File.write(compile_stderr_file, err)
 
       # the compiler ran as the box's user; let the host read what it made
-      @isolate.run("/usr/bin/chmod -R 0777 #{BoxPaths::BIN}", output: output)
+      # no meta file: isolate would otherwise write one in the current directory
+      @isolate.run("/usr/bin/chmod -R 0777 #{BoxPaths::BIN}", output: output, meta: nil)
       keep_files_and_directories(@workspace.compile_dir)
 
       [out, err, status, meta]
@@ -196,6 +197,8 @@ module CafeJudge
 
     # Options of the compile box: processes, PATH and the box's own /dev
     # (Isolate::PRIVATE_DEV), then the language's options and the host's.
+    # The order (language, then host) is the same as in
+    # LanguageProfile#isolate_options_with and Evaluator#run_isolate_args.
     def compile_isolate_args
       parts = [@envelope.language.isolate_options, @host.isolate_options_for(@envelope.language.name)]
       %w[-p -E PATH] + Isolate::PRIVATE_DEV + parts.reject { |part| part.nil? || part.match?(WHITESPACE_ONLY) }
