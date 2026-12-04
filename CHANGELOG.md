@@ -10,6 +10,8 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ## [Unreleased]
 
+## [4.9.1] — 2026-12-04
+
 ### Security
 
 - **Ruby 3.4.13** (rev 2367). The project moves from Ruby 3.4.4 to 3.4.13,
