@@ -116,7 +116,7 @@ class Compiler
     cmd_string = build_compile_command(isolate_source_file, isolate_bin_file)
 
     # prepare params for isolate
-    isolate_args = %w[-p -E PATH]
+    isolate_args = %w[-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp]
     isolate_args << isolate_options_by_lang(@sub.language.name)
     output = { "#{@isolate_bin_path}": @compile_path.cleanpath}
     input = {"#{@isolate_source_path}": @source_path.cleanpath, "/source_manager": @manager_path.cleanpath}
@@ -157,12 +157,19 @@ class Compiler
 
     # prepare source file
     prepare_submission_directory(@sub)
+    FileUtils.rm_rf(@compile_path.children) # empty before each compile
     prepare_files_for_compile
 
     out, err, status, meta = compile_in_sandbox(need_cg)
 
     ensure
       cleanup_isolate(need_cg)
+    end
+
+    # after the box: keep only regular files and directories
+    Dir.glob('**/*', File::FNM_DOTMATCH, base: @compile_path.to_s).each do |f|
+      st = File.lstat(@compile_path + f)
+      File.unlink(@compile_path + f) unless st.file? || st.directory?
     end
 
     # call language-specific checking of compilation
@@ -226,7 +233,9 @@ class Compiler
 
     # load files
     Dir.glob(@compile_path + '*').each do |fn|
-      files << ['compiled_files[]', File.open(fn)]
+      file = File.open(fn, File::RDONLY | File::NOFOLLOW | File::NONBLOCK) rescue next
+      next file.close unless file.stat.file?
+      files << ['compiled_files[]', file]
       judge_log "Bundling compiled files #{fn}"
     end
 

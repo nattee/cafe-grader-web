@@ -171,4 +171,18 @@ class EvaluatorCheckerFlowTest < ActiveSupport::TestCase
     SandboxNetwork.stub(:gate_proven?, ->(**) { flunk 'the gate must not be asked' }) { ev.execute(@sub, @tc) }
     assert_not_includes ev.seen_args.last.join(' '), '--share-net'
   end
+
+  test 'an output that is not a regular file is judged wrong' do
+    ev = evaluator_with_fake_sandbox(program_stdout: '')
+    ev.define_singleton_method(:run_isolate) do |prog, **_opts|
+      next ['', '', nil, {}] if prog.start_with?('/usr/bin/chmod')
+      FileUtils.rm_f(@output_file)
+      File.symlink(@ans_file, @output_file)
+      ['', "OK (0.010 sec real, 0.012 sec wall)\n", nil,
+       {'time' => 0.01, 'time-wall' => 0.012, 'max-rss' => 1234, 'exitcode' => 0}]
+    end
+    ev.execute(@sub, @tc)
+
+    assert_equal 'wrong', evaluation.result
+  end
 end

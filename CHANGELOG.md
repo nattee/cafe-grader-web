@@ -135,6 +135,18 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
   and uuids on the server, and an attempted login containing `&` or `<` is no
   longer shown double-escaped on the Failed attempts tab.
 
+### Security
+
+- **Sandbox hardening for compile and run** (rev 2362). Every compile box and
+  run box now gets its own empty `/dev/shm` and a minimal `/dev`, and the
+  Haskell and Digital boxes no longer bind the host's `/tmp` (they use the
+  box's own). A program's output is compared only when it is a regular file;
+  anything else is a wrong answer. The compile directory is emptied before
+  each compile, and only regular files are kept and uploaded as compiled
+  files. Operators: restart the graders after deploying; `bin/rails
+  engine:langcheck` should pass as before. On a host that grades Digital
+  submissions, grade one after the deploy.
+
 ## [4.8.0] — 2026-11-24
 
 **Upgrade notes.** Run `bin/rails db:migrate`. Two migrations add three

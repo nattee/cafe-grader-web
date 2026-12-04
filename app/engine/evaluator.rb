@@ -90,7 +90,7 @@ class Evaluator
   # network: the dataset allows network access (and the gate was proven by the
   # caller); some languages (postgres) already carry --share-net.
   def run_isolate_args(language_name, network: false)
-    isolate_args = %w[-E PATH]
+    isolate_args = %w[-E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp]
     options = isolate_options_by_lang(language_name)
     isolate_args << options
     isolate_args << '--share-net' if network && !options.split.include?('--share-net')
