@@ -226,6 +226,22 @@ namespace :engine do
     exit 1 if failed.positive? || config_problems.any?
   end
 
+  desc "Prepare this host's PostgreSQL datasets again (download, PostgreSQL check, initializer) on each one's next job, e.g. after the network gate changed. TYPE=postgres CONFIRM=1"
+  task reset_datasets: :environment do
+    abort 'usage: bin/rails engine:reset_datasets TYPE=postgres [CONFIRM=1]   (only TYPE=postgres is known)' unless ENV['TYPE'] == 'postgres'
+    worker_id = Rails.configuration.worker[:worker_id]
+    rows = WorkerDataset.postgres_of_worker(worker_id)
+    count = rows.count
+    unless ENV['CONFIRM'] == '1'
+      puts "#{count} PostgreSQL dataset(s) are prepared on worker #{worker_id}; nothing changed — " \
+           'run with CONFIRM=1 to have each prepared again on its next job'
+      exit(count.zero? ? 0 : 1)
+    end
+    deleted = rows.delete_all
+    puts "reset #{deleted} PostgreSQL dataset(s) on worker #{worker_id}: the next job of each prepares it again " \
+         '(download, PostgreSQL check, initializer). Rejudge the submissions that got a grader error or wrong answers meanwhile.'
+  end
+
   desc 'Write the firewall rule that limits sandboxed programs to worker.yml `sandbox_network: allow:`. CHECK=1 tests the installed rule [BOX=99, a box no running grader uses]'
   task netgate: :environment do
     if ENV['CHECK'] == '1'
@@ -246,11 +262,15 @@ namespace :engine do
       puts "added #{CafeJudge::SandboxNetwork::POSTGRES_ENDPOINT.join(':')} for PostgreSQL datasets (sandbox_network: postgres: true): " \
            'their dataset initializers and submissions connect there'
     else
-      puts 'PostgreSQL datasets will not run on this host once the rule is installed: their dataset initializer stops ' \
-           "with the grader error \"#{CafeJudge::InitializerRun::POSTGRES_MESSAGE}\" " \
-           "(students see \"#{CafeJudge::InitializerRun::POSTGRES_MESSAGE_FOR_USER}\"). " \
-           'Set `sandbox_network: postgres: true` in worker.yml if this host grades them.'
+      puts 'PostgreSQL datasets will not run on this host once the rule is installed: a dataset that this host prepares ' \
+           "then stops with the grader error \"#{CafeJudge::InitializerRun::POSTGRES_MESSAGE}\" " \
+           "(students see \"#{CafeJudge::InitializerRun::POSTGRES_MESSAGE_FOR_USER}\"), and one it prepared before " \
+           'gives wrong answers. Set `sandbox_network: postgres: true` in worker.yml if this host grades them.'
     end
+    puts 'That check runs only when a worker first prepares a dataset. On a host that grades PostgreSQL datasets, set ' \
+         '`postgres: true` BEFORE installing the rule; otherwise, once it is set and the rule reinstalled, run ' \
+         '`bin/rails engine:reset_datasets TYPE=postgres CONFIRM=1` so they are prepared again, and rejudge the ' \
+         'submissions that got the grader error or wrong answers meanwhile.'
     puts "wrote #{rule} and #{unit}", '', File.read(rule), 'Install it (needs root, run by a person):'
     puts <<~CMDS
       sudo install -m 644 #{rule} /etc/cafe-sandbox.nft

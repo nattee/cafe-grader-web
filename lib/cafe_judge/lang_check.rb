@@ -290,6 +290,8 @@ module CafeJudge
                                        box_id: @box_id, log: @log, isolate: @isolate ? @isolate.call : new_isolate)
       begin
         initializer.run
+      rescue InitializerRun::NotStarted
+        nil # the interpreter verdict below names it, from the output
       rescue Error => e
         return Result.new(language: name, verdict: :fail, phase: :run, options: options, detail: Text.cut(e.message, 300))
       end

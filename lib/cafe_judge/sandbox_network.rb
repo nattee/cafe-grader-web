@@ -239,23 +239,48 @@ module CafeJudge
 
     CONNECT_WALL = 5 # seconds of wall clock the connection test may take in its box
 
+    HOST_CONNECT_TIMEOUT = 2 # seconds the grader's own connection test may take
+
     # Whether a program in a sandbox that shares the host network (as a
     # PostgreSQL dataset's initializer does) can open a TCP connection to
     # address:port: bash in a fresh box opens /dev/tcp/<address>/<port>, the
-    # self-test's technique, with a 5-second wall limit. True only when bash
-    # connected; a refusal, a timeout, or a box that could not run says false.
-    # The box is set up and cleaned here. address must be an IPv4 address and
-    # port 1-65535 (ArgumentError otherwise).
-    def box_can_connect?(box_id:, host:, address:, port:)
+    # self-test's technique, with a 5-second wall limit. The box is set up
+    # and cleaned here. address must be an IPv4 address and port 1-65535
+    # (ArgumentError otherwise). Returns
+    #   :connected      bash connected
+    #   :not_connected  bash ran and did not connect (isolate: exit status 1,
+    #                   or the wall limit): refused, dropped or unreachable
+    #   :box_error      the box could not be set up, or did not run bash
+    def connect_from_box(box_id:, host:, address:, port:)
       ip = ipv4_text(address)
       raise ArgumentError, "port #{port.inspect} is not 1-65535" unless port.is_a?(Integer) && (1..65535).cover?(port)
 
-      in_fresh_box(box_id, host, false) do |isolate|
+      in_fresh_box(box_id, host, :box_error) do |isolate|
         cmd = [isolate, '--run', '-b', box_id.to_s, '--share-net', '-w', CONNECT_WALL.to_s, '-E', 'LC_ALL=C', '--',
                '/bin/bash', '-c', "exec 3<>/dev/tcp/#{ip}/#{port}"]
-        _out, _err, status, timed_out = bounded_runner.run_bounded(cmd, timeout: PROBE_BOUND)
-        !timed_out && status.success?
+        _out, err, status, timed_out = bounded_runner.run_bounded(cmd, timeout: PROBE_BOUND)
+        next :box_error if timed_out
+        next :connected if status.success?
+
+        ran = status.exitstatus == 1 && err.match?(/^(Exited with error status 1|Time limit exceeded \(wall clock\))$/)
+        ran ? :not_connected : :box_error
       end
+    end
+
+    # connect_from_box(...) == :connected
+    def box_can_connect?(box_id:, host:, address:, port:)
+      connect_from_box(box_id: box_id, host: host, address: address, port: port) == :connected
+    end
+
+    # Whether the grader itself, outside any sandbox, can open a TCP
+    # connection to address:port within HOST_CONNECT_TIMEOUT seconds. Told
+    # apart from connect_from_box, it says whether a refusal came from the
+    # gate or from an address nothing listens on.
+    def host_can_connect?(address:, port:, timeout: HOST_CONNECT_TIMEOUT)
+      Socket.tcp(ipv4_text(address), port, connect_timeout: timeout).close
+      true
+    rescue SystemCallError, SocketError, IOError
+      false
     end
 
     # address as dotted IPv4 text, or ArgumentError
@@ -276,8 +301,9 @@ module CafeJudge
     end
 
     # Yields the host's isolate path between `--init` and `--cleanup` of the
-    # box and returns what the block returns; failed when the box cannot be
-    # set up (then nothing is cleaned) or a system call fails.
+    # box and returns what the block returns (a `next value` in the block is
+    # that value); failed when the box cannot be set up (then nothing is
+    # cleaned) or a system call fails.
     def in_fresh_box(box_id, host, failed)
       isolate = host.isolate_path.to_s
       _o, _e, init, timed_out = bounded_runner.run_bounded([isolate, '--init', '-b', box_id.to_s], timeout: PROBE_BOUND)

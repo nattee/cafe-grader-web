@@ -68,9 +68,10 @@ shared:
   # the java line these may also be extended by hand (another mount,
   # `--env=NAME=value`): detect only ever adds a mount it lacks, and a mount
   # that no longer exists is removed by hand. The initializer's /etc holds
-  # only `hosts` (localhost) and `nsswitch.conf`, so nothing can be mounted
-  # under /etc there. `engine:langcheck` runs a Ruby and a Python checker
-  # and a Ruby initializer in their boxes (checker:ruby, checker:python,
+  # only `hosts` (localhost), `nsswitch.conf` and the host's
+  # /etc/alternatives, so nothing else can be mounted under /etc there.
+  # `engine:langcheck` runs a Ruby and a Python checker and a Ruby
+  # initializer in their boxes (checker:ruby, checker:python,
   # initializer:ruby).
   # isolate_options:
   #   java: "-d /etc/java-21-openjdk"
@@ -94,7 +95,11 @@ shared:
   #     - 192.0.2.10:443
   #   # let PostgreSQL datasets (their initializers and submissions) reach this
   #   # host's local PostgreSQL (127.0.0.1:5432) once the rule is installed;
-  #   # without it their initializer stops with a grader error that says so
+  #   # without it a dataset this host prepares stops with a grader error
+  #   # that says so, and one it prepared before gives wrong answers. Set it
+  #   # BEFORE installing the rule, or afterwards run `bin/rails
+  #   # engine:reset_datasets TYPE=postgres CONFIRM=1` and rejudge the
+  #   # submissions graded meanwhile.
   #   postgres: true
 
 development:

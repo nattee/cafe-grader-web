@@ -122,7 +122,10 @@ data-collection problems, surface it via the enum first.
   testcase too ("sandbox failed: ..."). A dataset initializer runs in a
   sandbox too (see `doc/Checker-and-Auxiliary-Files.md`, "Where the
   initializer runs") and gets 120 s (`initializer_timeout`); past it, or
-  when the sandbox cannot run it, the submission gets a grading error and
-  the next job on that worker runs the initializer again. A PostgreSQL
-  dataset's initializer first checks that a sandbox can reach PostgreSQL
-  (127.0.0.1:5432); when it cannot, the grading error says so.
+  when the sandbox cannot run or start it (exit 126/127), the submission
+  gets a grading error and the next job on that worker runs the initializer
+  again. When a worker first prepares a PostgreSQL dataset it checks that a
+  sandbox can reach PostgreSQL (127.0.0.1:5432), whatever
+  `checker_sandbox` says; when it cannot, the grading error says why. A
+  dataset prepared before a network gate was installed is not checked
+  again: `bin/rails engine:reset_datasets TYPE=postgres CONFIRM=1`.

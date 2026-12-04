@@ -787,13 +787,15 @@ checker item above.
   uses one of the three without a `require` (2026-12-03); a server's other
   checkers are not known. Decide whether the checker box gets the same
   option. Small.
-- **The PostgreSQL pre-check runs only when a worker initializes the
+- **The PostgreSQL pre-check runs only when a worker prepares the
   dataset.** A dataset already ready on a worker when the network gate is
-  installed without `postgres: true` is not initialized again, and its
+  installed without `postgres: true` is not prepared again, and its
   submissions' runs cannot reach PostgreSQL either: wrong answers, not the
-  grader error. Check in the evaluate job of a `postgres` submission too (as
-  the network datasets' gate is), or mark the worker's PostgreSQL datasets
-  for initialization when the gate changes. Small.
+  grader error. Today the operator runs `bin/rails engine:reset_datasets
+  TYPE=postgres CONFIRM=1` and rejudges (rev 2386; `engine:netgate`, the
+  sample file and the CHANGELOG say so). Check in the evaluate job of a
+  `postgres` submission too (as the network datasets' gate is), so that no
+  step is needed. Small.
 - **Which datasets are PostgreSQL datasets** is read from the evaluation type
   `postgres` or a `postgresql_config.yml` among the initializer files; most
   PostgreSQL datasets are graded with `default`. A dataset field would say it

@@ -58,7 +58,7 @@ class Dataset < ApplicationRecord
   #   raw_sum     literal Σ of testcase scores. Pair with evaluation_type :custom_testlib_raw.
   enum :score_type,      { sum: 0,
                            group_min: 1,
-                           raw_sum: 2,
+                           raw_sum: 2
                          }, prefix: :st
 
   has_one_attached :checker
@@ -196,6 +196,18 @@ class Dataset < ApplicationRecord
   # which matched nothing, so callers silently invalidated nothing.)
   def invalidate_worker
     WorkerDataset.where(dataset_id: id).delete_all
+  end
+
+  # The datasets whose initializer sets up PostgreSQL, by the rule of
+  # CafeJudge::InitializerRun#postgres?: evaluation type postgres, or a
+  # postgresql_config.yml among the initializer files. (Dataset.postgres is
+  # the enum's scope, evaluation type only.)
+  def self.with_postgres
+    with_config = ActiveStorage::Attachment.joins(:blob)
+                                           .where(record_type: name, name: 'initializers',
+                                                  active_storage_blobs: { filename: CafeJudge::InitializerRun::POSTGRES_CONFIG })
+                                           .select(:record_id)
+    where(evaluation_type: :postgres).or(where(id: with_config))
   end
 
   # set main_filename if null and should be set

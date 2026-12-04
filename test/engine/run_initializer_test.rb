@@ -115,7 +115,7 @@ class RunInitializerTest < ActiveSupport::TestCase
     write_initializer("#!/bin/sh\necho ran\n")
     File.write(@ds_dir + 'initializers/postgresql_config.yml', "database_name: db\n")
     box = InitializerBoxOnHost.new
-    CafeJudge::SandboxNetwork.stub(:box_can_connect?, false) do
+    without_postgres_reach do
       CafeJudge::Isolate.stub(:new, box) do
         raised = assert_raises(GraderError) { @judge.run_initializer(@dataset) }
         assert_equal CafeJudge::InitializerRun::POSTGRES_MESSAGE, raised.message
@@ -124,6 +124,23 @@ class RunInitializerTest < ActiveSupport::TestCase
       end
     end
     assert_empty box.calls
+  end
+
+  # a sandbox does not reach PostgreSQL and the grader does: the gate refuses
+  def without_postgres_reach(&block)
+    CafeJudge::SandboxNetwork.stub(:connect_from_box, :not_connected) do
+      CafeJudge::SandboxNetwork.stub(:host_can_connect?, true, &block)
+    end
+  end
+
+  test 'checker_sandbox: false: a PostgreSQL dataset is still checked, and the initializer does not run on the host' do
+    @conf[:checker_sandbox] = false
+    write_initializer("#!/bin/sh\ntouch \"$3/was-here\"\n")
+    File.write(@ds_dir + 'initializers/postgresql_config.yml', "database_name: db\n")
+    without_postgres_reach do
+      assert_equal CafeJudge::InitializerRun::POSTGRES_MESSAGE, assert_raises(GraderError) { @judge.run_initializer(@dataset) }.message
+    end
+    assert_not (@ds_dir + 'init_workspace/was-here').exist?
   end
 
   test 'an initializer past its bound raises a GraderError for the submission (checker_sandbox: false, on the host)' do

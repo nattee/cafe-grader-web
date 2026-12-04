@@ -32,14 +32,23 @@ module CafeJudge
   #                but /etc/alternatives
   # Network: a PostgreSQL dataset's initializer (#postgres?) shares the
   # host's network (--share-net), the connection it needs, which on a host
-  # with the network gate installed reaches only what the gate accepts; it
-  # is checked first (PostgreSQL pre-check). Any other initializer has no
+  # with the network gate installed reaches only what the gate accepts; a
+  # sandbox's reach is checked first (PostgreSQL pre-check), which runs only
+  # when a worker prepares the dataset. Any other initializer has no
   # network. Its stdout and stderr come back through isolate's (cut at
-  # Checker::READ_LIMIT) and go to the log. Its exit status is not judged,
-  # as before: only a timeout, or a sandbox that could not run it, stops
-  # the job. A host with `checker_sandbox: false` runs it on the host, as
-  # before (the one switch for checkers and initializers).
+  # Checker::READ_LIMIT) and go to the log. What stops the job: a timeout, a
+  # sandbox that could not run it (isolate's XX, no meta), or one that could
+  # not start it (exit 126 or 127, NOT_STARTED: the program or its
+  # interpreter not visible in the box). Any other exit status is not
+  # judged, as before; a non-zero one or a signal is logged as a warning. A
+  # host with `checker_sandbox: false` runs it on the host, as before (the
+  # one switch for checkers and initializers); the PostgreSQL pre-check runs
+  # either way.
   class InitializerRun
+    # The box could not start the program (NOT_STARTED); LangCheck tells it
+    # apart to name the interpreter.
+    class NotStarted < Error; end
+
     BOX_PROBLEM = Pathname.new('/cj/problem')
     BOX_INIT = Pathname.new('/cj/init')
     BOX_WORK = Pathname.new('/cj/work')
@@ -56,17 +65,32 @@ module CafeJudge
     # uploaded initializer made from it, uses Pathname without requiring it.
     RUBY_OPTIONS = '--env=RUBYOPT=-rpathname'
 
-    POSTGRES_MESSAGE = "This judge host's sandbox cannot reach PostgreSQL (#{SandboxNetwork::POSTGRES_ENDPOINT.join(':')}): " \
+    POSTGRES_ADDRESS = SandboxNetwork::POSTGRES_ENDPOINT.join(':')
+    # The PostgreSQL pre-check's three findings, for the staff; the student
+    # sees POSTGRES_MESSAGE_FOR_USER for each. The grader reaches the address
+    # and a sandbox does not: the gate refuses it.
+    POSTGRES_MESSAGE = "This judge host's sandbox cannot reach PostgreSQL (#{POSTGRES_ADDRESS}): " \
                        'set `sandbox_network: postgres: true` in worker.yml and reinstall the firewall rule (bin/rails engine:netgate)'
+    # Neither reaches it.
+    POSTGRES_DOWN_MESSAGE = "Nothing accepts connections at PostgreSQL's address on this judge host (#{POSTGRES_ADDRESS}), " \
+                            'from a sandbox or from the grader: start PostgreSQL there, or make it listen on that address'
+    # The check's own sandbox did not run.
+    POSTGRES_BOX_MESSAGE = 'The PostgreSQL check could not run a sandbox on this judge host (isolate failed or timed out, ' \
+                           'or the box has no bash): run bin/rails engine:langcheck'
     POSTGRES_MESSAGE_FOR_USER = 'The grader is not set up for database problems. Please tell the staff.'
     SANDBOX_MESSAGE_FOR_USER = "The grader could not prepare this problem's dataset. Please tell the staff."
+    # isolate's exit codes of a program it could not start (execve failed:
+    # no such file or interpreter in the box, or not executable), and those
+    # of `env` and the shells for the same.
+    NOT_STARTED = [126, 127].freeze
 
     attr_reader :envelope, :host, :workspace, :box_id, :output
 
     # log: nil or a callable ->(message, severity = Logger::INFO).
     # isolate: the box to use (a test's fake, or LangCheck's own); by default
     # a CafeJudge::Isolate on box_id with the host's isolate.
-    # network: what the PostgreSQL pre-check asks (box_can_connect?).
+    # network: what the PostgreSQL pre-check asks (connect_from_box,
+    # host_can_connect?; SandboxNetwork's).
     def initialize(envelope:, host:, workspace:, box_id:, log: nil, isolate: nil, network: SandboxNetwork)
       @envelope = envelope
       @host = host
@@ -80,16 +104,13 @@ module CafeJudge
 
     # Runs the initializer once. Raises CafeJudge::Error (failure_class
     # :initializer_failed) when it times out, when the sandbox could not run
-    # it, or, for a PostgreSQL dataset, when a sandbox cannot reach
-    # PostgreSQL (checked before it runs). Afterwards #output is its
-    # [stdout, stderr].
+    # or start it, or, for a PostgreSQL dataset, when a sandbox cannot reach
+    # PostgreSQL. That pre-check runs before the initializer, also under
+    # `checker_sandbox: false`: it is the submissions' run boxes that must
+    # reach PostgreSQL. Afterwards #output is its [stdout, stderr].
     def run
-      if @host.checker_sandbox?
-        postgres_precheck if postgres?
-        run_in_box
-      else
-        run_on_host
-      end
+      postgres_precheck if postgres?
+      @host.checker_sandbox? ? run_in_box : run_on_host
       nil
     end
 
@@ -104,8 +125,10 @@ module CafeJudge
       !config.nil? && File.basename(config.to_s) == POSTGRES_CONFIG && File.file?(config)
     end
 
-    # The argv, in-box paths (in_box: true) or host paths.
+    # The argv, in-box paths (in_box: true) or host paths. A path the
+    # workspace does not give is a CafeJudge::Error naming it.
     def command(in_box:)
+      require_paths(in_box)
       map = in_box ? method(:box_path) : ->(path, _dir, _box) { path.to_s }
       files = @envelope.dataset.testcases.to_h do |tc|
         paths = @workspace.testcases.fetch(tc.id)
@@ -133,13 +156,32 @@ module CafeJudge
 
     # A sandbox with the host network must reach PostgreSQL, or the
     # initializer cannot load the tables and every testcase would be wrong.
+    # When it cannot, the grader's own connection tells a refusing gate from
+    # an address nothing listens on.
     def postgres_precheck
       address, port = SandboxNetwork::POSTGRES_ENDPOINT
-      return if @network.box_can_connect?(box_id: @box_id, host: @host, address: address, port: port)
+      found = @network.connect_from_box(box_id: @box_id, host: @host, address: address, port: port)
+      return if found == :connected
 
-      log "#{tag} PostgreSQL pre-check: a sandbox sharing the host network could not connect to #{address}:#{port} " \
-          '(a firewall rule without `postgres: true`, or no PostgreSQL listening there)', Logger::ERROR
-      raise Error.new(POSTGRES_MESSAGE, message_for_user: POSTGRES_MESSAGE_FOR_USER, failure_class: :initializer_failed)
+      message = if found == :box_error
+        POSTGRES_BOX_MESSAGE
+      elsif @network.host_can_connect?(address: address, port: port)
+        POSTGRES_MESSAGE
+      else
+        POSTGRES_DOWN_MESSAGE
+      end
+      log "#{tag} PostgreSQL pre-check (box #{@box_id}): #{message}", Logger::ERROR
+      raise Error.new(message, message_for_user: POSTGRES_MESSAGE_FOR_USER, failure_class: :initializer_failed)
+    end
+
+    def require_paths(in_box)
+      needed = { 'init_file' => @workspace.init_file, 'init_config_file' => @workspace.init_config_file }
+      needed.merge!(in_box ? { 'problem_dir' => @workspace.problem_dir, 'init_dir' => @workspace.init_dir } : { 'init_work_dir' => @workspace.init_work_dir })
+      missing = needed.select { |_, path| path.nil? || path.to_s.empty? }.keys
+      return if missing.empty?
+
+      raise Error.new("dataset initializer of dataset ##{@envelope.dataset.id} cannot run: the workspace gives no #{missing.join(', ')}",
+                      message_for_user: SANDBOX_MESSAGE_FOR_USER, failure_class: :initializer_failed)
     end
 
     def run_in_box
@@ -163,9 +205,12 @@ module CafeJudge
         @isolate.cleanup(false)
       end
       meta ||= {}
-      finished(describe(meta, timed_out), out.to_s, err.to_s)
+      not_started = meta['status'] == 'RE' && NOT_STARTED.include?(meta['exitcode'])
+      judged = timed_out || not_started || %w[TO XX].include?(meta['status']) || meta.empty?
+      finished(describe(meta, timed_out), out.to_s, err.to_s, judged: judged, failed: %w[RE SG].include?(meta['status']))
       raise timeout_error if timed_out || meta['status'] == 'TO'
       raise sandbox_error(meta, err.to_s) if meta['status'] == 'XX' || meta.empty?
+      raise not_started_error(meta, err.to_s) if not_started
     end
 
     # As before the sandbox: the argv with host paths, bounded by BoundedRun.
@@ -175,13 +220,19 @@ module CafeJudge
       log "#{tag} init file = #{@workspace.init_file}"
       log "#{tag} init command = #{cmd.join ' '}"
       out, err, status, timed_out = BoundedRun.call(cmd, timeout: timeout)
-      finished("#{status}#{' (timed out)' if timed_out}", out.to_s, err.to_s)
+      finished("#{status}#{' (timed out)' if timed_out}", out.to_s, err.to_s,
+               judged: timed_out, failed: !status.nil? && !status.success?)
       raise timeout_error if timed_out
     end
 
-    def finished(status, out, err)
+    # Logs the end of the run with its output; one that exited non-zero or
+    # by a signal (failed) and is not judged here (judged: false) is a
+    # warning, its status not judged, as before.
+    def finished(status, out, err, judged:, failed:)
       @output = [out, err]
-      log "#{tag} init finished: #{status}\n-- stdout --\n#{out}-- stderr --\n#{err}"
+      warn = failed && !judged
+      log "#{tag} init finished: #{status}#{' (exit status not judged)' if warn}\n-- stdout --\n#{out}-- stderr --\n#{err}",
+          warn ? Logger::WARN : Logger::INFO
     end
 
     # the dataset is not marked ready; the next job on this worker runs the
@@ -191,10 +242,22 @@ module CafeJudge
     end
 
     def sandbox_error(meta, err)
-      message = meta['message'] || err.lines.map(&:strip).reject(&:empty?).first || 'isolate wrote no meta file'
+      message = meta['message'] || first_line(err) || 'isolate wrote no meta file'
       Error.new("dataset initializer could not run in the sandbox: #{message}",
                 message_for_user: SANDBOX_MESSAGE_FOR_USER, failure_class: :initializer_failed)
     end
+
+    # exit 126 or 127 at the top: the program, or the interpreter its first
+    # line names, could not be started in the box
+    def not_started_error(meta, err)
+      said = first_line(err)
+      NotStarted.new("dataset initializer could not run in the sandbox: exit #{meta['exitcode']}#{" (#{said})" if said} — " \
+                'the program or the interpreter its first line names is probably not visible in the box; ' \
+                'run bin/rails engine:langcheck (row initializer:ruby) and bin/rails engine:detect',
+                message_for_user: SANDBOX_MESSAGE_FOR_USER, failure_class: :initializer_failed)
+    end
+
+    def first_line(text) = text.lines.map(&:strip).reject(&:empty?).first
 
     def describe(meta, timed_out)
       return "killed after #{@host.initializer_timeout + 10} s" if timed_out
@@ -208,7 +271,8 @@ module CafeJudge
     def box_path(path, host_dir, box_dir)
       relative = Pathname.new(path.to_s).cleanpath.relative_path_from(Pathname.new(host_dir.to_s).cleanpath)
       if relative.each_filename.first == '..'
-        raise ArgumentError, "#{path} is not inside #{host_dir}, which the initializer box mounts"
+        raise Error.new("dataset initializer of dataset ##{@envelope.dataset.id} cannot run: #{path} is not inside #{host_dir}, " \
+                        'which the initializer box mounts', message_for_user: SANDBOX_MESSAGE_FOR_USER, failure_class: :initializer_failed)
       end
 
       (box_dir + relative).to_s
