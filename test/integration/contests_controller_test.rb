@@ -369,12 +369,20 @@ class ContestsControllerTest < ActionDispatch::IntegrationTest
     ContestProblem.create!(contest: contests(:contest_a), problem: problems(:prob_viva), number: 3, enabled: true)
   end
 
+  # 30 minutes ago: inside contest_a's window whether it is still running
+  # (fixture: started 1 h ago) or ended by end_contest_a (3 h ago .. 1 min ago).
   def open_viva_in_contest_a(answered: true)
     Submission.create!(user: users(:james), problem: problems(:prob_viva), language: viva_language,
-                       status: :submitted, submitted_at: Time.zone.now).tap do |sub|
+                       status: :submitted, submitted_at: 30.minutes.ago).tap do |sub|
       sub.viva_turns.create!(role: :assistant, status: :ok, content: 'hello')
       sub.viva_turns.create!(role: :student, status: :ok, content: 'answer') if answered
     end
+  end
+
+  # The fixture contest_a is running; the button's after-the-bell behaviour
+  # needs it over (the running-contest guard, design 2026-12-04).
+  def end_contest_a
+    contests(:contest_a).update_columns(start: 3.hours.ago, stop: 1.minute.ago)
   end
 
   def finish_open_vivas_audit_rows
@@ -389,16 +397,71 @@ class ContestsControllerTest < ActionDispatch::IntegrationTest
 
     add_viva_to_contest_a
     open_viva_in_contest_a
+    end_contest_a
     get contest_path(contests(:contest_a))
     assert_response :success
     assert_match(/Finish open vivas/, response.body)
     assert_match(/Finish 1 open viva session\?/, response.body)
+    assert_no_match(/is still running/, response.body)
+  end
+
+  test "while the contest runs the Finish dialog asks for the contest name" do
+    add_viva_to_contest_a
+    open_viva_in_contest_a
+    sign_in_as("admin", "admin")
+    get contest_path(contests(:contest_a))
+    assert_response :success
+    assert_match(/Contest contest_a is still running/, response.body)
+    assert_match(/&quot;confirm_text&quot;:&quot;contest_a&quot;/, response.body)
+    assert_match(/2 students are still in their exam time/, response.body, "james and jack; the disabled row and the editors do not count")
+    assert_match(/This would finish 1 open viva session\./, response.body, "the button's count badge is hidden behind the dialog")
+  end
+
+  test "the running dialog says so when no enabled student is inside their own time" do
+    add_viva_to_contest_a
+    open_viva_in_contest_a
+    end_contest_a
+    contests_users(:disabled_in_contest_a).update!(extra_time_second: 1200)   # keeps the window open
+    sign_in_as("admin", "admin")
+    get contest_path(contests(:contest_a))
+    assert_response :success
+    assert_match(/is still running/, response.body)
+    assert_match(/No enabled student is inside their own exam time/, response.body)
+    assert_no_match(/0 students are still/, response.body)
+  end
+
+  test "finish_open_vivas refuses a running contest without the typed name and changes nothing" do
+    add_viva_to_contest_a
+    session = open_viva_in_contest_a(answered: true)
+    sign_in_as("admin", "admin")
+    [{}, {confirm_text: ""}, {confirm_text: "Contest_A"}].each do |params|
+      assert_no_difference -> { AuditLog.count } do
+        assert_no_enqueued_jobs(only: Llm::VivaGradeAssistJob) do
+          post finish_open_vivas_contest_path(contests(:contest_a)), params: params, as: :turbo_stream
+        end
+      end
+      assert_response :success
+      assert_match(/still running, so nothing was finished/, response.body)
+      assert_predicate session.reload, :submitted?
+    end
+  end
+
+  test "finish_open_vivas runs on a running contest with the typed name and audits it" do
+    add_viva_to_contest_a
+    session = open_viva_in_contest_a(answered: true)
+    sign_in_as("admin", "admin")
+    post finish_open_vivas_contest_path(contests(:contest_a)), params: {confirm_text: " contest_a "}, as: :turbo_stream
+    assert_response :success
+    assert_match(/Sent 1 session to grading/, response.body)
+    assert_predicate session.reload, :evaluating?
+    assert_equal [nil, true], finish_open_vivas_audit_rows.last.object_changes['while_running']
   end
 
   test "finish_open_vivas grades answered sessions, archives greeting-only ones, toasts and audits the counts" do
     add_viva_to_contest_a
     answered = open_viva_in_contest_a(answered: true)
     peek     = open_viva_in_contest_a(answered: false)
+    end_contest_a
     sign_in_as("admin", "admin")
     assert_difference -> { finish_open_vivas_audit_rows.count }, 1 do
       assert_enqueued_with(job: Llm::VivaGradeAssistJob) do
@@ -414,10 +477,12 @@ class ContestsControllerTest < ActionDispatch::IntegrationTest
     assert_equal [nil, 1], log.object_changes['graded_count']
     assert_equal [nil, 1], log.object_changes['archived_count']
     assert_equal [nil, 0], log.object_changes['skipped_count']
+    assert_nil log.object_changes['while_running']
   end
 
   test "finish_open_vivas with nothing open toasts and writes no audit row" do
     add_viva_to_contest_a
+    end_contest_a
     sign_in_as("admin", "admin")
     assert_no_difference -> { AuditLog.count } do
       post finish_open_vivas_contest_path(contests(:contest_a)), as: :turbo_stream
@@ -428,9 +493,11 @@ class ContestsControllerTest < ActionDispatch::IntegrationTest
 
   test "contest editor (mary) can finish open vivas of their own contest" do
     add_viva_to_contest_a
+    end_contest_a
     sign_in_as("mary", "mary")
     post finish_open_vivas_contest_path(contests(:contest_a)), as: :turbo_stream
     assert_response :success
+    assert_match(/No open viva sessions\./, response.body, "must reach the finish itself, not the running-contest refusal")
   end
 
   test "contest editor (mary) cannot finish open vivas of a contest they don't manage" do

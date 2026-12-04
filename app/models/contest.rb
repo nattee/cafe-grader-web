@@ -30,8 +30,39 @@ class Contest < ApplicationRecord
   # Disabled rows count toward the longest extra time on purpose (enabled flags
   # are ignored here, spec Part 1).
   def outside_login_block_ends_at
+    window_ends_at
+  end
+
+  # The span in which some student may still be sitting this contest: start
+  # minus the longest start offset to stop plus the longest extra time, over
+  # the student rows (role user). Disabled rows count, as for the
+  # outside-login block: when in doubt the contest is still running.
+  # nil without a start / a stop.
+  def window_starts_at
+    return nil if start.nil?
+    start - (contests_users.user.maximum(:start_offset_second) || 0).seconds
+  end
+
+  def window_ends_at
     return nil if stop.nil?
     stop + (contests_users.user.maximum(:extra_time_second) || 0).seconds
+  end
+
+  # True while #window_starts_at..#window_ends_at holds now; "Finish open
+  # vivas" then asks for the contest name (design 2026-12-04-phone-exam-ops).
+  def running_for_anyone?(now = Time.zone.now)
+    from, to = window_starts_at, window_ends_at
+    return false if from.nil? || to.nil?
+    from <= now && now <= to
+  end
+
+  # Enabled students whose own window (start - their offset .. stop + their
+  # extra time) holds now. Counted in Ruby, not with MySQL interval
+  # arithmetic (the ADDTIME bug, test/models/contest_user_window_test.rb).
+  def students_in_their_window(now = Time.zone.now)
+    return 0 if start.nil? || stop.nil?
+    contests_users.user.where(enabled: true).pluck(:start_offset_second, :extra_time_second)
+                  .count { |offset, extra| start - offset.to_i.seconds <= now && now <= stop + extra.to_i.seconds }
   end
 
   # new_users are active record relation

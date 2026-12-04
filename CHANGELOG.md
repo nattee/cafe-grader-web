@@ -51,6 +51,16 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ### Changed
 
+- **"Finish open vivas" asks for the contest name while the contest is still
+  running** (rev 2359). From the contest's start minus the longest student
+  start offset to its stop plus the longest extra time, the button's confirm
+  dialog turns red, says how many students are still in their exam time (and
+  until when) and how many open sessions it would finish, suggests ending
+  the contest first by setting its stop time, and keeps Finish disabled
+  until the contest name is typed. The server refuses a running contest
+  without the name, and the audit row records `while_running`. After the
+  bell the button works as before.
+
 - **Contest, user and admin pages fit a phone screen** (rev 2356). The row
   of buttons next to a page title now wraps under the title, and wide tables
   scroll sideways inside their card, so a page no longer grows wider than
@@ -81,6 +91,11 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
   seconds". Restart the graders after the deploy.
 
 ### Fixed
+
+- **A confirm dialog no longer stays hidden in the page** (rev 2359). After
+  a tap inside a confirm dialog, closing it by tapping outside left the
+  hidden dialog in the page with its keyboard listener still attached; every
+  way of closing now removes it.
 
 - **The login page says when the usage agreement is unticked** (rev 2358).
   With `right.bypass_agreement` off, pressing Login without ticking the
