@@ -148,3 +148,26 @@ wrong to crash and one from wrong to time limit, with no change in points,
 while other sandbox trials were loading the machine. Regraded alone three
 times on the same code it gave the baseline result each time, so it is
 counted as load, not as a change in the engine.
+| 9–10 checkers | 2385 | 333 | 0 | 6 | 0 | 0 | 0 |
+| 9–10 languages | 2385 | 584 | 0 | 1 | 0 | 0 | 0 |
+
+The run at 2385 was made with nothing else using the sandbox; the Java
+mismatch of 2382 did not come back.
+
+## Not run on this machine
+
+- **Network run path (Task 7) and the gate cases of the PostgreSQL pre-check
+  (Task 10):** the firewall rule of the sandbox network gate is not installed
+  here. On a host that has it: `bin/rails engine:netgate CHECK=1`, then grade
+  one submission of a network dataset with `bin/rails engine:smoke SUB=<id>
+  BOX=<free box>` and check in `log/judge.log` that the run lines carry
+  `--share-net` and the compile line does not.
+- **Table loading by an initializer in the box (Task 10):** the local
+  PostgreSQL server rejects the datasets' credentials, on the host as in the
+  box. On a judge host: `bin/rails engine:reset_datasets TYPE=postgres
+  CONFIRM=1`, grade one PostgreSQL submission with `engine:smoke`, and compare
+  with its stored grade.
+- **Languages** `digital`, `postgres`, `archive`, `text`, and `pas` / `php`
+  submissions: no toolchain or no submissions here (see coverage above);
+  covered by unit and pin tests only.
+- **`cms_comparator`:** no dataset of this type exists in the data.
