@@ -92,6 +92,11 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ### Fixed
 
+- **Switching tabs on the contest page no longer redraws the Users and
+  Problems tables every time** (rev 2361). The table is measured once, the
+  first time its tab is shown; a guard meant to stop the repeats compared
+  instead of assigning, so it never closed.
+
 - **Opening `/user_admin/<id>` no longer shows a server error** (rev 2360).
   That address had no page of its own (it exists for deleting a user), yet a
   plain visit, e.g. the user list's trash link opened in a new tab, rendered
