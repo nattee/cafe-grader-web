@@ -92,6 +92,12 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ### Fixed
 
+- **Opening `/user_admin/<id>` no longer shows a server error** (rev 2360).
+  That address had no page of its own (it exists for deleting a user), yet a
+  plain visit, e.g. the user list's trash link opened in a new tab, rendered
+  a 2017 template with no user loaded and answered 500. It now opens the
+  user's stat page.
+
 - **A confirm dialog no longer stays hidden in the page** (rev 2359). After
   a tap inside a confirm dialog, closing it by tapping outside left the
   hidden dialog in the page with its keyboard listener still attached; every
