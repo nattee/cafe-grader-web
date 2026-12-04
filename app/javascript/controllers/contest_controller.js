@@ -85,11 +85,15 @@ export default class extends Controller {
     form.requestSubmit()
   }
 
+  // A table built while its tab was hidden lays out wrongly; re-measure it
+  // the first time its tab is shown. The guard used to compare (==) instead
+  // of assigning, so it never closed and every tab switch redrew the table
+  // (2026-12-04; test/system/contest_tab_resize_test.rb).
   tabChange(event) {
     const tabButton = event.target
     if (tabButton.dataset.tableInit == "no") {
       $(`#${tabButton.dataset.tableId}`).DataTable().columns.adjust().draw()
-      tabButton.dataset.tableInit == "yes"
+      tabButton.dataset.tableInit = "yes"
     }
   }
 

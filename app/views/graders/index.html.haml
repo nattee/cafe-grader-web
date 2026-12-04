@@ -4,14 +4,14 @@
 = render 'application/breadcrumb', steps: [ { label: 'Grader Processes', path: grader_processes_path, icon: resource_icon_name(Grader) }, { label: 'Monitor' } ]
 
 .grader-management-wrapper{data: {controller: 'init-ui-component'}}
-  .d-flex.justify-content-between.align-items-center.mb-3
+  .d-flex.flex-wrap.justify-content-between.align-items-center.gap-2.mb-3
     .d-flex.align-items-center.gap-2
       %h2.fw-bold.text-dark.mb-0.font-monospace
         Grader Processes
       %span.badge.bg-primary-subtle.text-primary.border.border-primary-subtle.rounded-pill.fw-medium
         %small Monitor
 
-    .d-flex.gap-2
+    .d-flex.flex-wrap.gap-2
       = link_to mdi(:queue, 'me-1') + 'Solid Queue', queues_grader_processes_path, class: 'btn btn-outline-primary btn-flex'
       = link_to mdi(:refresh, 'me-1') + 'Refresh', grader_processes_path(limit: (@submission_limit unless @submission_limit == 20)), class: 'btn btn-primary btn-flex'
 
@@ -106,36 +106,37 @@
             .d-flex.gap-2.mb-2
               = button_to 'Retry All', retry_all_error_jobs_grader_processes_path, class: 'btn btn-sm btn-outline-warning', data: {turbo: true}
               = button_to 'Clear All', clear_all_error_jobs_grader_processes_path, class: 'btn btn-sm btn-outline-danger', data: {turbo: true, 'turbo-confirm': "Clear all #{@error_count} error jobs?"}
-            %table.table.table-hover.table-condense.align-middle
-              %thead
-                %tr
-                  %th Job
-                  %th Type
-                  %th Submission
-                  %th Error
-                  %th Failed
-                  %th
-              %tbody
-                - @error_jobs.each do |job|
+            .table-responsive
+              %table.table.table-hover.table-condense.align-middle
+                %thead
                   %tr
-                    %td= job.id
-                    %td
-                      %span.badge.text-bg-secondary= job.job_type
-                    %td
-                      -# arg is nil for a job whose submission was deleted before
-                      -# the orphan reclaim gave up on it (Job.reclaim_orphaned!);
-                      -# submission_path(nil) would raise and take the page down.
-                      - if job.arg
-                        = link_to "##{job.arg}", submission_path(job.arg)
-                      - else
-                        %span.text-muted deleted
-                    %td
-                      %small.text-danger= job.result
-                    %td
-                      %small.text-muted= time_ago_in_words(job.updated_at) + " ago"
-                    %td
-                      = button_to retry_error_job_grader_processes_path(job_id: job.id), class: 'btn btn-sm btn-outline-primary border-0', data: {turbo: true, bs_toggle: 'tooltip', bs_title: 'Retry'} do
-                        %span.mi replay
+                    %th Job
+                    %th Type
+                    %th Submission
+                    %th Error
+                    %th Failed
+                    %th
+                %tbody
+                  - @error_jobs.each do |job|
+                    %tr
+                      %td= job.id
+                      %td
+                        %span.badge.text-bg-secondary= job.job_type
+                      %td
+                        -# arg is nil for a job whose submission was deleted before
+                        -# the orphan reclaim gave up on it (Job.reclaim_orphaned!);
+                        -# submission_path(nil) would raise and take the page down.
+                        - if job.arg
+                          = link_to "##{job.arg}", submission_path(job.arg)
+                        - else
+                          %span.text-muted deleted
+                      %td
+                        %small.text-danger= job.result
+                      %td
+                        %small.text-muted= time_ago_in_words(job.updated_at) + " ago"
+                      %td
+                        = button_to retry_error_job_grader_processes_path(job_id: job.id), class: 'btn btn-sm btn-outline-primary border-0', data: {turbo: true, bs_toggle: 'tooltip', bs_title: 'Retry'} do
+                          %span.mi replay
       -# Worker & Grader Card
       .card.shadow-sm.mb-4
         .card-body
@@ -149,18 +150,19 @@
                 = pluralize(@graders.size, 'grader process')
                 registered
 
-          %table.table.table-hover.align-middle.mb-0
-            %thead
-              %tr.text-secondary.small
-                %th Worker
-                %th Box
-                %th Job Type
-                %th Heartbeat
-                %th Status
-                %th Job
-                %th.text-center Action
-            %tbody
-              = render partial: 'grader', collection: @graders
+          .table-responsive
+            %table.table.table-hover.align-middle.mb-0
+              %thead
+                %tr.text-secondary.small
+                  %th Worker
+                  %th Box
+                  %th Job Type
+                  %th Heartbeat
+                  %th Status
+                  %th Job
+                  %th.text-center Action
+              %tbody
+                = render partial: 'grader', collection: @graders
 
       -# Job Workers card: the Solid Queue processes (supervisor, dispatcher,
       -# scheduler, workers) as they REGISTERED themselves. A worker's queues and
@@ -183,28 +185,29 @@
           - if @job_workers.empty?
             .text-secondary.small No Solid Queue process is registered — is the solid_queue service running?
           - else
-            %table#job-workers.table.table-hover.align-middle.mb-0
-              %thead
-                %tr.text-secondary.small
-                  %th Kind
-                  %th Queues
-                  %th.text-end Threads
-                  %th Heartbeat
-                  %th Host
-              %tbody
-                - @job_workers.each do |p|
-                  - stale = p.last_heartbeat_at <= @job_worker_stale_after.ago
-                  %tr{class: ('table-danger' if stale)}
-                    %td
-                      %span.badge{class: (p.kind == 'Worker' ? 'text-bg-primary' : 'text-bg-secondary')}= p.kind
-                    %td= p.metadata['queues']
-                    %td.text-end= p.metadata['thread_pool_size']
-                    %td
-                      %small{class: (stale ? 'text-danger fw-bold' : 'text-muted')}
-                        = time_ago_in_words(p.last_heartbeat_at) + ' ago'
-                        = ' (stale)' if stale
-                    %td
-                      %small.text-muted= "#{p.hostname}:#{p.pid}"
+            .table-responsive
+              %table#job-workers.table.table-hover.align-middle.mb-0
+                %thead
+                  %tr.text-secondary.small
+                    %th Kind
+                    %th Queues
+                    %th.text-end Threads
+                    %th Heartbeat
+                    %th Host
+                %tbody
+                  - @job_workers.each do |p|
+                    - stale = p.last_heartbeat_at <= @job_worker_stale_after.ago
+                    %tr{class: ('table-danger' if stale)}
+                      %td
+                        %span.badge{class: (p.kind == 'Worker' ? 'text-bg-primary' : 'text-bg-secondary')}= p.kind
+                      %td= p.metadata['queues']
+                      %td.text-end= p.metadata['thread_pool_size']
+                      %td
+                        %small{class: (stale ? 'text-danger fw-bold' : 'text-muted')}
+                          = time_ago_in_words(p.last_heartbeat_at) + ' ago'
+                          = ' (stale)' if stale
+                      %td
+                        %small.text-muted= "#{p.hostname}:#{p.pid}"
 
     -# ==========================================
     -# ---------- Right Column ------------------
@@ -229,24 +232,25 @@
                 - else
                   = link_to n, grader_processes_path(limit: n), class: 'text-decoration-none'
 
-          %table.table.table-hover.align-middle.mb-0
-            %thead
-              %tr.text-secondary.small
-                %th ID
-                %th User
-                %th Problem
-                %th Submitted
-                %th Graded
-                %th Result
-            %tbody
-              - @submission.each do |sub|
-                %tr
-                  %td= link_to sub.id, submission_path(sub.id), class: 'fw-medium text-primary text-decoration-none'
-                  %td= ("" unless sub.user) || link_to(sub.try(:user).try(:full_name), stat_user_admin_path(sub.user.id), class: 'text-decoration-none')
-                  %td= ("" unless sub.problem) || link_to(sub.try(:problem).try(:full_name), stat_problem_path(sub.problem.id), class: 'text-decoration-none')
-                  %td.text-secondary.small= "#{time_ago_in_words(sub.submitted_at)} ago"
-                  %td.text-secondary.small= sub.graded_at ? "#{time_ago_in_words(sub.graded_at)} ago" : ""
-                  %td= grader_comment_strip(sub.grader_comment)
+          .table-responsive
+            %table.table.table-hover.align-middle.mb-0
+              %thead
+                %tr.text-secondary.small
+                  %th ID
+                  %th User
+                  %th Problem
+                  %th Submitted
+                  %th Graded
+                  %th Result
+              %tbody
+                - @submission.each do |sub|
+                  %tr
+                    %td= link_to sub.id, submission_path(sub.id), class: 'fw-medium text-primary text-decoration-none'
+                    %td= ("" unless sub.user) || link_to(sub.try(:user).try(:full_name), stat_user_admin_path(sub.user.id), class: 'text-decoration-none')
+                    %td= ("" unless sub.problem) || link_to(sub.try(:problem).try(:full_name), stat_problem_path(sub.problem.id), class: 'text-decoration-none')
+                    %td.text-secondary.small= "#{time_ago_in_words(sub.submitted_at)} ago"
+                    %td.text-secondary.small= sub.graded_at ? "#{time_ago_in_words(sub.graded_at)} ago" : ""
+                    %td= grader_comment_strip(sub.grader_comment)
 
       -# Ungraded Submissions Card
       - if @backlog_submission.any?
@@ -262,21 +266,22 @@
                   = pluralize(@backlog_submission.size, 'submission')
                   pending
 
-            %table.table.table-hover.align-middle.mb-0
-              %thead
-                %tr.text-secondary.small
-                  %th ID
-                  %th User
-                  %th Problem
-                  %th Submitted
-                  %th Graded
-                  %th Result
-              %tbody
-                - @backlog_submission.each do |sub|
-                  %tr
-                    %td= link_to sub.id, submission_path(sub.id), class: 'fw-medium text-primary text-decoration-none'
-                    %td= ("" unless sub.user) || link_to(sub.try(:user).try(:full_name), stat_user_admin_path(sub.user.id), class: 'text-decoration-none')
-                    %td= ("" unless sub.problem) || link_to(sub.try(:problem).try(:full_name), stat_problem_path(sub.problem.id), class: 'text-decoration-none')
-                    %td.text-secondary.small= "#{time_ago_in_words(sub.submitted_at)} ago"
-                    %td.text-secondary.small= sub.graded_at ? "#{time_ago_in_words(sub.graded_at)} ago" : ""
-                    %td= grader_comment_strip(sub.grader_comment)
+            .table-responsive
+              %table.table.table-hover.align-middle.mb-0
+                %thead
+                  %tr.text-secondary.small
+                    %th ID
+                    %th User
+                    %th Problem
+                    %th Submitted
+                    %th Graded
+                    %th Result
+                %tbody
+                  - @backlog_submission.each do |sub|
+                    %tr
+                      %td= link_to sub.id, submission_path(sub.id), class: 'fw-medium text-primary text-decoration-none'
+                      %td= ("" unless sub.user) || link_to(sub.try(:user).try(:full_name), stat_user_admin_path(sub.user.id), class: 'text-decoration-none')
+                      %td= ("" unless sub.problem) || link_to(sub.try(:problem).try(:full_name), stat_problem_path(sub.problem.id), class: 'text-decoration-none')
+                      %td.text-secondary.small= "#{time_ago_in_words(sub.submitted_at)} ago"
+                      %td.text-secondary.small= sub.graded_at ? "#{time_ago_in_words(sub.graded_at)} ago" : ""
+                      %td= grader_comment_strip(sub.grader_comment)

@@ -10,7 +10,7 @@
           = link_to audit_logs_path(auditable_type: 'Dataset', auditable_id: ds.id), class: 'btn btn-sm bg-white shadow-sm border-0 text-secondary d-inline-flex align-items-center justify-content-center', data: {bs_toggle: 'tooltip', bs_title: 'Change history (including testcases)'} do
             %span.mi history
         = f.input :name
-        = f.input :time_limit, label: "Time limit (s)", tooltip: 'Decimals allowed (e.g., 1.2).'
+        = f.input :time_limit, label: "Time limit (s)", tooltip: 'CPU seconds per testcase, summed over all threads; decimals allowed (e.g., 1.2). Waiting does not count: a program that sleeps or blocks is stopped by a separate wall-clock limit of 2 × this + 1 s.'
         = f.input :memory_limit, label: "Memory limit (MB)"
         -# score_type — rich radio buttons (compilation_type pattern).
         -# 3 options each benefit from a short explanation; radios make
@@ -31,4 +31,12 @@
         -# in the Files tab. Mirrors initializer_filename below.
         = f.input :main_filename, collection: ds.managers.joins(:blob).pluck(:filename), include_blank: '-- Upload a manager file first --', wrapper: :horizontal_select, disabled: ds.managers.blank?, wrapper_html: {data: {'dataset-mode-toggle-target': 'hideForSelfContained'}}
         = f.input :initializer_filename, collection: ds.initializers.joins(:blob).pluck(:filename), include_blank: '-- No initializers --', wrapper: :horizontal_select, disabled: ds.initializers.blank?
+        -# network_access: admin-only (see DatasetsController#dataset_params). Others only see a badge when it is on.
+        - if @current_user.admin?
+          = f.input :network_access, wrapper: :horizontal_boolean, label: 'Allow network access for submissions', hint: 'Programs can make TCP/IP connections only to the addresses listed on the judge host.'
+        - elsif ds.network_access?
+          .mb-3
+            %span.badge.text-bg-warning
+              %span.mi lan
+              network
         = f.button :submit, class: 'btn-primary'

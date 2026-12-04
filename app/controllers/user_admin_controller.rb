@@ -21,6 +21,16 @@ class UserAdminController < ApplicationController
   def active
   end
 
+  # GET /user_admin/:id — no page of its own. The route exists for destroy
+  # (DELETE, the trash link in the user list); a plain GET there (that link
+  # opened in a new tab, an old bookmark) goes to the user's stat page, which
+  # the user list links each login to. Until 2026-12-04 Rails rendered a 2017
+  # "User information" template here with no user loaded and answered 500;
+  # the template, which listed every user column, is gone.
+  def show
+    redirect_to stat_user_admin_path(params[:id])
+  end
+
   def new
     @user = User.new
   end

@@ -122,4 +122,67 @@ class EvaluatorCheckerFlowTest < ActiveSupport::TestCase
   ensure
     @worker_conf.delete(:limits)
   end
+
+  # --- the network gate ---
+
+  # an Evaluator whose run_isolate records the isolate args it was given
+  def recording_evaluator
+    ev = evaluator_with_fake_sandbox(program_stdout: @tc.sol)
+    ev.instance_variable_set(:@seen_args, [])
+    ev.define_singleton_method(:seen_args) { @seen_args }
+    plain = ev.method(:run_isolate)
+    ev.define_singleton_method(:run_isolate) do |prog, **opts|
+      @seen_args << opts[:isolate_args] unless prog.start_with?('/usr/bin/chmod')
+      plain.call(prog, **opts)
+    end
+    ev
+  end
+
+  test 'a network dataset on a host with no proven gate is a grader error and runs nothing' do
+    @tc.dataset.update_columns(network_access: true)
+    ev = recording_evaluator
+    SandboxNetwork.stub(:gate_proven?, false) do
+      error = assert_raises(GraderError) { ev.execute(@sub, @tc) }
+      assert_equal 'The grader is not set up for problems that need network access. Please tell the staff.', error.message_for_user
+      assert_match(/engine:netgate/, error.message)
+      assert_equal @sub.id, error.submission_id
+    end
+    assert_empty ev.seen_args
+  end
+
+  test 'a network dataset on a host with a proven gate runs with --share-net' do
+    @tc.dataset.update_columns(network_access: true)
+    ev = recording_evaluator
+    SandboxNetwork.stub(:gate_proven?, true) { ev.execute(@sub, @tc) }
+    assert_includes ev.seen_args.last.join(' '), '--share-net'
+  end
+
+  test 'a database without the network_access column still grades (no NoMethodError)' do
+    ds = @tc.dataset
+    ds.define_singleton_method(:has_attribute?) { |name| name.to_s == 'network_access' ? false : super(name) }
+    ds.define_singleton_method(:network_access?) { raise NoMethodError, 'network_access?' }
+    ev = recording_evaluator
+    SandboxNetwork.stub(:gate_proven?, ->(**) { flunk 'the gate must not be asked' }) { ev.execute(@sub, @tc) }
+    assert_not_includes ev.seen_args.last.join(' '), '--share-net'
+  end
+
+  test 'an ordinary dataset runs without --share-net and never asks about the gate' do
+    ev = recording_evaluator
+    SandboxNetwork.stub(:gate_proven?, ->(**) { flunk 'the gate must not be asked' }) { ev.execute(@sub, @tc) }
+    assert_not_includes ev.seen_args.last.join(' '), '--share-net'
+  end
+
+  test 'an output that is not a regular file is judged wrong' do
+    ev = evaluator_with_fake_sandbox(program_stdout: '')
+    ev.define_singleton_method(:run_isolate) do |prog, **_opts|
+      next ['', '', nil, {}] if prog.start_with?('/usr/bin/chmod')
+      FileUtils.rm_f(@output_file)
+      File.symlink(@ans_file, @output_file)
+      ['', "OK (0.010 sec real, 0.012 sec wall)\n", nil,
+       {'time' => 0.01, 'time-wall' => 0.012, 'max-rss' => 1234, 'exitcode' => 0}]
+    end
+    ev.execute(@sub, @tc)
+
+    assert_equal 'wrong', evaluation.result
+  end
 end

@@ -60,6 +60,32 @@ class IsolateOptionsTest < ActiveSupport::TestCase
     assert_includes evaluator.run_isolate_args('java').join(' '), '-d /etc/java-21-openjdk'
   end
 
+  test 'run_isolate_args adds --share-net only for a network run' do
+    evaluator = Evaluator.new('test-worker', 'test-box')
+    assert_not_includes evaluator.run_isolate_args('cpp').join(' '), '--share-net'
+    assert_equal 1, evaluator.run_isolate_args('cpp', network: true).join(' ').scan('--share-net').size
+  end
+
+  test 'a language that already shares the network does not get --share-net twice' do
+    evaluator = Evaluator.new('test-worker', 'test-box')
+    assert_equal 1, evaluator.run_isolate_args('postgres', network: true).join(' ').scan('--share-net').size
+  end
+
+  test 'the run sandbox has its own /dev and /dev/shm' do
+    args = Evaluator.new('test-worker', 'test-box').run_isolate_args('cpp')
+    assert_equal %w[--dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp], args[2, 3]
+  end
+
+  test 'no built-in language option binds the host /tmp' do
+    saved = @worker_conf[:compiler][:digital]
+    @worker_conf[:compiler][:digital] = '/opt/digital/Digital.jar'
+    %w[haskell digital java python go rust].each do |lang|
+      assert_no_match(%r{/tmp}, @judge.isolate_options_by_lang(lang), lang)
+    end
+  ensure
+    @worker_conf[:compiler][:digital] = saved
+  end
+
   # worker.yml `compiler_options:` — host-dependent compiler flags
   def pascal_command
     compiler = Compiler::Pascal.new('test-worker', 'test-box')

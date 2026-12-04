@@ -115,9 +115,11 @@ class Api::V1::DatasetsController < Api::V1::BaseController
   end
 
   def dataset_params
-    params.fetch(:dataset, {}).permit(:name, :time_limit, :memory_limit,
-                                      :score_type, :evaluation_type, :score_param,
-                                      :main_filename, :initializer_filename)
+    permitted = %i[name time_limit memory_limit score_type evaluation_type score_param
+                   main_filename initializer_filename]
+    # network_access is admin-only, as on the web: dropped for others, never forced off
+    permitted << :network_access if current_user.admin?
+    params.fetch(:dataset, {}).permit(*permitted)
   end
 
   def dataset_json(dataset)
@@ -134,6 +136,7 @@ class Api::V1::DatasetsController < Api::V1::BaseController
       score_param: dataset.score_param,
       main_filename: dataset.main_filename,
       initializer_filename: dataset.initializer_filename,
+      network_access: dataset.network_access,
       testcase_count: dataset.testcases.size,
       files: {
         checker: attachment_json(dataset.checker),

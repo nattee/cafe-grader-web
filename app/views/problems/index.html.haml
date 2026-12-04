@@ -20,80 +20,81 @@
 .card.card-shadow
   .card-body
 
-    %table#main_table.table.table-condense.table-hover{'data-controller': 'init-ui-component'}
-      %thead
-        %tr
-          %th.all Name
-          %th Full name
-          %th Difficulty
-          %th.text-center
-            %span.mi{data: {bs_toggle: 'tooltip', bs_title: 'Checker'}} checkbook
-          %th.text-center
-            %span.mi{data: {bs_toggle: 'tooltip', bs_title: 'Datasets (Testcases)'}} dataset
-          %th.text-center
-            %span.mi{data: {bs_toggle: 'tooltip', bs_title: 'Hints'}} lightbulb
-          %th.text-center
-            %span.mi{data: {bs_toggle: 'tooltip', bs_title: 'Model Solutions'}} code
-          %th Tags
-          %th
-            Submit
-            = render partial: 'tooltip', locals: {title: 'Admin can always submit to any problem'}
-          %th Date added
-          %th.text-center.all
-            %span.mi{data: {bs_toggle: 'tooltip', bs_title: 'Available to students'}} toggle_on
-          %th.text-center
-            %span.mi{data: {bs_toggle: 'tooltip', bs_title: 'Students can view testcases'}} bug_report
-          %th.text-center.all
-      %tbody
-        - for problem in @problems
-          %tr{:class => "#{(problem.available) ? "table-success" : ""}", :id => "prob-#{problem.id}", :name => "prob-#{problem.id}"}
-            - @problem=problem
-            %td.font-monospace
-              = problem.name
-            %td
-              .d-inline-flex.align-items-center
-                = problem.full_name
-                = link_to_description_if_any mdi(:description, 'md-18 text-muted'), problem, class: 'ms-1 d-inline-flex text-decoration-none', data: {bs_toggle: 'tooltip', bs_title: 'Read statement'}
-                - if problem.attachment.attached?
-                  = link_to mdi(:archive, 'md-18 text-muted'), download_by_type_problem_path(problem, 'attachment'), class: 'ms-1 d-inline-flex text-decoration-none', data: {bs_toggle: 'tooltip', bs_title: 'Download files'}
-            %td= render_star(problem.difficulty)
-            %td.text-center
-              - if problem.live_dataset&.checker&.attached?
-                %span.text-success ✓
-            %td.text-center= "#{problem.dataset_count}(#{problem.tc_count})"
-            %td.text-center
-              - if problem.hint_count && problem.hint_count > 0
-                = problem.hint_count
-            %td.text-center
-              - if problem.ms_count && problem.ms_count > 0
-                = problem.ms_count
-            %td
-              - problem.tags.each do |t|
-                %span.badge.text-bg-secondary.bg-opacity-100= t.name
-            %td.py-1.align-middle
-              - if problem.viva_exam?
-                -# a viva has no code editor. Staff sit a viva as a TEST-DRIVE
-                -# (flagged, excluded from reports and limits; a click reopens an
-                -# in-progress one) — never as a real session, which would pollute
-                -# the data this flag exists to protect. Real sessions start from
-                -# the student-facing main list.
-                = button_to 'Test-drive', viva_test_drive_problem_path(problem), class: 'btn btn-sm btn-outline-primary',
-                    title: 'Sit this viva yourself in a test session — excluded from reports, cost figures and start limits',
-                    form: {class: 'd-inline', data: {turbo: true}}
-              - else
-                = link_to "Submit", direct_edit_problem_submissions_path(problem,@current_user.id), class: 'btn btn-sm btn-primary'
-            %td= problem.date_added
-            %td
-              .form-check.form-switch.d-flex.justify-content-center
-                %input.form-check-input{id: "prob-#{problem.id}-available-switch", checked: problem.available, type: "checkbox", data: {action: 'problem#toggle', 'row-id': problem.id, field: 'available', readonly: @current_user.admin? ? 'false' : 'true'}, disabled: @current_user.admin? == false}
-            %td
-              .form-check.form-switch.d-flex.justify-content-center
-                %input.form-check-input{id: "prob-#{problem.id}-view-testcase-switch", checked: problem.view_testcase, type: "checkbox", data: {action: 'problem#toggle', 'row-id': problem.id, field: 'view_testcase'}}
-            %td.py-1.all
-              .d-flex.gap-1.justify-content-end
-                = link_to "#{mdi(:query_stats)} Stat".html_safe, {:action => 'stat', :id => problem.id}, class: 'btn btn-flex btn-outline-primary border-0'
-                = link_to "#{mdi(:edit)} Edit".html_safe, {:action => 'edit', :id => problem}, class: 'btn btn-flex btn-outline-primary border-0'
-                = link_to "#{mdi(:delete)}".html_safe, { :action => 'destroy', :id => problem }, 'data-confirm': 'Are you sure?', :method => :delete, class: 'btn btn-outline-danger btn-flex border-0'
+    .table-responsive
+      %table#main_table.table.table-condense.table-hover{'data-controller': 'init-ui-component'}
+        %thead
+          %tr
+            %th.all Name
+            %th Full name
+            %th Difficulty
+            %th.text-center
+              %span.mi{data: {bs_toggle: 'tooltip', bs_title: 'Checker'}} checkbook
+            %th.text-center
+              %span.mi{data: {bs_toggle: 'tooltip', bs_title: 'Datasets (Testcases)'}} dataset
+            %th.text-center
+              %span.mi{data: {bs_toggle: 'tooltip', bs_title: 'Hints'}} lightbulb
+            %th.text-center
+              %span.mi{data: {bs_toggle: 'tooltip', bs_title: 'Model Solutions'}} code
+            %th Tags
+            %th
+              Submit
+              = render partial: 'tooltip', locals: {title: 'Admin can always submit to any problem'}
+            %th Date added
+            %th.text-center.all
+              %span.mi{data: {bs_toggle: 'tooltip', bs_title: 'Available to students'}} toggle_on
+            %th.text-center
+              %span.mi{data: {bs_toggle: 'tooltip', bs_title: 'Students can view testcases'}} bug_report
+            %th.text-center.all
+        %tbody
+          - for problem in @problems
+            %tr{:class => "#{(problem.available) ? "table-success" : ""}", :id => "prob-#{problem.id}", :name => "prob-#{problem.id}"}
+              - @problem=problem
+              %td.font-monospace
+                = problem.name
+              %td
+                .d-inline-flex.align-items-center
+                  = problem.full_name
+                  = link_to_description_if_any mdi(:description, 'md-18 text-muted'), problem, class: 'ms-1 d-inline-flex text-decoration-none', data: {bs_toggle: 'tooltip', bs_title: 'Read statement'}
+                  - if problem.attachment.attached?
+                    = link_to mdi(:archive, 'md-18 text-muted'), download_by_type_problem_path(problem, 'attachment'), class: 'ms-1 d-inline-flex text-decoration-none', data: {bs_toggle: 'tooltip', bs_title: 'Download files'}
+              %td= render_star(problem.difficulty)
+              %td.text-center
+                - if problem.live_dataset&.checker&.attached?
+                  %span.text-success ✓
+              %td.text-center= "#{problem.dataset_count}(#{problem.tc_count})"
+              %td.text-center
+                - if problem.hint_count && problem.hint_count > 0
+                  = problem.hint_count
+              %td.text-center
+                - if problem.ms_count && problem.ms_count > 0
+                  = problem.ms_count
+              %td
+                - problem.tags.each do |t|
+                  %span.badge.text-bg-secondary.bg-opacity-100= t.name
+              %td.py-1.align-middle
+                - if problem.viva_exam?
+                  -# a viva has no code editor. Staff sit a viva as a TEST-DRIVE
+                  -# (flagged, excluded from reports and limits; a click reopens an
+                  -# in-progress one) — never as a real session, which would pollute
+                  -# the data this flag exists to protect. Real sessions start from
+                  -# the student-facing main list.
+                  = button_to 'Test-drive', viva_test_drive_problem_path(problem), class: 'btn btn-sm btn-outline-primary',
+                      title: 'Sit this viva yourself in a test session — excluded from reports, cost figures and start limits',
+                      form: {class: 'd-inline', data: {turbo: true}}
+                - else
+                  = link_to "Submit", direct_edit_problem_submissions_path(problem,@current_user.id), class: 'btn btn-sm btn-primary'
+              %td= problem.date_added
+              %td
+                .form-check.form-switch.d-flex.justify-content-center
+                  %input.form-check-input{id: "prob-#{problem.id}-available-switch", checked: problem.available, type: "checkbox", data: {action: 'problem#toggle', 'row-id': problem.id, field: 'available', readonly: @current_user.admin? ? 'false' : 'true'}, disabled: @current_user.admin? == false}
+              %td
+                .form-check.form-switch.d-flex.justify-content-center
+                  %input.form-check-input{id: "prob-#{problem.id}-view-testcase-switch", checked: problem.view_testcase, type: "checkbox", data: {action: 'problem#toggle', 'row-id': problem.id, field: 'view_testcase'}}
+              %td.py-1.all
+                .d-flex.gap-1.justify-content-end
+                  = link_to "#{mdi(:query_stats)} Stat".html_safe, {:action => 'stat', :id => problem.id}, class: 'btn btn-flex btn-outline-primary border-0'
+                  = link_to "#{mdi(:edit)} Edit".html_safe, {:action => 'edit', :id => problem}, class: 'btn btn-flex btn-outline-primary border-0'
+                  = link_to "#{mdi(:delete)}".html_safe, { :action => 'destroy', :id => problem }, 'data-confirm': 'Are you sure?', :method => :delete, class: 'btn btn-outline-danger btn-flex border-0'
     %br
 
 -# hidden form for problem toggle

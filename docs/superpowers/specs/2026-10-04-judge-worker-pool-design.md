@@ -1,14 +1,21 @@
 # Judge Worker Pool — Design
 
-**Date:** 2026-10-04 (revision 1), 2026-10-08 (revision 2)
-**Status:** Revision 2, written after review round 1; pending review round 2.
-Approach approved in discussion (dae, 2026-10-03/04).
+**Date:** 2026-10-04 (revision 1), 2026-10-08 (revision 2), 2026-12-02
+(revision 3)
+**Status:** Revision 3, written after review round 2; **approved by dae
+2026-12-03**, the three choices marked in §15 included. Next: phase-0
+planning. Approach approved in discussion (dae, 2026-10-03/04).
 **Revisions:** revision 1 = rev 2229. Revision 2 adds what review round 1
 decided (`doc/judge-worker-handoff-2026-10-04.md` §2), the server-side
 state-transition table (§7.8), the fault domains (§6.7), the interim trust
 decision (§10, §15), and what the hardening fixes in release 4.7.2 (revs
 2251–2254) changed in the legacy path (§8.1). Every section revision 2
-changed says so in the decision log (§15).
+changed says so in the decision log (§15). Revision 3 (revision 2 = rev
+2262) adds what review round 2 found (handoff §2, second table) and what
+`master` changed in the engine after revision 2: per-host sandbox and
+compiler options (revs 2278–2286), the timing rule (rev 2342) and the
+sandbox network gate (revs 2345–2351). Its changes are the 2026-12-02
+entries of the decision log.
 **Scope:** replaces the per-server judge worker (`Grader.start`, one Rails
 process per isolate box, polling the server's own MySQL) with a pool of
 database-less workers that serve any server over a versioned HTTP protocol.
@@ -17,8 +24,10 @@ database-less workers that serve any server over a versioned HTTP protocol.
 `20260908120000_add_status_priority_id_index_to_jobs.rb` (the 2024–25
 "more boxes = slower polling" root cause); `app/engine/replay/*` and
 `app/engine/engine_smoke.rb` (the equivalence harness this design reuses);
-`doc/judge-worker-handoff-2026-10-04.md` (review round 1 outcomes, the
-hardening fixes, the checker-sandbox test plan).
+`doc/judge-worker-handoff-2026-10-04.md` (review outcomes of both rounds,
+the hardening fixes, the checker-sandbox test plan);
+`2026-12-02-sandbox-network-gate-design.md` (the network gate this design
+adopts, its §4.5); `doc/Execution-Time-Limits.md` (the timing rule).
 
 ## 1. Problem
 
@@ -73,9 +82,10 @@ the admin pages.
 | **claim** | the request by which an agent takes jobs from a server and receives envelopes with leases. |
 | **attempt** | one claim of a job. Each claim increments `jobs.attempts` and issues a new lease token; events are numbered per attempt. A job that goes back to the queue keeps its generation and its envelope and gets a new attempt. |
 | **lease** | the time-bounded ownership of a job by one worker for one attempt, identified by a lease token. Renewed by progress and heartbeat; expired leases are swept back to the queue. |
-| **ceiling** | the longest one attempt may hold a job however often its lease is renewed, counted from the claim: `cost.estimate_s × 3 + 60 s`, plus the worst case of the phases before the run — the compile timeout, the initializer timeout when the dataset has an initializer, and 1 s per MB of the snapshot's files (a cold cache). The server computes it from the envelope. Stops a hung runner that the agent keeps renewing. |
-| **capability** | something a worker can do, detected at start and reported in every heartbeat (`lang:cpp`, `postgres`, `cg`, `net`, `mem:8192`). An envelope lists what it **requires**. |
-| **cost** | the server's estimate of a job's sandbox time: testcases × time limit. Drives the compile lane's prefetch, the small-job reserve and the ceiling. |
+| **ceiling** | the longest one attempt may stay in one stage however often its lease is renewed. It is the sum of the agent's own deadlines for that stage (§9.6) plus 60 s, computed by the server from the envelope, and it restarts at each stage: at the claim (fetch, initializer, compile), at `compiled` (waiting for a run-lane runner, a fixed 10 minutes) and at `run_started` (every testcase's wall-clock limit and check). §6.4 has the formulas. Stops a hung runner that the agent keeps renewing. |
+| **capability** | something a worker can do, tested by the agent and reported in every heartbeat and claim (`lang:cpp`, `postgres`, `cg`, `net`, `mem:8192`). `net` and `postgres` are tested again while the agent runs, so they can come and go (§9.6). An envelope lists what it **requires**. |
+| **host options** | what one judge host needs that the language itself does not: extra sandbox mounts and compiler flags that depend on how the host's packages are installed (`isolate_options:` and `compiler_options:` in the worker's file, written by the detect command). They never travel in an envelope. |
+| **cost** | the server's estimate of a job's sandbox time: testcases × time limit. Drives the compile lane's prefetch and the small-job reserve. |
 | **dial** | `GraderConfiguration['judge.pool_share']`, the percentage of new submissions enqueued as `grade` jobs instead of the legacy compile/evaluate/score chain. |
 | **shadow** | a `grade` job flagged `shadow: true`, enqueued by its own path beside a legacy generation: graded by the pool, result stored in `shadow_gradings` and diffed, never written to the submission or its evaluations, never shown to students. |
 | **verdict** | a grading outcome caused by the submission: compile error, wrong answer, crash, timeout, partial. Never an error. |
@@ -256,11 +266,12 @@ without the protocol knowing. The compiled binary stays on the worker's disk.
   },
   "language": {
     "name": "cpp", "exec_filename": "a.out", "need_cg": false,
-    "isolate_options": "", "compile_timeout_s": 10
+    "isolate_options": "", "compile_timeout_s": 10, "compile_wall_s": 21
   },
   "dataset": {
     "id": 5566, "problem_id": 712, "problem_name": "d05_queue",
-    "time_limit": 1.0, "memory_limit": 256,
+    "time_limit": 1.0, "cpu_kill_s": 1.2, "wall_limit_s": 3.0,
+    "memory_limit": 256, "network_access": false,
     "evaluation_type": "default", "score_type": "sum",
     "main_filename": null, "initializer_filename": null,
     "files": {
@@ -276,18 +287,41 @@ without the protocol knowing. The compiled binary stays on the worker's disk.
 }
 ```
 
-- `requires` is derived by the server: the language, plus `postgres`,
-  `net`, `cg` when the dataset or language needs them. The claim only returns
-  jobs whose `requires` ⊆ the worker's capabilities.
+- `requires` is derived by the server: the language, plus `postgres` and
+  `cg` when the language needs them, plus `net` exactly when
+  `dataset.network_access` is true. The claim only returns jobs whose
+  `requires` ⊆ the worker's capabilities.
+- `dataset.network_access` is the dataset's admin-only setting (network
+  gate spec §4.1). The engine adds isolate's `--share-net` to the run phase
+  of such a dataset and to nothing else; `requires: net` only routes the
+  job.
+- **The timing rule travels in the envelope.** `time_limit` is the CPU
+  limit the verdict is judged by; `cpu_kill_s` is where isolate kills
+  (limit + 0.2 s) and `wall_limit_s` the wall-clock backstop (2 × limit +
+  1 s), both computed by the server with the rule of rev 2342
+  (`IsolateRunner.kill_point_for`, `.wall_limit_for`); `compile_wall_s` is
+  the same backstop for the compile. The engine passes them to isolate as
+  given, so two workers on different releases still judge one server's
+  submissions alike, and a worker has no timing setting of its own.
 - `source.inline` is used up to 256 KB, otherwise `source.sha256` and the
   file endpoint. Submission sources are text in the DB today, so inline is
   the normal case.
 - `language` carries what the engine reads per language today
-  (`Problem#exec_filename`, `JudgeBase#isolate_options_by_lang`,
+  (`Problem#exec_filename`, `JudgeBase#builtin_isolate_options`,
   `#isolate_need_cg_by_lang`, the compiler's timeout). The agent's engine
   has the per-language compile classes keyed by `language.name`; values in
   the envelope override the engine's constants. This is the hook for
   languages-as-data (§9.4).
+- **`language.isolate_options` holds language-level options only** (for
+  Python: threads allowed, `/venv`, one thread for numeric libraries). The
+  host options are added by whoever runs the job, from its own file, after
+  the envelope's; an envelope value never replaces them (§9.1, §9.4). Since
+  rev 2278 `JudgeBase#isolate_options_by_lang` returns both parts joined,
+  so an envelope built from it on the web host would carry that host's
+  mounts (`-d /etc/java-21-openjdk`) to a worker with another JDK, where
+  isolate refuses to start a box whose mount is missing. One built-in
+  entry is also host-specific and moves to the host part: the `digital`
+  language's mount of the directory that holds its jar.
 - Every file is referenced by `sha256`; the agent fetches only hashes it does
   not already hold.
 - Settings (limits, evaluation type, score type) are never cached on the
@@ -308,7 +342,22 @@ without the protocol knowing. The compiled binary stays on the worker's disk.
 
 - `claim` sets `jobs.status = process`, `judge_worker_id`, a new
   `lease_token`, `lease_expires_at = now + 120 s`, `deadline_at = now +
-  ceiling`, and increments `attempts`.
+  the first stage's ceiling`, and increments `attempts`.
+- **The ceiling is per stage and is the sum of the agent's own deadlines
+  (§9.6) plus 60 s**, so it always sits above them (review round 2, F2):
+  - *from the claim:* fetch (60 s + 1 s per MB of the snapshot's files) +
+    the initializer timeout when the dataset has an initializer + the
+    compile deadline (`compile_wall_s` + 10 s) + 60 s;
+  - *from `compiled`:* 10 minutes, the longest a compiled job may wait on
+    the worker for a run-lane runner (the prefetch bound of §9.3 keeps the
+    real wait far below it);
+  - *from `run_started`:* for every testcase, `wall_limit_s` + 5 s for
+    box setup and cleanup + the checker timeout when the dataset has its
+    own checker; + 60 s.
+  Revision 2's single formula (`cost.estimate_s × 3 + 60 s` from the claim)
+  was below what isolate itself allows since rev 2342 (wall clock 2 × limit
+  + 1 s, more than 3 × limit when the limit is under 1 s), left out the
+  checker, and counted the wait for a run-lane runner against the job.
 - Every `progress` that passes the lease check, and every `heartbeat` pair
   `{job_id, lease}` whose token is the job's current one, extends the lease
   by 120 s. The heartbeat never renews by job id alone: a pair from an
@@ -321,13 +370,13 @@ without the protocol knowing. The compiled binary stays on the worker's disk.
     sweep converts it to a legacy generation through
     `Submission#add_judge_job`. Three attempts used → `error`, and the
     submission → `grader_error` as today.
-  - *ceiling passed* (`deadline_at` passed, however recently renewed): the
-    same, counted as a job fault of class `timeout`; the job id goes into
+  - *ceiling passed* (`deadline_at` of the current stage passed, however
+    recently renewed): the same, counted as a job fault of class `timeout`; the job id goes into
     that worker's next heartbeat reply as `lost`, so the agent kills the
     runner.
 - The 1-minute sweep replaces the 10-minute `grader_job_reclaim` interval
   (30 minutes stale) for `grade` jobs; `grader_job_reclaim` keeps serving
-  the legacy path. Its last run is shown on the Graders page (§7.5),
+  the legacy path, and is restricted to it (§7.3). Its last run is shown on the Graders page (§7.5),
   because a recurring task can stop without a sound (§3).
 - The `ps`-based watchdog has no equivalent for remote workers; the lease
   and the ceiling replace it. Inside the worker, every phase has its own
@@ -339,7 +388,8 @@ without the protocol knowing. The compiled binary stays on the worker's disk.
 | `type` | Payload | Server effect |
 |---|---|---|
 | `claimed` | lane, runner | timeline only |
-| `compiled` | `ok`, `compiler_message` (≤ 15,000 chars), `elapsed_ms` | `submissions.status` → `compilation_success` / `compilation_error` + `compiler_message`, exactly today's fields; on failure the agent then sends `complete(compilation_error)` |
+| `compiled` | `ok`, `compiler_message` (≤ 15,000 chars), `elapsed_ms` | `submissions.status` → `compilation_success` / `compilation_error` + `compiler_message`, exactly today's fields; `deadline_at` restarts for the wait (§6.4); on failure the agent then sends `complete(compilation_error)` |
+| `run_started` | runners used | `deadline_at` restarts for the run (§6.4); timeline |
 | `testcase` | `testcase_id`, `result`, `time_ms`, `memory_kb`, `score`, `result_text` (≤ 250), `isolate_message`, `cpu_ms`, `wall_ms` | `Evaluation` upsert on `(submission_id, testcase_id)` (`find_by || create_or_find_by!`, as the legacy evaluator writes since 4.7.2); for a shadow job, a row in `shadow_gradings.evaluations` instead |
 | `note` | free text ≤ 1 KB | timeline only (e.g. "cache miss, fetched 14 files, 9.2 MB") |
 
@@ -366,10 +416,11 @@ checks that every snapshot testcase has an evaluation row, and refuses with
  "failure": {
    "class": "missing_compiler | disk_full | isolate_failed | fetch_failed |
              file_gone | hash_mismatch | bad_envelope | initializer_failed |
-             agent_exception | timeout",
+             net_gate_missing | agent_exception | timeout",
    "phase": "fetch | init | compile | run | check",
    "testcase_id": 9003,
-   "message": "…", "exception": "Errno::ENOSPC: …",
+   "message": "…", "message_for_user": "…",
+   "exception": "Errno::ENOSPC: …",
    "isolate_meta": {"status": "XX", "message": "…"},
    "agent_log_tail": "… last 8 KB of this job's log …",
    "job_dir": "/var/lib/cafe-judge/jobs/cp-grader/123456"
@@ -379,6 +430,12 @@ checks that every snapshot testcase has an evaluation row, and refuses with
 Server effect: decided by the class's fault domain (§6.7) and listed
 transition by transition in §7.8. The failure report is stored on the
 job's timeline either way and shown on the Graders page.
+
+`message` is for staff; `message_for_user` (optional, ≤ 250 characters) is
+what the student sees if the job ends as a grading error, the pool's form
+of `GraderError#message_for_user` (for example "The grader is not set up
+for problems that need network access. Please tell the staff."). Without
+it the student sees the legacy path's generic grading-error text.
 
 A checker that crashes or times out on one testcase is **not** an
 infrastructure error: the testcase gets `!` and the submission continues,
@@ -396,6 +453,7 @@ domain it belongs to; each domain stops only what is broken.
 | **job** — this submission × dataset fails, others are fine | `agent_exception` (a runner crash counts as one) or `isolate_failed` on one job, `timeout` (ceiling passed), a 422 on complete | the job: back to `wait` with this worker in `excluded_worker_ids` (another worker gets it first; this one may take it again after 60 s, so a pool of one still retries); after its third attempt, `error` and the submission `grader_error`, as today | staff Retry or rejudge (§8.1) |
 | **dataset** — every job of this dataset would fail | `initializer_failed`, `file_gone` (410: the server no longer holds a file of the snapshot), `hash_mismatch` after three fetches, `bad_envelope`; or three job faults of one class from three different jobs of one dataset within 10 minutes | the dataset is **quarantined** for the pool: claims skip its jobs, which stay waiting with their attempts unspent | staff fix the dataset and press *Release* on the Graders page; a `file_gone` job is first re-snapshotted as a new generation (§7.8 T11) |
 | **worker** — this host is broken for every server | `missing_compiler`, `disk_full`; `isolate_failed` twice or `agent_exception` three times within 10 minutes, on any jobs | the agent **pauses itself for every server** (automatic pause), and the job goes back to `wait` without spending an attempt | automatic: the agent's own check (`cafe-judge check`, every minute while paused) passes again |
+| **capability** — this host lost one thing it reported it could do | `net_gate_missing` (the network gate's self-test no longer passes, §9.6) | nothing pauses: the job goes back to `wait` without spending an attempt, and the agent **stops reporting that capability**, so claims no longer return jobs that need it; every other job keeps flowing | automatic: the agent's self-test passes again and the capability is reported again |
 | **server or network** — one server is unreachable or failing | connection refused, timeouts, 5xx, 429, `fetch_failed` after three tries | the agent **backs off from that server** (1 s doubling to 60 s) and keeps serving the others; running jobs finish and post their results when the server answers, or their leases expire and the sweep takes over | automatic: the next request succeeds |
 
 **Manual pause is a separate flag.** An admin's pause (`judge_workers.paused`,
@@ -412,7 +470,9 @@ says who paused it and why.
   `lease_expires_at`, `deadline_at`, `attempts` (default 0), `shadow`
   (boolean), `envelope` (JSON, the stored envelope, §6.3), `requires`
   (JSON array, copied from the envelope) and `dataset_id`, so the claim can
-  filter in SQL (§6.2), `excluded_worker_ids` (JSON array), and the new
+  filter in SQL (§6.2), `excluded_worker_ids` (JSON array),
+  `resnapshot_of_id` (nullable: the job this one replaced after a
+  `file_gone`, so §7.8 T11 can tell a first one from a repeat), and the new
   `job_type` value `grade: 4` (`preprocess` stays unused). Indexes: `(status, job_type,
   priority DESC, id)` for the two-step claim (§6.2); `(status,
   lease_expires_at)` and `(status, deadline_at)` for the sweep.
@@ -453,10 +513,12 @@ says who paused it and why.
   (`DatasetsController`), so a job waiting with the old snapshot would ask
   for a file that is gone. Every file a snapshot can name (checker,
   managers, initializers, data files, testcase input and answer) is
-  instead detached at once and purged **24 hours later**, the longest a job
-  can stay in the queue (`Job::MAX_RECLAIM_AGE`). A request for a purged
-  hash is `410 Gone`, which §6.7 handles as a dataset fault that
-  re-snapshots the job.
+  instead detached at once and purged **24 hours later**. That covers the
+  ordinary wait; it is not a bound (nothing limits how long a job may
+  wait — a quarantined dataset's jobs wait until staff release it, and
+  `Job::MAX_RECLAIM_AGE` is about jobs in `process`). Correctness rests on
+  the other half: a request for a purged hash is `410 Gone`, which §6.7
+  handles as a dataset fault that re-snapshots the job.
 
 ### 7.2 Routing: the dial
 
@@ -484,6 +546,17 @@ expires instead, the sweep converts the job the same way (T13). Waiting
 legacy chains are never converted to the pool: the legacy boxes serve them
 until phase 4. Setting the share to 0 is therefore the whole rollback.
 
+**A job no worker can take** (review round 2, F10). A waiting `grade` job
+whose `requires` no live worker meets — a `net` dataset when no worker has
+a proven gate, a language no worker has — would wait without a sound: the
+dial did not change, so nothing converts it. The server does not convert it
+on its own, because the legacy queue does not route by host and may be no
+better placed. Instead the health line (§7.5) names such jobs once they
+have waited 5 minutes, with what they require, and offers *Send to
+legacy*, which converts them as a dial change would (§7.8 T15a). Staff use
+it when this server's legacy hosts can run them; otherwise they fix a
+worker.
+
 **The shadow path is separate.** A shadow job is enqueued by
 `ShadowGrading.enqueue(submission, live_job_id)`, called by `add_judge_job`
 after it has created the legacy chain. It builds its own envelope from the
@@ -507,9 +580,25 @@ The legacy chain check must also see pool generations. `Job#chain_id` and
 `Job.chain_id_expression` (4.7.2) treat only a compile row as the start of
 a chain; a `grade` row has no `parent_job_id`, so its id would be left out
 of the newest-chain maximum, and a legacy chain overtaken by a rejudge onto
-the pool would still look current. Slice 1.2 makes a `grade` row start a
-chain the way a compile row does (its own id), so the legacy check and the
-pool check (`current_job_id`) always agree on which generation is current.
+the pool would still look current. Slice 1.2 makes a **non-shadow** `grade`
+row start a chain the way a compile row does (its own id), so the legacy
+check and the pool check (`current_job_id`) always agree on which
+generation is current. A shadow row never starts a chain (its chain id is
+null): it is enqueued after the legacy chain it shadows, so its id is the
+higher one, and as a chain start it would make that live chain look
+overtaken and the legacy grader would skip it (review round 2, F4).
+
+Three more legacy operations act on job rows of every kind today and are
+narrowed in the same slice (review round 2, F8):
+
+- `Job.reclaim_orphaned!` (the `grader_job_reclaim` task and the watchdog)
+  takes every `process` row older than its threshold. It is restricted to
+  `compile`, `evaluate` and `score` rows; `grade` rows belong to the lease
+  sweep alone.
+- *Clear All* deletes error rows with `delete_all`; it also deletes their
+  `judge_job_events`.
+- *Retry All* re-queues with `update_all`; for `grade` rows it applies the
+  resets of §7.8 T18.
 
 ### 7.4 Scoring on complete
 
@@ -544,7 +633,10 @@ Clear All, and gains:
 - **Health line** above the card, turning red when something that should be
   running is not: the lease sweep's last run is older than 5 minutes (§6.4);
   `grade` jobs are waiting and no worker has sent a heartbeat for a minute;
-  a dataset is quarantined.
+  `grade` jobs have waited 5 minutes and no worker with a heartbeat in the
+  last minute meets their `requires` (listed with what they require and
+  *Send to legacy*, §7.2); a worker reported `net_gate_missing`; a dataset
+  is quarantined.
 - **Quarantined datasets**: one row per dataset with its reason and the
   failure reports that caused it, a link to the dataset, and *Release*.
 - **Job timeline**: each job links to its events, in order, with worker,
@@ -607,32 +699,36 @@ nothing (T5).
 | # | From → to | Trigger | Guard | Effects |
 |---|---|---|---|---|
 | T1 | — → `wait` | `add_judge_job`, dial routes to pool | — | in one transaction: `Job.supersede!` (4.7.2) moves the submission's older `wait` / `process` jobs to `error`; evaluations deleted; submission `submitted`; envelope built and stored; `current_job_id` := this job; `attempts` 0 |
-| T2 | — → `wait` (shadow) | `ShadowGrading.enqueue` after a legacy T1 | submission selected by `judge.shadow_share` | own envelope; `shadow_gradings` row `pending` with `live_job_id`; submission untouched |
-| T3 | `wait` → `process` | claim | `requires` ⊆ capabilities; worker not paused (manual or automatic); dataset not quarantined; worker not in `excluded_worker_ids`, or the job has waited 60 s since its last attempt (so a pool of one worker still retries); policy limits (§7.6) | `attempts` + 1; new `lease_token`; `lease_expires_at` = now + 120 s; `deadline_at` = now + ceiling; `judge_worker_id`; event `claimed` |
-| T4 | `process` → `process` | progress, or a heartbeat pair | lease check | lease extended; events written once per `(job, attempt, seq)`; `compiled` sets the submission's compile fields; `testcase` upserts an evaluation (shadow: the shadow row) |
+| T2 | — → `wait` (shadow) | `ShadowGrading.enqueue` after a legacy T1 | submission selected by `judge.shadow_share` | own envelope; `shadow_gradings` row `pending` with `live_job_id`; submission untouched; the row is not a chain start (§7.3) |
+| T3 | `wait` → `process` | claim | `requires` ⊆ capabilities; worker not paused (manual or automatic); dataset not quarantined; worker not in `excluded_worker_ids`, or the job has waited 60 s since its last attempt (so a pool of one worker still retries); policy limits (§7.6) | `attempts` + 1; new `lease_token`; `lease_expires_at` = now + 120 s; `deadline_at` = now + the first stage's ceiling (§6.4); `judge_worker_id`; event `claimed` |
+| T4 | `process` → `process` | progress, or a heartbeat pair | lease check | lease extended; events written once per `(job, attempt, seq)`; `compiled` sets the submission's compile fields; `compiled` and `run_started` restart `deadline_at` for the next stage (§6.4); `testcase` upserts an evaluation (shadow: the shadow row) |
 | T5 | `process` → unchanged | any request that fails the lease check | — | `409 lost`; nothing written; logged; the agent kills the runner |
 | T6 | `process` → `success` | `complete(done)` | lease check; every snapshot testcase has a result; live testcase ids = snapshot ids | score from the snapshot; `set_grading_complete`; lease token kept so a repeated complete is a 200 no-op. Shadow: results into the shadow row, `graded`, diff if the live generation is final |
+| T6b | `process` → `error` | `complete(done)` | lease check; guards of T6 hold; the scorer raises (for example every testcase weight is zero) | `result` = the scorer's message; submission `grader_error` with that message; answered 200, so the agent does not retry a request that can never succeed. A snapshot with no testcases is not this case: it is scored as the legacy path does it, `done`, 0 points, "No testcase" (T6) |
 | T6a | `process` → unchanged | `complete(done)` with results missing | lease check | 422 with the missing ids; the agent reports `agent_exception` (T9) |
 | T7 | `process` → `error` | `complete(done)` | lease check; live testcase ids ≠ snapshot ids | `result` "dataset changed during grading"; `add_judge_job` starts a new generation (T1) |
 | T8 | `process` → `success` | `complete(compilation_error)` | lease check | the `compiled` event already set the submission; event `completed` |
 | T9 | `process` → `wait` / `error` | failure report, **job** domain | lease check | worker added to `excluded_worker_ids`; clear the attempt; at the third attempt → `error`, submission `grader_error` (shadow: row `failed`) |
 | T10 | `process` → `wait` | failure report, **worker** domain | lease check | `attempts` − 1 (not this job's fault); clear the attempt; the agent pauses itself, so no exclusion is needed |
-| T11 | `process` → `wait` / `error` | failure report, **dataset** domain | lease check | dataset quarantined; `attempts` − 1; clear the attempt. Except a first `file_gone`: no quarantine; `error` and `add_judge_job` (T1), so the new generation's snapshot names files the server still holds; a `file_gone` from that new generation quarantines the dataset |
+| T10a | `process` → `wait` | failure report, **capability** domain (`net_gate_missing`) | lease check | `attempts` − 1; clear the attempt; no exclusion and no pause: the agent no longer reports `net`, so its claims stop matching the job; the report is the worker's `last_failure` and turns the health line red |
+| T11 | `process` → `wait` / `error` | failure report, **dataset** domain | lease check | dataset quarantined; `attempts` − 1; clear the attempt. Except a first `file_gone` (the job's `resnapshot_of_id` is null): no quarantine; `error` and `add_judge_job` (T1) with `resnapshot_of_id` := this job, so the new generation's snapshot names files the server still holds; a `file_gone` from that new generation quarantines the dataset |
 | T12 | `process` → `wait` / `error` | sweep: lease expired | dial still routes the submission to the pool (shadow: always) | clear the attempt; at the third attempt → `error`, submission `grader_error` (shadow: row `failed`) |
 | T13 | `process` → `error` | sweep: lease expired | dial no longer routes to the pool | `result` "converted to legacy"; `add_judge_job` starts a legacy generation |
 | T14 | `process` → `wait` / `error` | sweep: ceiling passed | — | as T9 with class `timeout`; job id listed `lost` in that worker's next heartbeat reply |
 | T15 | `wait` → `error` | `JudgeRouting.reconcile!` after a dial change | row locked with `SKIP LOCKED` and still `wait` (a job claimed meanwhile is left to finish); non-shadow; dial no longer routes to the pool | `result` "converted to legacy"; `add_judge_job` starts a legacy generation |
+| T15a | `wait` → `error` | *Send to legacy* on the health line (§7.2) | row locked with `SKIP LOCKED` and still `wait`; non-shadow | `result` "converted to legacy"; `add_judge_job` with the pool route switched off for this call starts a legacy generation; audited |
 | T16 | `wait` / `process` → `error` | rejudge: `add_judge_job` for the same submission | — | `Job.supersede!` (4.7.2) moves every waiting or processing job of the submission — pool, legacy and shadow — to `error`, "superseded by rejudge"; a `process` job's next request fails the lease check (T5); `shadow_gradings` rows of the old generation → `superseded` |
 | T17 | `process` → `wait` | `release` | lease check | `attempts` − 1; clear the attempt |
 | T18 | `error` → `wait` | Retry / Retry All | current generation; submission exists and is not `done` / `compilation_error` (`Job.split_retryable`, 4.7.2) | `attempts` 0; `excluded_worker_ids` cleared |
 | T19 | (dataset) quarantined → released | *Release* on the Graders page | — | its waiting jobs become claimable again; audited |
-| T20 | `success` / `error` → deleted | `Job.clean_old_job` | age (1 day / 30 days) | events deleted with the job |
+| T20 | `success` / `error` → deleted | `Job.clean_old_job`; *Clear All* (error rows) | age (1 day / 30 days); none for *Clear All* | events deleted with the job |
 
 What the table guarantees, and the review round 1 point each line closes:
 a superseded job can never write the submission (T5, T16; point 2); a
 retried request never writes twice (T4, T6; point 3); no `grade` job is
-left without a path once the dial moves (T13, T15; point 4); a hung runner
-ends at its ceiling (T14; point 5); a bad dataset stops itself, not the
+left without a path once the dial moves (T13, T15; point 4), and one no
+worker can take is shown and can be sent to legacy (T15a; round 2 F10); a
+hung runner ends at its ceiling (T14; point 5); a bad dataset stops itself, not the
 workers (T11; point 6); a shadow job never touches the submission (T2, T6,
 T12; point 1).
 
@@ -703,12 +799,39 @@ constant checked in the handshake.
 (typed reader), `Compiler::*` (today's per-language classes, minus
 ActiveRecord), `Evaluator`, `Checker`, `IsolateRunner`, `LanguageProfile`
 (today's constants from `Problem#exec_filename`,
-`JudgeBase#isolate_options_by_lang`, `#isolate_need_cg_by_lang`, overridable
-by envelope values), and a `ResultSink` interface (`compiled`, `testcase`,
-`done`, `failed`). `app/engine/*` becomes adapters: `EnvelopeBuilder` (AR →
-envelope), `ActiveRecordSink` (today's writes), and the legacy `Grader` loop
-calls the library. `Scorer` stays in the Rails app (it is DB arithmetic).
-`engine:smoke` and `Replay::*` prove equivalence at every slice.
+`JudgeBase#builtin_isolate_options`, `#isolate_need_cg_by_lang`, overridable
+by envelope values), a `HostConfig`, and a `ResultSink` interface
+(`compiled`, `testcase`, `done`, `failed`). `app/engine/*` becomes adapters:
+`EnvelopeBuilder` (AR → envelope), `ActiveRecordSink` (today's writes), and
+the legacy `Grader` loop calls the library. `Scorer` stays in the Rails app
+(it is DB arithmetic). `engine:smoke` and `Replay::*` prove equivalence at
+every slice.
+
+**`HostConfig`** (review round 2, F1) is everything the engine reads about
+the machine it runs on, and the only place it reads it from: compiler
+paths, the isolate path, the host options (`isolate_options`,
+`compiler_options`), the checker and initializer timeouts, the
+`sandbox_network` block, and the judge directories. The legacy path fills
+it from `worker.yml`, the agent from `agent.yml`. The library never reads
+`Rails.configuration.worker`. The sandbox options of a run are the
+envelope's `language.isolate_options` followed by `HostConfig`'s for that
+language; the host tools that exist today (`SandboxDetect`,
+`WorkerConfigPatch`, `LangCheck`, `SandboxNetwork`) move onto the library
+and `HostConfig` with the engine (§12).
+
+**What the sink is told** (review round 2, F6 and F7):
+
+- `testcase(...)` carries isolate's status with the result. When isolate
+  itself fails on one testcase (status `XX`), the library still reports
+  it through `testcase` and goes on, because that is what the legacy path
+  does: the testcase gets `!` (`Evaluation` result `grader_error`) and
+  grading continues. `ActiveRecordSink` keeps exactly that, so phase 0
+  replays legacy grading without a difference. The agent's sink is the
+  one that turns an `XX` into `failed(isolate_failed)` (§9.9).
+- `failed(...)` carries the staff message, the message for the student
+  and the two flags `GraderError` has today (`end_job`,
+  `update_submission`), so the legacy adapter can keep its behaviour and
+  the agent can fill the failure report (§6.6).
 
 ### 9.2 Process model
 
@@ -782,7 +905,16 @@ worker:
 
 Phase 0 keeps the per-language compile classes in the library, keyed by
 `language.name`, with `LanguageProfile` holding the constants the envelope
-can override. Moving the constants into `languages` table columns and
+can override. `LanguageProfile` holds language-level values only. What a
+host adds — a mount for the JDK's configuration directory, the Pascal unit
+directory as a compiler flag, the directory of the `digital` jar — comes
+from `HostConfig` (§9.1), is never in an envelope, and is worked out per
+host by the detect command (`engine:detect` on a legacy host, `cafe-judge
+detect` on a pool worker; both write it into the host's file and never
+change a line that is there). A language whose compiler path is missing on
+the host is a grading error that says so (rev 2284); on the pool the job
+is never claimed by such a worker, because the worker does not report
+`lang:<name>`. Moving the constants into `languages` table columns and
 building the envelope from them is the backlog item (issue #42), listed as
 an optional slice in phase 1 (§12); the protocol does not change when it
 lands.
@@ -818,13 +950,30 @@ lands.
 ### 9.6 Capabilities and admission
 
 At start the agent detects: `lang:<name>` for every compiler path in config
-that exists, `cg` if `isolate --cg --init` succeeds, `postgres` if
-`postgres:` is configured, `net` if `allow_share_net: true`, `mem:<MB>` from
-the host. It refuses to start with `runners > cores − reserve_cores`, and
+that exists, `cg` if `isolate --cg --init` succeeds, `mem:<MB>` from the
+host. It refuses to start with `runners > cores − reserve_cores`, and
 pauses claims while the 1-minute load average exceeds `cores × 1.5` or disk
-is low. `wall_slack_s` (default 0.5, today's constant in `IsolateRunner`) is
-a config value so a VM with steal time can be given more slack without a
-code change.
+is low. There is no timing setting: the limits arrive in the envelope
+(§6.3). Revision 2's `wall_slack_s` is gone; it described the rule before
+rev 2342, and a per-worker value would make a verdict depend on the worker.
+
+Two capabilities are proven by a test, not read from the config, and the
+test is repeated while the agent runs (review round 2, F5 and F10):
+
+- **`net`**: `sandbox_network.allow` is non-empty and the network gate's
+  self-test passes (network gate spec §4.3: a sandboxed program with
+  network is refused on an address that is not on the list). The agent
+  runs it at start, and again before the run phase of every network job
+  unless it passed within the last 60 seconds, as the legacy evaluator
+  does. A failure there is `net_gate_missing` (§6.7): the job goes back
+  unspent and the agent stops reporting `net` until the test passes again
+  (it retries every minute). A network dataset therefore never runs on a
+  worker whose rule was removed after it started.
+- **`postgres`**: `postgres:` is configured and a program in a box with
+  network can connect to it. On a host with the network gate installed
+  that needs `sandbox_network: postgres: true`; without it the connection
+  is refused, and a worker that reported `postgres` from its config alone
+  would grade every PostgreSQL submission as wrong.
 
 **Per-phase deadlines** (review round 1 point 5). The agent gives every
 phase its own deadline and, at expiry, kills the runner's process group,
@@ -836,12 +985,13 @@ initializer, which is reported as `initializer_failed` (a dataset fault,
 |---|---|
 | fetch | 60 s plus 1 s per MB still to download |
 | init (dataset initializer) | `initializer_timeout_s`, default 120 s (as `JudgeBase::INITIALIZER_TIMEOUT`) |
-| compile | the envelope's `language.compile_timeout_s` + 10 s |
-| run, per testcase | isolate's own time and wall limits already bound it; the agent adds a backstop of wall limit × 2 + 5 s for an isolate that does not return |
+| compile | the envelope's `language.compile_wall_s` + 10 s (isolate's own bound for the compile is its wall-clock limit, 21 s for C++ and 61 s for Go; a deadline below it would turn a slow but legal compile into a job fault) |
+| run, per testcase | isolate's own limits already bound it (`cpu_kill_s`, `wall_limit_s`); the agent adds a backstop of `wall_limit_s` + 5 s for an isolate that does not return |
 | check, per testcase | `checker_timeout_s`, default 30 s (as `JudgeBase::CHECKER_TIMEOUT`); a checker timeout is a `!` on that testcase, not a job failure (§6.6) |
 
-The server's ceiling (§6.4) sits above all of these, for the case where
-the agent itself is what hangs.
+The server's ceiling (§6.4) is built from these same deadlines plus 60 s
+per stage, so it sits above all of them, for the case where the agent
+itself is what hangs.
 
 ### 9.7 Config file
 
@@ -857,7 +1007,6 @@ worker:
   reserve_cores: 1
   judge_dir: /var/lib/cafe-judge
   isolate: /usr/local/bin/isolate
-  wall_slack_s: 0.5
   small_job_s: 3
   cache_max_gb: 20
   compile_mb: 1024
@@ -865,22 +1014,34 @@ worker:
   checker_timeout_s: 30
   initializer_timeout_s: 120
   compilers: {cpp: /usr/bin/g++, c: /usr/bin/gcc, python: /usr/bin/python3, java: /usr/bin/javac, …}
+  # written by `cafe-judge detect WRITE=1`, never by hand (§9.4):
+  # isolate_options: {java: "-d /etc/java-21-openjdk"}
+  # compiler_options: {pas: "-Fu/usr/lib/x86_64-linux-gnu/fpc/3.2.2/units/x86_64-linux/*"}
   # postgres: {host: 127.0.0.1, port: 5432, …}
-  # allow_share_net: false
+  # sandbox_network:            # network gate spec §4.2; absent = no `net`
+  #   allow: ["192.0.2.10:443"] # ip:port, TCP
+  #   postgres: true            # let boxes reach this host's PostgreSQL
 servers:
   - {name: cp-grader, url: https://grader.nattee.net/grader, token: "…", weight: 3}
   - {name: cedt,      url: http://10.0.5.80,                 token: "…", weight: 1}
 ```
 
 Adding a server is one line; rotating a token is one value; both take
-effect on SIGHUP.
+effect on SIGHUP. `sandbox_network` replaces revision 2's
+`allow_share_net: true`, which would have given a network program every
+address the worker can reach. After a change to it an operator reinstalls
+the firewall rule with root (`cafe-judge netgate` prints the rule and the
+commands, as `engine:netgate` does); the agent itself never runs as root.
 
 ### 9.8 Logs and CLI
 
 - `log/agent.log`, rotated by size (10 × 50 MB); one `agent.log` per job
   directory, kept with it for 24 h. No single ever-growing judge log.
-- `bin/cafe-judge`: `check` (config + capabilities, exit non-zero if the
-  host cannot start), `status` (servers, runners, current jobs, last error
+- `bin/cafe-judge`: `check` (config + capabilities, including the
+  per-language compile-and-run check that `engine:langcheck` does today
+  and the two capability tests of §9.6; exit non-zero if the host cannot
+  start), `detect` (the host options this machine needs, §9.4), `netgate`
+  (§9.7), `status` (servers, runners, current jobs, last error
   per server), `job <server> <id>` (that job's log and artifacts), `replay
   <envelope.json>` (run a downloaded envelope locally with a null sink, the
   reproduction tool for failure reports), `drain`.
@@ -894,7 +1055,8 @@ stops.
 |---|---|---|
 | compiler binary missing, `isolate` missing, `--cg` unsupported | `missing_compiler` | worker: the agent pauses itself for every server |
 | `ENOSPC`, disk below threshold | `disk_full` | worker |
-| isolate returns `XX` | `isolate_failed` | job; worker on the second within 10 minutes |
+| isolate returns `XX` (reported by the library as a testcase result, §9.1; the agent's sink makes it a failure) | `isolate_failed` | job; worker on the second within 10 minutes |
+| the network gate's self-test fails before a network run (§9.6) | `net_gate_missing` | capability: the job goes back unspent, the agent stops reporting `net` |
 | uncaught exception in a runner or the agent's job handling, a runner crash | `agent_exception` | job; worker on the third within 10 minutes |
 | a phase passes its deadline (§9.6), the server's ceiling passes | `timeout` | job |
 | dataset initializer exits non-zero or times out | `initializer_failed` | dataset: quarantine |
@@ -932,11 +1094,25 @@ the smoke step (replaces `engine:smoke` on worker-only hosts). The per-host
 - Any authenticated worker may fetch any file the server holds by its hash;
   the files endpoint does not check that a leased job names the file. The
   token is already a grade-altering secret, so this adds no new trust.
+- **Network for a sandboxed program is per dataset and gated** (network
+  gate spec): only a dataset an admin switched on runs with `--share-net`,
+  only in its run phase, and only on a worker that proved its firewall
+  rule lets box users reach the worker's address list and nothing else
+  (§9.6). The list is per worker: every network dataset of every server
+  the worker serves can reach every address on it, so a pooled worker's
+  list is the union its operator accepts. With `postgres: true` the
+  worker's own PostgreSQL is on that list too, and a network dataset's
+  program could then try to connect to it; `cafe-judge check` warns when a
+  worker has both an `allow` list and `postgres: true`, and the simple
+  rule is to give the two jobs to different workers. What the gate does
+  not cover is in the network gate spec §4.3.
 - **Checkers and initializers run inside isolate** in the agent (phase 0
   slice 0.3): their own box, no network except the PostgreSQL connection
   an initializer needs (`--share-net`, only on a worker with the `postgres`
-  capability), the job directory read-only apart from their output, and
-  the deadlines of §9.6. The agent runs as its own unprivileged user
+  capability; on a gated host the box's user is inside the gate's range,
+  so that connection needs `sandbox_network: postgres: true`), the job
+  directory read-only apart from their output, and the deadlines of
+  §9.6. The agent runs as its own unprivileged user
   `cafe-judge`; `agent.yml`, which holds every server's token, is readable
   by that user only, so nothing inside a box can read it. The legacy path
   gets the same sandbox in slice 0.3, with a `worker.yml` switch
@@ -1013,24 +1189,24 @@ contest is active on that server and never on an exam day.
 | Phase / slice | Content | Size |
 |---|---|---|
 | **Pre-phase-0 hardening** — shipped in 4.7.2 (revs 2251–2254): bounded checker and initializer, stuck-box watchdog, rejudge supersede + chain check, unique evaluations, retry guards (§8.1) | | done |
-| **0 — engine extraction** (standalone value: cleaner engine, sandboxed checkers, groundwork for issue #42). Slices in this order: 0.1, 0.2, 0.5, 0.3, 0.4 | | 3–4 weeks |
-| 0.1 | `lib/cafe_judge/envelope.rb` + `EnvelopeBuilder` (AR → envelope) + JSON schema + builder tests | 1 |
-| 0.2 | `Compiler::*` on the envelope; `ActiveRecordSink`; legacy `process_job_compile` through the library | 1–2 |
+| **0 — engine extraction** (standalone value: cleaner engine, sandboxed checkers, groundwork for issue #42). Slices in this order: 0.1, 0.2, 0.5, 0.3, 0.4 | | 4–5 weeks |
+| 0.1 | `lib/cafe_judge/envelope.rb` + `EnvelopeBuilder` (AR → envelope) + JSON schema + builder tests; **`HostConfig` and the split of sandbox options into language-level and host parts** (§9.1), which the builder needs before it can fill `language.isolate_options`; the timing fields and `network_access` in the snapshot | 1–2 |
+| 0.2 | `Compiler::*` on the envelope and `HostConfig`; `ActiveRecordSink`; legacy `process_job_compile` through the library; `SandboxDetect`, `WorkerConfigPatch` and the compile half of `LangCheck` on the library (`engine:detect`, `engine:langcheck` keep working) | 2 |
 | 0.5 (before 0.3) | `ReplayDiff` compares points and per-testcase scores (§11); `engine:smoke` and `Replay::*` through the library; replay diff on 100 sampled submissions per language on the prod copy, recorded in the ledger | 1 |
-| 0.3 | `Evaluator` + `Checker` + `IsolateRunner` on the envelope; legacy evaluate through the library; **checkers and initializers inside isolate** with the `checker_sandbox` fallback switch (§10), proven by the replay test of every custom-checker and PostgreSQL dataset and a fleet census of checker types | 3 |
-| 0.4 | `LanguageProfile` registry replacing the scattered constants | 1 |
+| 0.3 | `Evaluator` + `Checker` + `IsolateRunner` on the envelope; legacy evaluate through the library; **checkers and initializers inside isolate** with the `checker_sandbox` fallback switch (§10), proven by the replay test of every custom-checker and PostgreSQL dataset and a fleet census of checker types; `SandboxNetwork` and the run half of `LangCheck` on the library (`engine:netgate` keeps working); an engine test of the network run path (the replay cannot cover it: `engine:smoke` skips network datasets on purpose); on a host with the network gate installed, a PostgreSQL initializer in its box reaches PostgreSQL with `postgres: true` and fails as the notice says without it | 3–4 |
+| 0.4 | `LanguageProfile` registry replacing the scattered language-level constants (the host part already moved in 0.1) | 1 |
 | **1 — server side** (standalone value: timeline + error card for legacy boxes too; tokens replace the passcode) | | 4–5 weeks |
 | 1.1 | `judge_workers` table, model, token page with rotation (two digests), audit actions | 1 |
-| 1.2 | `jobs` columns incl. `envelope` and `deadline_at`, `grade` kind, legacy exclusion and `grade` as a chain start (§7.3), `submissions.current_job_id`, dial keys, routing in `add_judge_job`, `JudgeRouting.reconcile!` | 1–2 |
+| 1.2 | `jobs` columns incl. `envelope` and `deadline_at`, `grade` kind, legacy exclusion (claim, reclaim, *Clear All*, *Retry All*) and a non-shadow `grade` as a chain start (§7.3), `submissions.current_job_id`, dial keys, routing in `add_judge_job`, `JudgeRouting.reconcile!` | 1–2 |
 | 1.3 | judge API: heartbeat with `{job_id, lease}` pairs + policy, two-step claim, files by hash; `blob_digests` + backfill; 24 h file retention | 2 |
-| 1.4 | progress + complete + failure report under the rules of §6.2; server-side scoring from the snapshot; `judge_lease_sweep` (1 minute, ceiling); `judge_job_events`, also written by the legacy `take_oldest_waiting_job` / `Job#report` (`claimed`, `completed`), so the timeline covers legacy boxes from this slice on; contract tests for every §7.8 transition | 2–3 |
-| 1.5 | Graders page: Judge Workers card (manual and automatic pause), health line, job timeline, failure detail, envelope download | 2 |
+| 1.4 | progress + complete + failure report under the rules of §6.2; server-side scoring from the snapshot, with the scorer-error and no-testcase cases (T6, T6b); `judge_lease_sweep` (1 minute, per-stage ceiling); `judge_job_events`, also written by the legacy `take_oldest_waiting_job` / `Job#report` (`claimed`, `completed`), so the timeline covers legacy boxes from this slice on; contract tests for every §7.8 transition | 2–3 |
+| 1.5 | Graders page: Judge Workers card (manual and automatic pause), health line incl. jobs no worker can take and *Send to legacy* (T15a), job timeline, failure detail, envelope download | 2 |
 | 1.5a | fault domains on the server: `excluded_worker_ids`, dataset quarantine and *Release*, the quarantine list on the Graders page | 1 |
 | 1.6 | shadow mode: separate enqueue (`ShadowGrading.enqueue`), `shadow_gradings`, diff when both are final, shadow card | 1 |
 | 1.7 | rswag spec + `swagger/judge/v1.yaml` + `/api-docs` entry + `doc/Judge-Worker-Pool.md` | 1 |
 | 1.8 (optional, issue #42) | `languages` columns for the profile values; builder reads them | 1–2 |
 | **2 — agent** | | 4–6 weeks |
-| 2.1 | skeleton, config, capabilities detection, `cafe-judge check` | 1 |
+| 2.1 | skeleton, config, capabilities detection with the `net` and `postgres` tests (§9.6), `cafe-judge check` / `detect` / `netgate` | 1–2 |
 | 2.2 | HTTP client, claim loops, heartbeat + policy applier, version handshake | 1–2 |
 | 2.3 | runners (fork), box lifecycle, pipe protocol, crash recovery | 2 |
 | 2.4 | cache by hash, job directories, initializer workspace with its own PostgreSQL schema (§9.5), janitor | 1–2 |
@@ -1066,7 +1242,6 @@ re-queues them).
 | Central broker (approach C) with a fleet dashboard | the server × worker config matrix or cross-server priority becomes a recurring operator chore |
 | Server → worker wake-up nudge | measured idle polling load on Passenger matters; `poll_ms` in the policy is the first lever |
 | isolate box reuse across testcases of one submission (init once, run many) | profiling shows isolate init/cleanup dominates short testcases |
-| Proportional wall slack (e.g. `max(2×, +1 s)`) | false timeouts appear on a worker that cannot be given dedicated cores |
 | Storing testcase outputs for the timeline | a diagnosis needs them; `evaluations.output` exists unused |
 | Preemption of a running phase for a higher-priority job | a measured case where exam compiles wait behind long runs despite the compile lane |
 | Files endpoint serving only hashes named by a job leased to the asking worker | workers are no longer all trusted alike (e.g. a worker run by another department) |
@@ -1184,3 +1359,54 @@ re-queues them).
 - **2026-10-08** — **Pre-phase-0 hardening shipped** as 4.7.2 (revs
   2251–2254); where the code differs from the handoff's sketch it is
   recorded in §8.1, and the pool keeps the same behaviour.
+- **2026-12-02** — **Revision 3, after review round 2** (eleven points,
+  all verified against the code at rev 2351; table in the handoff §2).
+  One blocked phase-0 planning: the envelope would have carried the web
+  host's sandbox mounts.
+- **2026-12-02** — **Host options never travel** (F1): the envelope holds
+  language-level sandbox options; each host adds its own from its file
+  through `HostConfig`, the one place the engine reads the machine from.
+  The split moves into slice 0.1, because the envelope builder needs it
+  (§6.3, §9.1, §9.4, §12).
+- **2026-12-02** — **The timing rule travels** (F3): the server computes
+  the CPU kill point and the wall-clock limits with the rule of rev 2342
+  and puts them in the envelope; `wall_slack_s` and the deferred
+  "proportional wall slack" row are removed, since rev 2342 is that rule
+  (§6.3, §9.6, §14).
+- **2026-12-02** — **Ceiling per stage, from the agent's own deadlines**
+  (F2). *Claude's choice, approved by dae 2026-12-03:* three stages (claim,
+  `compiled`, `run_started`) with a new `run_started` event, and a fixed
+  10 minutes for the wait between compile and run. The reviewer asked only
+  that the ceiling be the sum of the deadlines and restart at `compiled`;
+  the extra event keeps the wait for a run-lane runner out of the run's
+  own bound (§2, §6.4, §6.5, §9.6).
+- **2026-12-02** — **Network through the gate** (F5; network gate spec
+  §4.5): `dataset.network_access` in the snapshot, `requires: net` from
+  it, `sandbox_network` in `agent.yml` instead of `allow_share_net`. `net`
+  is proven by the self-test and proven again before a network run, within
+  60 seconds. *Claude's choice, approved by dae 2026-12-03:* a fourth fault domain, **capability**, for
+  `net_gate_missing` — the job goes back unspent and the worker drops the
+  capability, instead of pausing the worker for every server (§6.6, §6.7,
+  §7.8 T10a, §9.6, §9.9, §10).
+- **2026-12-02** — **`postgres` is a tested capability** (F10): a connect
+  test from inside a box, because on a gated host the config alone does
+  not say whether a box can reach PostgreSQL (§9.6).
+- **2026-12-02** — **A job no worker can take is shown, not converted**
+  (F10). *Claude's choice, approved by dae 2026-12-03:* the health line lists it after 5 minutes with
+  *Send to legacy*; no automatic conversion, because the legacy queue does
+  not route by host (§7.2, §7.5, §7.8 T15a).
+- **2026-12-02** — **Only a non-shadow `grade` row starts a chain** (F4);
+  the legacy reclaim, *Clear All* and *Retry All* are narrowed or extended
+  for `grade` rows (F8) (§7.3).
+- **2026-12-02** — **The sink keeps legacy behaviour for isolate `XX`**
+  (F6) and **`failed` carries the student's message** (F7); a scorer error
+  at complete ends the job with a 200, and a snapshot with no testcases is
+  scored as today (T6, T6b) (§6.6, §9.1, §7.8).
+- **2026-12-02** — **24 h file retention is an allowance, not a bound**
+  (F9): the `410` path is what keeps grading correct; `resnapshot_of_id`
+  marks a job that replaced a `file_gone` one (§7.1, §7.8 T11).
+- **2026-12-02** — **Phase 0 carries the host tools** (F11): detect,
+  langcheck and the network gate move onto the library in slices 0.2 and
+  0.3, with a gated-host check and a test of the network run path (§12).
+- **2026-12-03** — **Revision 3 approved** (dae), with the three choices
+  above. Phase-0 planning starts.

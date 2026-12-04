@@ -23,7 +23,7 @@
       data: {turbo: true}} do |f|
       = f.hidden_field :problem_order, 'data-contest-target': 'problemOrderFormIds'
 
-  .d-flex.justify-content-between.align-items-center.mb-3
+  .d-flex.flex-wrap.justify-content-between.align-items-center.gap-2.mb-3
     .d-flex.align-items-center.gap-2
       %h2.fw-bold.text-dark.mb-0.font-monospace
         = @contest.name
@@ -33,14 +33,16 @@
         %span.badge.bg-warning-subtle.text-warning-emphasis.border.border-warning-subtle.rounded-pill.fw-medium{data: {bs_toggle: 'tooltip'}, title: "Until #{@contest.outside_login_block_ends_at.strftime('%d/%b/%Y %H:%M')}"}
           %small= "#{User.outside_login_name} off for students"
 
-    .d-flex.gap-2
+    .d-flex.flex-wrap.gap-2
       -# "Finish open vivas" — closes every still-open viva session of this
       -# contest in one click (answered → grading, greeting-only → archived).
-      -# Flavor A button_to with a turbo-confirm that names the current count.
+      -# Flavor A button_to with a turbo-confirm that names the current count;
+      -# while the contest still runs the dialog asks for the contest name and
+      -# adds it to the request as confirm_text (ContestsHelper#finish_open_vivas_confirm).
       - if @contest.problems.viva_exam.exists?
         - open_vivas = @contest.open_viva_sessions.count
         = button_to finish_open_vivas_contest_path(@contest), class: 'btn btn-outline-warning btn-flex',
-          form: {class: 'd-inline', data: {turbo: true, 'turbo-confirm': "Finish #{pluralize(open_vivas, 'open viva session')}? Answered sessions are sent to grading; greeting-only sessions are archived."}} do
+          form: {class: 'd-inline', data: {turbo: true, 'turbo-confirm': finish_open_vivas_confirm(@contest, open_vivas)}} do
           = mdi(:stop_circle, 'me-1') + 'Finish open vivas'
           %span#open-viva-count.badge.bg-warning-subtle.text-warning-emphasis.border.border-warning-subtle.rounded-pill.ms-1= open_vivas
         = render 'viva_status', contest: @contest
@@ -317,6 +319,7 @@
                     %thead
                       %tr
                         %th Number
+                        %th{'aria-label': 'Show details'}
                         %th{'aria-label': 'Drag to reorder'}
                         %th Name
                         %th Full name

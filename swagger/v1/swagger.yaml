@@ -290,7 +290,7 @@ paths:
       parameters: []
       responses:
         '200':
-          description: dataset updated
+          description: network_access is set by an admin
           content:
             application/json:
               schema:
@@ -1593,6 +1593,10 @@ components:
         initializer_filename:
           type: string
           nullable: true
+        network_access:
+          type: boolean
+          description: Programs may open TCP connections to the addresses on the judge
+            host's allow list (see the sandbox network gate)
         testcase_count:
           type: integer
         files:
@@ -1660,6 +1664,10 @@ components:
               type: string
             initializer_filename:
               type: string
+            network_access:
+              type: boolean
+              description: 'Admin only: silently ignored for other callers (never
+                forced off)'
     UserAdmin:
       type: object
       additionalProperties: false

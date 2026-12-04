@@ -23,40 +23,41 @@
     .col-lg-6
       %div{style: 'height: 1px', 'data-datatables--init-score-table-target': 'totalScoreChartContainer'}
         %canvas#chart_2{'data-datatables--init-score-table-target': 'totalScore'}
-  %table#table.table.datatable.table-hover
-    %thead
-      %tr
-        %th.text-end{rowspan: 2} #
-        %th{rowspan: 2} Login
-        %th{rowspan: 2} Name
-        %th{rowspan: 2} Contest Remark
-        %th{rowspan: 2} Seat
-        %th.border-end{rowspan: 2} Last Seen
-        - problems.each do |problem|
-          %th.border-end.text-center.prob-header{colspan: (show_deduction ? 3 : false), 'data-dt-order': 'disable', 'data-datatables--init-score-table-target': 'probHeader'}=problem.name.gsub('_',' ')
-        %th.border-end.text-center.sum-header{colspan: (show_deduction ? 2 : false), 'data-dt-order': 'disable'} Sum
-      %tr
-        - problems.each do |problem|
+  .table-responsive
+    %table#table.table.datatable.table-hover
+      %thead
+        %tr
+          %th.text-end{rowspan: 2} #
+          %th{rowspan: 2} Login
+          %th{rowspan: 2} Name
+          %th{rowspan: 2} Contest Remark
+          %th{rowspan: 2} Seat
+          %th.border-end{rowspan: 2} Last Seen
+          - problems.each do |problem|
+            %th.border-end.text-center.prob-header{colspan: (show_deduction ? 3 : false), 'data-dt-order': 'disable', 'data-datatables--init-score-table-target': 'probHeader'}=problem.name.gsub('_',' ')
+          %th.border-end.text-center.sum-header{colspan: (show_deduction ? 2 : false), 'data-dt-order': 'disable'} Sum
+        %tr
+          - problems.each do |problem|
+            - if show_deduction
+              %th Raw
+              %th Deduct
+            %th Final
           - if show_deduction
             %th Raw
-            %th Deduct
           %th Final
-        - if show_deduction
-          %th Raw
-        %th Final
-    %tfoot
-      %tr.fw-bold
-        %td
-        %td Summation
-        %td
-        %td
-        %td
-        %td
-        - problems.each do |problem|
+      %tfoot
+        %tr.fw-bold
+          %td
+          %td Summation
+          %td
+          %td
+          %td
+          %td
+          - problems.each do |problem|
+            - if show_deduction
+              %td.text-end{id: "sum-raw-#{problem.id}"}
+              %td.text-end{id: "sum-deduction-#{problem.id}"}
+            %td.text-end{id: "sum-final-#{problem.id}"}
           - if show_deduction
-            %td.text-end{id: "sum-raw-#{problem.id}"}
-            %td.text-end{id: "sum-deduction-#{problem.id}"}
-          %td.text-end{id: "sum-final-#{problem.id}"}
-        - if show_deduction
-          %td#grand-total-raw.text-end
-        %td#grand-total-final.text-end
+            %td#grand-total-raw.text-end
+          %td#grand-total-final.text-end

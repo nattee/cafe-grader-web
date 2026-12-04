@@ -101,6 +101,59 @@ class ContestTest < ActiveSupport::TestCase
     assert_includes contest.users, users(:james)
   end
 
+  # --- running window (the guard on "Finish open vivas", design 2026-12-04) ---
+
+  test "running_for_anyone? spans the earliest start offset to the longest extra time" do
+    contest = contests(:contest_a)
+    contest.update_columns(start: 1.hour.from_now, stop: 3.hours.from_now)
+    assert_not contest.running_for_anyone?, "before the start nobody is sitting it"
+    contests_users(:james_in_contest_a).update!(start_offset_second: 7200)
+    assert contest.running_for_anyone?, "a 2 h start offset opens james's window now"
+
+    contests_users(:james_in_contest_a).update!(start_offset_second: 0)
+    contest.update_columns(start: 3.hours.ago, stop: 10.minutes.ago)
+    assert_not contest.running_for_anyone?
+    contests_users(:jack_in_contest_a).update!(extra_time_second: 1200)
+    assert contest.running_for_anyone?, "jack's 20 min extra time is not over"
+  end
+
+  test "running_for_anyone? counts students only, disabled ones included" do
+    contest = contests(:contest_a)
+    contest.update_columns(start: 3.hours.ago, stop: 10.minutes.ago)
+    contests_users(:mary_editor_contest_a).update!(extra_time_second: 1200)
+    assert_not contest.running_for_anyone?, "an editor's extra time does not keep the contest running"
+    contests_users(:disabled_in_contest_a).update!(extra_time_second: 1200)
+    assert contest.running_for_anyone?, "a disabled student row still counts, like the outside-login block"
+  end
+
+  test "running_for_anyone? is false without a start or a stop" do
+    contest = contests(:contest_a)
+    assert contest.running_for_anyone?
+    contest.update_columns(stop: nil)
+    assert_not contest.running_for_anyone?
+    contest.update_columns(stop: 1.hour.from_now, start: nil)
+    assert_not contest.running_for_anyone?
+    assert_equal 0, contest.students_in_their_window
+  end
+
+  test "students_in_their_window counts enabled students whose own window contains now" do
+    contest = contests(:contest_a)
+    contest.update_columns(start: 3.hours.ago, stop: 10.minutes.ago)
+    contests_users(:james_in_contest_a).update!(extra_time_second: 1200)
+    assert_equal 1, contest.students_in_their_window
+    contests_users(:disabled_in_contest_a).update!(extra_time_second: 1200)
+    assert_equal 1, contest.students_in_their_window, "a disabled row cannot be sitting the exam"
+    contests_users(:mary_editor_contest_a).update!(extra_time_second: 1200)
+    assert_equal 1, contest.students_in_their_window, "editors are staff"
+  end
+
+  test "outside_login_block_ends_at is the end of the running window" do
+    contest = contests(:contest_a)
+    contests_users(:james_in_contest_a).update!(extra_time_second: 600)
+    assert_equal contest.stop + 600.seconds, contest.outside_login_block_ends_at
+    assert_equal contest.window_ends_at, contest.outside_login_block_ends_at
+  end
+
   # --- finish_open_vivas! (the contest page's "Finish open vivas" button) ---
 
   def viva_language

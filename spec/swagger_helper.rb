@@ -63,6 +63,7 @@ RSpec.configure do |config|
               score_param: { type: :string, nullable: true },
               main_filename: { type: :string, nullable: true },
               initializer_filename: { type: :string, nullable: true },
+              network_access: { type: :boolean, description: "Programs may open TCP connections to the addresses on the judge host's allow list (see the sandbox network gate)" },
               testcase_count: { type: :integer },
               files: {
                 type: :object, additionalProperties: false,
@@ -89,7 +90,8 @@ RSpec.configure do |config|
                   evaluation_type: { type: :string, enum: Dataset.evaluation_types.keys },
                   score_param: { type: :string },
                   main_filename: { type: :string },
-                  initializer_filename: { type: :string }
+                  initializer_filename: { type: :string },
+                  network_access: { type: :boolean, description: "Admin only: silently ignored for other callers (never forced off)" }
                 }
               }
             }

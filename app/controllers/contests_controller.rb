@@ -103,7 +103,21 @@ class ContestsController < ApplicationController
   # behind check_finalized on purpose: the 24 h reaper grades open sessions
   # whatever that flag says, so gating here would add friction without a
   # guarantee. One audit row carries the counts when anything changed.
+  #
+  # While the contest still runs for anyone (Contest#running_for_anyone?) the
+  # contest name must come back in confirm_text, which the confirm dialog
+  # fills when it is typed; otherwise nothing is finished. A page loaded
+  # before the start shows the plain dialog and lands here without it
+  # (design 2026-12-04-phone-exam-ops).
   def finish_open_vivas
+    running = @contest.running_for_anyone?
+    if running && params[:confirm_text].to_s.strip != @contest.name
+      @toast = {title: "Contest #{@contest.name}", type: :warning,
+                body: 'The contest is still running, so nothing was finished. Reload the page and type the contest name to confirm.'}
+      render turbo_stream: turbo_stream.append('toast-area', partial: 'toast', locals: {toast: @toast})
+      return
+    end
+
     counts = @contest.finish_open_vivas!
     @toast = {title: "Contest #{@contest.name}"}
     if counts.values.sum.zero?
@@ -118,10 +132,11 @@ class ContestsController < ApplicationController
     end
 
     if (counts[:graded] + counts[:archived]).positive?
-      AuditLog.record!(auditable: @contest, action: 'finish_open_vivas',
-                       object_changes: { 'graded_count'   => [nil, counts[:graded]],
-                                         'archived_count' => [nil, counts[:archived]],
-                                         'skipped_count'  => [nil, counts[:skipped]] })
+      changes = { 'graded_count'   => [nil, counts[:graded]],
+                  'archived_count' => [nil, counts[:archived]],
+                  'skipped_count'  => [nil, counts[:skipped]] }
+      changes['while_running'] = [nil, true] if running
+      AuditLog.record!(auditable: @contest, action: 'finish_open_vivas', object_changes: changes)
     end
     # Toast plus an in-place refresh of the button's open-session badge, so the
     # count drops to what is left (the skipped ones) without a reload.

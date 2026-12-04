@@ -162,6 +162,9 @@ class Checker
     prepare_submission_directory(@sub)
     prepare_dataset_directory(@ds)
     prepare_testcase_directory(@sub, @testcase)
+    # an output that is not a regular file is a wrong answer
+    out_stat = File.lstat(@output_file) rescue nil
+    return EngineResponse::CheckerResult.wrong(comment: 'output is not a regular file') if out_stat && !out_stat.file?
     check_for_required_file
 
     cmd = check_command(@ds.evaluation_type, @input_file, @output_file, @ans_file)

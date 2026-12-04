@@ -128,6 +128,32 @@ RSpec.describe "Datasets API", type: :request do
         end
       end
 
+      response "200", "network_access is set by an admin" do
+        schema "$ref" => "#/components/schemas/DatasetAdmin"
+
+        let(:id) { datasets(:ds_add).id }
+        let(:payload) { { dataset: { network_access: true } } }
+
+        run_test! do |response|
+          expect(JSON.parse(response.body)["network_access"]).to eq(true)
+          expect(datasets(:ds_add).reload.network_access).to eq(true)
+        end
+      end
+
+      response "200", "network_access is ignored for a group editor, other settings still apply", document: false do
+        before { set_grader_config("system.use_problem_group", "true") }
+
+        let(:Authorization) { "Bearer #{jwt_token_for(users(:mary))}" }
+        let(:id) { datasets(:ds_add).id }
+        let(:payload) { { dataset: { network_access: true, memory_limit: 77 } } }
+
+        run_test! do |response|
+          data = JSON.parse(response.body)
+          expect(data["network_access"]).to eq(false)
+          expect(data["memory_limit"]).to eq(77)
+        end
+      end
+
       response "404", "unknown dataset" do
         schema "$ref" => "#/components/schemas/Error"
 

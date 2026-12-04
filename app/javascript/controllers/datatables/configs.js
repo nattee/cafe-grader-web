@@ -158,7 +158,10 @@ export const configs = {
   },
   contestManageProblem: {
     ...baseConfig,
-    responsive: true,
+    // The expand control gets a column of its own (1): Responsive's default
+    // puts it in the first visible cell, which was the drag handle, so on a
+    // phone a tap there started a drag and the row never opened (2026-12-04).
+    responsive: { details: { type: 'column', target: 1 } },
     processing: true,
     rowId: 'id',
     destroy: true,
@@ -186,8 +189,9 @@ export const configs = {
     },
     columns: [
       { data: 'position' },
-      { data: null, className: 'reorder-handle text-muted', orderable: false, defaultContent: '<span class="mi" title="Drag to reorder" style="cursor: grab">drag_indicator</span>' },
-      { data: 'name' },
+      { data: null, className: 'dtr-control', orderable: false, defaultContent: '' },
+      { data: null, className: 'reorder-handle text-muted all', orderable: false, defaultContent: '<span class="mi" title="Drag to reorder" style="cursor: grab">drag_indicator</span>' },
+      { data: 'name', className: 'all' },
       {
         data: 'full_name',
         render: (data, type, row, meta) => {
@@ -220,7 +224,7 @@ export const configs = {
       { data: null, render: renderers.problemActionRenderer, className: 'py-1' }
     ],
     columnDefs: [{ visible: false, targets: [0] },
-    { orderable: false, targets: [1, 2, 3, 4, 5, 6, 7] }],
+    { orderable: false, targets: [1, 2, 3, 4, 5, 6, 7, 8] }],
     drawCallback: function (settings) {
       var api = this.api();
       api.columns.adjust()

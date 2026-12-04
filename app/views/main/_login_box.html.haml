@@ -12,7 +12,10 @@
 
       .card
         .card-body{ style: "background: #eeeeff;"}
-          = form_with url: login_login_path do |f|
+          -# novalidate: the page checks the agreement box itself and says so
+          -# under it (login_agreement_controller); a phone browser showed no
+          -# bubble for `required`, so Login just did nothing (2026-12-04).
+          = form_with url: login_login_path, html: {novalidate: true, data: {controller: 'login-agreement', action: 'submit->login-agreement#check'}} do |f|
             = hidden_field_tag :next, @next_path if @next_path
             .mb-3
               = f.label :login, "Login", class: 'form-label'
@@ -22,8 +25,9 @@
               = f.password_field :password, class: 'form-control'
             - unless GraderConfiguration['right.bypass_agreement']
               .form-check.mb-3
-                %input#accept-agree.form-check-input{type: :checkbox, name: :accept_agree, required: true}
+                %input#accept-agree.form-check-input{type: :checkbox, name: :accept_agree, required: true, data: {login_agreement_target: 'checkbox', action: 'change->login-agreement#clear'}}
                 %label.form-check-label{for: 'accept-agree'} ยอมรับข้อตกลงการใช้งาน
+                .invalid-feedback กรุณาติ๊กยอมรับข้อตกลงการใช้งานก่อนเข้าสู่ระบบ
             .mb-3
               .col-sm-offset-3.col-sm-9
                 = submit_tag t('login.login_submit'), class: 'btn btn-primary'

@@ -49,5 +49,5 @@ module OptionConst
                              compilation_type permitted_lang markdown]
   DATASET_OPTION_FIELDS = %i[time_limit memory_limit score_type
                              evaluation_type score_param main_filename
-                             initializer_filename]
+                             initializer_filename network_access]
 end

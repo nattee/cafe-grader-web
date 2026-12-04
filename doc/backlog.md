@@ -324,6 +324,54 @@ and the guide in the same commit.
 
 ---
 
+## Execution time — what is still open (after the 2026-11-25 CMS-rule change)
+
+The rule itself is decided and built (`doc/decisions.md` 2026-11-25,
+explained in `doc/Execution-Time-Limits.md`). Three
+things were left out on purpose.
+
+**1. Java and Go use more CPU on a host with more cores.** Same cause as the
+numpy case: the runtime starts helper threads per core and the CPU limit
+counts them all. One run each on a 32-core dev machine, an allocation-heavy
+program (2026-11-25): Java 1.60 s of CPU by default against 0.82 s with
+`-XX:ActiveProcessorCount=1` (0.81 s with `-XX:+UseSerialGC`); Go 1.05 s
+against 0.72 s with `GOMAXPROCS=1`. Not changed yet because it makes every
+Java/Go verdict looser and wants a measurement on a real judge host first.
+Fix shape: a JVM flag in `Compiler::Java`'s run script and
+`--env=GOMAXPROCS=1` in `builtin_isolate_options`. Size: an hour plus the
+measurement.
+
+**2. The ise host still carries the two OpenBLAS options in its own
+`worker.yml`** (`isolate_options: python:`). Harmless duplicate now that they
+are built in; drop the line after the deploy.
+
+**3. Machine speed is not compensated (the "speed factor" idea).** A time
+limit means "on whatever host judged it". Looked at 2026-11-25:
+
+- No judge found scales limits from a benchmark program. DOMjudge has a
+  per-*language* factor only and advises turning off frequency scaling;
+  Kattis derives each limit from the jury solutions on the target machine
+  (limit = slowest accepted × 2, slow solutions must exceed limit × 1.5);
+  DMOJ, on moving to hosts "2–5×" faster, rescaled limits from a sample of
+  past submissions and warned some would be wrong; CMS and PC² do nothing.
+- A single number per host is only roughly right — that 2–5× spread is one
+  hardware change, different programs.
+- What cafe-grader already has is better than a benchmark: every stored
+  submission with its per-testcase CPU time, and the `Replay::` harness.
+  Replaying a sample per problem on a new host gives the measured ratio
+  *per problem* and the list of verdicts that flip.
+- Proposed shape, when a hardware change is actually planned: (a) a replay
+  report "old host vs new host" per problem; (b) one optional
+  `time_factor` per host in `worker.yml` (limit × factor, stored time ÷
+  factor), set from that report's median, default 1; (c) per-problem limit
+  edits for the outliers the report names. (b) alone is ~half a day; it is
+  also what a pool of unequal judge hosts needs (the judge-worker overhaul),
+  which may arrive before any hardware change.
+- Caveat for (a): timed-out testcases stored before 2026-11-25 hold
+  wall-clock time, not CPU time; compare passed testcases only.
+
+---
+
 ## Memory accounting for C/C++ — address space vs cgroup (POLICY + a real bug)
 
 **Raised 2026-08-03 from the CMS migration validation.** Three separate things

@@ -57,6 +57,30 @@ class ProblemRoundTripTest < ActiveSupport::TestCase
     end
   end
 
+  test "network_access is exported only when on and imported only for an admin caller" do
+    original = import_dir(EXAMPLES.join("rich"), "rt_net_original")
+    original.live_dataset.update!(network_access: true)
+
+    Dir.mktmpdir do |dump|
+      ProblemExporter.new.export_problem_to_dir(original, base_dir: dump, zip: false)
+      exported_dir = File.join(dump, original.name.parameterize)
+      assert_equal true, YAML.safe_load_file(File.join(exported_dir, "config.yml"))["network_access"]
+
+      pi = ProblemImporter.new(allow_network_access: false)
+      pi.import_dataset_from_dir(exported_dir, "rt_net_denied", user: users(:admin))
+      assert_not pi.problem.reload.live_dataset.network_access?
+
+      pi = ProblemImporter.new(allow_network_access: true)
+      pi.import_dataset_from_dir(exported_dir, "rt_net_allowed", user: users(:admin))
+      assert pi.problem.reload.live_dataset.network_access?
+
+      original.live_dataset.update!(network_access: false)
+      FileUtils.rm_rf(File.join(dump, original.name.parameterize))
+      ProblemExporter.new.export_problem_to_dir(original, base_dir: dump, zip: false)
+      assert_not YAML.safe_load_file(File.join(dump, original.name.parameterize, "config.yml")).key?("network_access")
+    end
+  end
+
   test "dump_problems does not crash (zip default typo)" do
     import_dir(EXAMPLES.join("rich"), "rt_dump")
     Dir.mktmpdir do |dump|

@@ -95,7 +95,12 @@ module JudgeBase
     when 'pas', 'php'
       '-d /etc/alternatives'
     when 'python'
-      '-p -d /venv -E HOME -d /etc/alternatives'
+      # The two *_NUM_THREADS: numpy's OpenBLAS starts one thread per core of
+      # the host at import, and the CPU limit counts every thread — a bare
+      # `import numpy` cost 1.3-1.7 s of CPU on a 20-core judge host against
+      # 0.08 s with one thread (2026-11-20), so the verdict depended on the
+      # host's core count.
+      '-p -d /venv -E HOME -d /etc/alternatives --env=OPENBLAS_NUM_THREADS=1 --env=OMP_NUM_THREADS=1'
     when 'java'
       '-p -d /etc/alternatives'
     when 'haskell'
@@ -103,9 +108,9 @@ module JudgeBase
       # isolate allows a single process/thread without it — every run died
       # with "Ticker: Failed to spawn thread" (signal 6) from the judge hosts'
       # move to Ubuntu 24.04 in 2025-07 until 2026-11.
-      '-p -d /var/lib/ghc -d /tmp:rw'
+      '-p -d /var/lib/ghc'
     when 'digital'
-      "-p -d /etc -d /tmp:rw -d /my_lib=#{Pathname.new(Rails.configuration.worker[:compiler][:digital]).dirname}"
+      "-p -d /etc -d /my_lib=#{Pathname.new(Rails.configuration.worker[:compiler][:digital]).dirname}"
     when 'rust'
       '-p -d /etc/alternatives'
     when 'go'

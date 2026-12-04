@@ -257,6 +257,21 @@ RSpec.describe "Testcases write API", type: :request do
         end
       end
 
+      response "200", "an admin's package that sets network_access: true is audited", document: false do
+        let(:id) { problems(:prob_add).id }
+        let(:file) { build_zip("1.in" => "1 1\n", "1.sol" => "2\n", "config.yml" => "network_access: true\n") }
+        let(:dataset_id) { nil }
+        let(:input_pattern) { nil }
+        let(:sol_pattern) { nil }
+
+        run_test! do |response|
+          data = JSON.parse(response.body)
+          expect(Dataset.find(data["dataset_id"]).network_access).to eq(true)
+          row = AuditLog.where(auditable_type: "Problem", auditable_id: id, action: "import_testcases").last
+          expect(row.object_changes["network_access"]).to eq([false, true])
+        end
+      end
+
       response "422", "not a valid zip" do
         schema "$ref" => "#/components/schemas/ValidationError"
 

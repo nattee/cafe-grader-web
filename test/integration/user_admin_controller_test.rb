@@ -17,6 +17,23 @@ class UserAdminControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
   end
 
+  # GET /user_admin/:id had no action and no set_user: Rails rendered the
+  # 2017 "User information" template with no user and answered 500. Nothing
+  # links to it, but it is the trash link's address, so opening that link in
+  # a new tab landed there. It now goes to the user's stat page.
+  test "the old user page address goes to the user's stat page" do
+    sign_in_as("admin", "admin")
+    get user_admin_path(users(:john))
+    assert_redirected_to stat_user_admin_path(users(:john))
+  end
+
+  test "non-admin cannot open the old user page address" do
+    sign_in_as("john", "hello")
+    get user_admin_path(users(:john))
+    assert_response :redirect
+    assert_not_equal stat_user_admin_path(users(:john)), URI(response.location).path
+  end
+
   # --- Toggle enable/activate ---
 
   test "admin can toggle user enable" do

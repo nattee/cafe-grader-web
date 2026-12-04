@@ -10,6 +10,145 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ## [Unreleased]
 
+## [4.9.0] — 2026-12-04
+
+### Added
+
+- **`bin/rails engine:netgate` and the `sandbox_network:` block of
+  `worker.yml`** (revs 2349, 2350). The operator lists the `ip:port` pairs a sandbox
+  may reach under `sandbox_network: allow:` (and `postgres: true` on a host
+  that grades PostgreSQL datasets); the task writes the firewall rule and a
+  systemd unit to `tmp/netgate/` and prints the sudo commands to install
+  them, and `engine:netgate CHECK=1` tests the installed rule.
+  `engine:langcheck` ends with a line giving the same result. The rule lets
+  programs make TCP/IP connections only to the listed addresses; it does not
+  cover local Unix sockets in the abstract namespace or what a program can
+  read of the host's network tables (the task prints a command to check the
+  sockets once). The legacy job queue does not route by host, so every judge
+  host serving a database that has network datasets needs the gate: on a host
+  without it those submissions get the grader error. A `--share-net` written
+  into `isolate_options:` bypasses the gate; the task and the grader log warn.
+- **Network datasets run only behind a proven firewall rule** (revs 2347, 2350). A
+  submission of a dataset with network access runs with the host network only
+  on a judge host whose rule (`bin/rails engine:netgate`) passed a self-test:
+  from inside a sandbox the grader connects to an address that is not on the
+  list and must be refused. A passing result is reused for 60 seconds, so a
+  rule that disappears (for example `nftables.service` restarting) stops
+  network datasets within a minute; the unit file is ordered after, and
+  restarts with, `nftables.service`. On any other host the submission gets a grader
+  error that says so, and every other submission grades as before. The
+  grader's start-up log shows `Sandbox network: <n> address(es) allowed, gate
+  <proven|NOT proven|not configured>`.
+- **A per-dataset "Allow network access for submissions" setting** (rev 2345).
+  Off by default. Only an admin can turn it on or off (a group editor sees a
+  "network" badge when it is on and cannot change it); every change is
+  audited. Export writes `network_access: true` into `config.yml` only when
+  the flag is on, and an import honours it only when run by an admin, so a
+  copy made by anyone else starts with it off.
+- **The dataset API carries `network_access`** (rev 2350). `GET` and the
+  write calls return it; `POST`/`PATCH` accept it from an admin only (for
+  anyone else it is ignored, never forced off), as on the web. The
+  `engine:smoke SUB=auto` picker skips submissions whose dataset has network
+  access.
+
+### Changed
+
+- **"Finish open vivas" asks for the contest name while the contest is still
+  running** (rev 2359). From the contest's start minus the longest student
+  start offset to its stop plus the longest extra time, the button's confirm
+  dialog turns red, says how many students are still in their exam time (and
+  until when) and how many open sessions it would finish, suggests ending
+  the contest first by setting its stop time, and keeps Finish disabled
+  until the contest name is typed. The server refuses a running contest
+  without the name, and the audit row records `while_running`. After the
+  bell the button works as before.
+
+- **Contest, user and admin pages fit a phone screen** (rev 2356). The row
+  of buttons next to a page title now wraps under the title, and wide tables
+  scroll sideways inside their card, so a page no longer grows wider than
+  the phone and the nav bar's menu button stays on screen. Pages: contest
+  Manage, Watch and Viva check; Users list and user edit; Problems and
+  problem edit; Groups; Score and Submission reports; Graders;
+  Announcements; Audit log. On a desktop the only visible change is the
+  Watch page's score table, which now scrolls inside its card instead of
+  widening the whole page.
+
+- **A busy judge host no longer times out a run that was under its time
+  limit.** A testcase is timed against two clocks: CPU time (seconds spent
+  computing, all threads added up) and the wall clock (real elapsed seconds).
+  Passing either is "time limit exceeded". The CPU rule is unchanged — over
+  the dataset's limit L. The wall-clock rule was L + 0.5 s, tight enough to
+  catch a run that had used less CPU than L because the host was busy or the
+  program waited; it is now 2 × L + 1 s, the rule CMS uses, so only a program
+  that sleeps or blocks reaches it (rev 2342, `doc/decisions.md` 2026-11-25).
+  Three smaller changes with it: an endless loop is killed at L + 0.2 s of
+  CPU, was L + 0.5 s; a program that only waits holds its grader until
+  2 × L + 1 s, was L + 0.5 s; and a timed-out testcase now shows its CPU
+  time, where it used to show the wall clock — only a wall-clock timeout
+  still shows the wall clock, with the note "wall clock limit reached" under
+  the result. Times of timed-out testcases stored before this change are
+  wall-clock times. Compiles get the same bounds. The new page
+  `doc/Execution-Time-Limits.md` explains the rule with worked examples; the
+  dataset form's Time limit tooltip and the problem help drawer say "CPU
+  seconds". Restart the graders after the deploy.
+
+### Fixed
+
+- **Switching tabs on the contest page no longer redraws the Users and
+  Problems tables every time** (rev 2361). The table is measured once, the
+  first time its tab is shown; a guard meant to stop the repeats compared
+  instead of assigning, so it never closed.
+
+- **Opening `/user_admin/<id>` no longer shows a server error** (rev 2360).
+  That address had no page of its own (it exists for deleting a user), yet a
+  plain visit, e.g. the user list's trash link opened in a new tab, rendered
+  a 2017 template with no user loaded and answered 500. It now opens the
+  user's stat page.
+
+- **A confirm dialog no longer stays hidden in the page** (rev 2359). After
+  a tap inside a confirm dialog, closing it by tapping outside left the
+  hidden dialog in the page with its keyboard listener still attached; every
+  way of closing now removes it.
+
+- **The login page says when the usage agreement is unticked** (rev 2358).
+  With `right.bypass_agreement` off, pressing Login without ticking the
+  agreement relied on the browser's own warning bubble, which phone browsers
+  did not show, so Login silently did nothing. The page now shows its own
+  red line under the checkbox, on every browser.
+
+- **Contest problem order works on a phone** (rev 2357). The ▶ that opens a
+  collapsed row of the contest Problems table has a cell of its own; it used
+  to share the ⠿ drag handle's cell, so a tap there started a drag, the row
+  never opened, and the Enable / Allow LLM switches and the ↑↓ arrows were
+  out of reach.
+
+- **numpy no longer times out on judge hosts with many cores.** numpy's
+  OpenBLAS starts one thread per core at import and the CPU limit counts
+  every thread, so a bare `import numpy` cost 1.3–1.7 s of CPU on a 20-core
+  host. Python now runs with `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1` on
+  every host (rev 2342). A host that already carries the same two options in
+  `worker.yml` `isolate_options: python:` can drop that line.
+
+- **Login report shows the user link again.** The User cell on all three tabs
+  of Reports → Logins printed the link's HTML as text (`<a href=…>(login)</a>`)
+  instead of a link to the user's stat page, and the Summary tab printed
+  `<br/>` between a user's IPs. Both date from the table-escaping change in
+  4.6.0 (rev 2079). The Summary tab now also escapes the login, full name, IPs
+  and uuids on the server, and an attempted login containing `&` or `<` is no
+  longer shown double-escaped on the Failed attempts tab.
+
+### Security
+
+- **Sandbox hardening for compile and run** (rev 2362). Every compile box and
+  run box now gets its own empty `/dev/shm` and a minimal `/dev`, and the
+  Haskell and Digital boxes no longer bind the host's `/tmp` (they use the
+  box's own). A program's output is compared only when it is a regular file;
+  anything else is a wrong answer. The compile directory is emptied before
+  each compile, and only regular files are kept and uploaded as compiled
+  files. Operators: restart the graders after deploying; `bin/rails
+  engine:langcheck` should pass as before. On a host that grades Digital
+  submissions, grade one after the deploy.
+
 ## [4.8.0] — 2026-11-24
 
 **Upgrade notes.** Run `bin/rails db:migrate`. Two migrations add three

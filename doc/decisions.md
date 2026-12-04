@@ -3,6 +3,63 @@
 Major, hard-to-reverse decisions and their reasoning. Newest first.
 (Deferred work goes in `backlog.md`; this file is for decisions already made.)
 
+## 2026-12-02 — Sandbox network: a per-worker list of addresses, enforced by a firewall rule a person installs
+
+**Decision.** A dataset may switch on `network_access` (admin only). A
+submission of such a dataset gets the host network only on a judge host whose
+`worker.yml` lists the `ip:port` pairs it may reach (`sandbox_network: allow:`)
+and whose firewall rule passed a self-test at grader start-up. The rule
+(`bin/rails engine:netgate`) lets isolate's uid range connect to exactly those
+pairs and rejects everything else from them. The app never runs anything as
+root: the task writes `tmp/netgate/` and prints the sudo commands.
+
+**Why a list per worker.** Which services a judge host can reach is a fact
+about that host's network, not about a problem; the same problem must be
+refusable on a host that cannot vouch for the gate. An absent list means no
+network dataset runs there.
+
+**Why addresses only.** A rule on host names would need DNS from inside the
+gate and could change under it; IPv6 and port-less entries would widen what a
+line means. An entry that is not IPv4 `ip:port` is an error that names it.
+
+**Why PostgreSQL keeps its built-in network, and is opt-in in the rule.** The
+PostgreSQL language has always run with `--share-net` and connects to
+127.0.0.1:5432 (hard-coded in `app/engine/compiler/postgres.rb`; there is no
+config to read). Once a gate is installed that connection must be accepted or
+those datasets break, but always accepting it would let every network-dataset
+program reach the host's local PostgreSQL, which holds the testcase tables. So
+`sandbox_network: postgres: true` is an explicit opt-in: set only on a host
+that grades PostgreSQL datasets, it adds that one pair to the rule. It is not
+part of the allow list and does not by itself make a host run network
+datasets. A host with no gate is unchanged.
+
+**Cost accepted.** The self-test cannot see a list edited but not reinstalled;
+the symptom is refused connections in student runs, so `engine:netgate` ends
+by saying to rerun it after every change. The graders read `worker.yml` only at
+start, so they must be restarted after a list change. The self-test result is
+not kept for the process: a `:refused` result is reused for 60 seconds and any
+other result is never reused, so a rule that vanishes later (an
+`nftables.service` restart runs `flush ruleset`) stops network datasets within
+a minute; the unit file is ordered after and `PartOf=` `nftables.service`, so
+it reloads with it. The self-test runs in the grader's own box before
+`setup_isolate`.
+
+**Every host needs the gate.** The legacy job queue does not route a job by
+host, so every judge host serving a database that contains network datasets
+needs the rule installed; on a host without it those submissions get the
+grader error (until the pool worker's `requires: net` routes them).
+
+**What the gate does not cover.** `--share-net` puts the sandbox in the host's
+network namespace. The rule filters TCP/IP (the listed pairs only); it does not
+see abstract-namespace Unix sockets of host daemons, which a sandboxed program
+can still connect to, and `/proc/net` and netlink show the host's connection
+tables. This was already true for PostgreSQL datasets. The operator checks
+`sudo ss -xlp | grep -F ' @'` when installing (`engine:netgate` prints the
+reminder). A `--share-net` written into `worker.yml` `isolate_options:` bypasses
+the gate altogether; the task and the grader log warn about it.
+
+Spec: `docs/superpowers/specs/2026-12-02-sandbox-network-gate-design.md`.
+
 ## 2026-11-14 — Host-dependent sandbox options are written config, never detected while grading
 
 **Decision.** What a language needs from isolate is split in two. The part
@@ -44,6 +101,65 @@ broken minor language must not stop a C++ exam host from deploying.
 regrades an existing passing submission and picks only C++, C or Python.
 `engine:langcheck` needs no submission, so it also covers a language nobody
 has ever passed in.
+
+## 2026-11-25 — Execution time: the CPU limit is the rule, the wall clock a loose backstop (the CMS rule)
+
+**Context.** Raised while planning further CMS imports. Both cafe-grader and
+CMS run isolate with two limits on every run: one on CPU time (seconds spent
+computing, summed over the program's threads) and one on the wall clock (real
+elapsed seconds). Passing either is a timeout. They differed in how loose the
+second one is, and in what is stored:
+
+| For a time limit L | cafe-grader ≤ 4.8.0 | CMS | cafe-grader now |
+|---|---|---|---|
+| Timed out when CPU time passes | L | L | L |
+| Timed out when wall clock passes | L + 0.5 s | 2 × L + 1 s | 2 × L + 1 s |
+| Program killed at (CPU) | L + 0.5 s | L | L + 0.2 s |
+| Time stored on a timeout | wall clock | CPU | CPU; wall clock only on a wall-clock timeout |
+| Python thread count | one per core (numpy/OpenBLAS) | 1 process | `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1` |
+
+**Decision.** Adopt the CMS rule for every problem, imported or authored
+(`IsolateRunner`, `Evaluator#evaluate`, `JudgeBase#builtin_isolate_options`).
+The user-facing explanation with worked examples is
+`doc/Execution-Time-Limits.md`.
+
+**Why.**
+1. The old wall clock (L + 0.5 s) was the one place cafe-grader was
+   *stricter* than CMS: a run under its CPU limit timed out when the host was
+   busy or the program waited on something. Measured in isolate, L = 1 s: a
+   program computing 0.4 s, waiting 1.2 s, computing 0.4 s was killed at
+   1.6 s of wall clock with 0.4 s of CPU used; under the new rule it finishes
+   with 0.8 s of CPU. CPU time does not advance while a program is not given
+   a processor, so it is the fair number on a shared judge host.
+2. The wall clock stays, as a backstop: a program that sleeps or blocks uses
+   no CPU and nothing else would stop it. At 2 × L + 1 s only such a program
+   can reach it; a computing one reaches the CPU limit first.
+3. The kill point moves from L + 0.5 s to L + 0.2 s of CPU, so an endless
+   loop costs less judge time (1.6 s → 1.3 s on L = 1 s) while the stored
+   time still shows the run went over. The price is on the waiting program:
+   `sleep 10` holds its grader 3.1 s instead of 1.6 s.
+4. The stored time of a timeout is the number that was judged. Storing the
+   wall clock, as before, would now show e.g. 1.8 s for a run killed at 1.2 s
+   of CPU on a busy host. A wall-clock timeout keeps the wall clock (its CPU
+   time may be 0.00 s) and gets the note "wall clock limit reached".
+5. CPU time is summed over threads, so a program with one thread per core
+   burns its limit that many times faster than the clock — the numpy case
+   (2026-11-20, a 20-core host). Hence the thread-count variables in the
+   same change.
+6. One rule, not a per-origin switch: a second rule set for imported
+   problems would have to be explained to students and adds nothing once
+   the wall clock matches.
+
+**A trap in isolate, found while measuring (2026-11-27).** `--extra-time` is
+counted from zero, not from the limit: isolate 2.1 kills once CPU time is
+past *both* `--time` and `--extra-time`, though the manual reads as if it
+were added. So the old `-t L -x L+0.5` killed at L + 0.5 s (not 2 × L + 0.5),
+and "0.2 s past the limit" must be passed as `-x L+0.2`
+(`IsolateRunner.kill_point_for`). `-t 1 -x 0.2` kills at 1.0 s.
+
+**Not decided here.** Java and Go also use more CPU on a host with more
+cores, and machine speed is not compensated at all — both in
+`doc/backlog.md` ("Execution time — what is still open").
 
 ## 2026-10-08 — Solid Queue: the viva worker serves only `viva`, the other worker serves `"*"`
 
