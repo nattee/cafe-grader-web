@@ -39,6 +39,16 @@ answer. A good viva candidate has one small artifact, is answerable in
 words and short fragments, has at least one *trap* (a plausible wrong
 diagnosis), and has small examples a student can trace by hand.
 
+**Reading and tracing given code does not by itself reach weak students.**
+Putting about half the points on reading and tracing code the examiner
+hands over, and inventing only at the top, is meant to give partial
+knowledge partial points. Evidence so far, bottom third of the answered
+sessions: 40 of 100 on a DS exam viva that traced a short recursive
+function (2026-11-18); 8 of 100 on a 2110328 final that traced two Shell
+sort passes through a fill-in form most students misread (2026-12-04).
+Keep traces short, give the form a filled example (§3), and trust the
+design only after a weak-student test-drive (§8b).
+
 ---
 
 ## 2. The pieces you write, and who sees them
@@ -89,6 +99,12 @@ exam audit, §10):
 - **Every example is one you would accept.** Students copy example types
   and values word for word. A scenario that offered a wrong design as an
   "e.g." made it the most common opening answer.
+- **Every fill-in slot has a filled example next to it.** A trace form
+  like `pos = ..., tmp = ..., moves = ...` is read in as many ways as it
+  has slots: in a 2026-12-04 exam most students wrote *what* moved (values,
+  assignments, "swap", running totals) in the `moves` slot instead of a
+  count, so 40 trace points hung on how the grader read each notation. Give
+  one filled line on other numbers, and say what each slot holds.
 - **Every task word has one reading.** Read each item as a student who has
   just studied the course's own classes: words like "safe" or "blocks", or
   anything that sounds like a course class, pull answers toward the course
@@ -228,7 +244,20 @@ Rules that came from real sessions:
   after opening it (median) and left 15–45-minute gaps between answers.
 - **If students can compile, ask what a compiler cannot tell them.** "What
   happens at line 3?" is answered by running the code (students pasted the
-  runtime error); "why is that worse than the leak?" is not.
+  runtime error); "why is that worse than the leak?" is not. The same holds
+  for tracing: a trace of given code on a given input is exactly what a run
+  prints. Points for tracing need code that cannot run as given, or a
+  decision that running it is allowed and the points are meant for it (a
+  2026-12-04 exam: the function compiled as written, a compiler was open,
+  and some students ran it).
+- **No rung whose wording states a result.** Two traps from the same exam:
+  a branch "if their totals show fewer moves, ask *why did it make fewer
+  moves?*" — the examiner used it whatever the totals said; and a rung
+  asked only after a given answer ("name two neighbours that are out of
+  order", meant for students who said the array is unsorted) tells the
+  student that answer. Ask the neutral question ("compare the two totals —
+  what do you see?", "is it sorted? explain from your array") and let the
+  student state the result.
 
 ### 4c. Rubric
 
@@ -488,7 +517,9 @@ will not hold (§9).
 
 Run this the day before, for every viva in the exam, even one that has
 run as practice for weeks. Each line is something that went wrong in a
-real exam.
+real exam. Kit READMEs link to this list instead of copying it: a copy
+in one kit kept "slides open?" and lost the compiler question, and that
+exam's students ran the code (2026-12-04).
 
 - [ ] Scenario: no "practice"/"exam" wording, no topic line or term that
       answers a criterion, no example you would not accept (§3).
@@ -499,6 +530,12 @@ real exam.
 - [ ] Source: not a published paper.
 - [ ] Materials: decided whether slides and a compiler are allowed, and the
       plan asks what they cannot answer (§4b).
+- [ ] Two test-drives since the last scenario or briefing edit — a strong
+      and a weak student, each answering past the opening — and their
+      session numbers written in the course notes before the problem is
+      made available. The post-exam audit checks them. (A 2026-12-04 final
+      went live with one test-drive that stopped at the opening message;
+      one weak-student run would have shown three of its wording problems.)
 - [ ] Grader: the exam grading model chosen, and run on your weak-student
       test-drive; the hinted rungs came out discounted.
 - [ ] Cold read done since the last scenario edit (§8).
@@ -508,6 +545,14 @@ real exam.
       two scores combine, and assume students will use the viva's scenario
       on the coding problem — it is on their screen. This is a decision,
       not a ban; §9 checks what happened.
+- [ ] Contest times final. On the day, do not move a contest's start once
+      a student has started: the problem list shows only sessions inside
+      the contest window, so a viva opened before the new start vanishes
+      from the student's screen (2026-12-04: three students). The
+      contest's **Viva check** page uses the same window, so it does not
+      show them either. If you must move it, look for sessions opened
+      before the new start on the viva problem's own stat page and give
+      those students another attempt.
 - [ ] Post-exam audit planned (§9).
 
 ---
@@ -592,7 +637,8 @@ merely different.
 
 Every row is something we observed on real student sessions
 (2110211 Data Structures: practice vivas, Aug–Sep 2026, 182 sessions; three
-exam vivas, Sep–Oct 2026, 395 sessions).
+exam vivas, Sep–Oct 2026, 395 sessions; 2110328 Data Structures and
+Algorithm: one exam viva, Dec 2026, 217 sessions).
 
 | Symptom in the transcript | Cause | Fix (layer) |
 |---|---|---|
@@ -626,6 +672,9 @@ exam vivas, Sep–Oct 2026, 395 sessions).
 | Six staff test-drives passed, yet students hit three wording problems on the day | Every test-driver already knew the answer | Cold read by someone who has not seen the briefing (authoring) |
 | Rules written a week before the exam broken in most sessions (leading questions, explaining after a failure, two questions per message) | Prompt rules are requests; the models ignore some, and nothing checked | Count rule breaks in the test-drives; change the rung, cap or model; the gate (§8b) and the post-exam audit check that the rule held (operation) |
 | Students submit the viva scenario's code to a coding problem of the same exam (exam, 2026-10-21: 49 of 116) | The scenario shows most of the coding problem's answer, and both are open at once | Decide the pairing and how the scores combine before the exam; check the overlap afterwards (§8b, §9) (operation) |
+| Students write values, assignments or running totals in a `moves = ...` slot; 40 trace points depend on how the grader reads each notation (exam, 2026-12-04) | A fill-in form with no filled example | One filled line on other numbers next to the form, and what each slot holds (scenario, §3); weak-student test-drive |
+| "Why did it make fewer moves?" asked when the student's totals show no such thing; "name two neighbours out of order" asked before the student said the array is unsorted (exam, 2026-12-04) | A conditional rung whose wording states a result | Neutral questions only; the student states the result (briefing, §4b) |
+| Three students' viva sessions vanish from their screens one minute into the exam (2026-12-04) | The contest's start was moved after they had started; the problem list and Viva check show only the contest window | Do not move the start once students are in; if you must, find earlier sessions on the problem's stat page (operation, §8b); code fix in the backlog |
 
 ---
 

@@ -10,6 +10,20 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ## [Unreleased]
 
+## [4.9.1] — 2026-12-04
+
+### Security
+
+- **Ruby 3.4.13** (rev 2367). The project moves from Ruby 3.4.4 to 3.4.13,
+  which fixes seven memory-safety bugs in Ruby's string case conversion and
+  regular expressions (Ruby's advisory of 2026-11-18; 3.4.0 to 3.4.12 are
+  affected, and there is no workaround). `.ruby-version` names 3.4.13, so a
+  fresh clone and every host need that Ruby installed, with the `grader`
+  gemset, before this is deployed. The Gemfile accepts 3.4.4 and later
+  3.4.x for one release, so a host whose web server still starts the old
+  Ruby keeps serving until its `PassengerRuby` line is changed; a later
+  release will require 3.4.13.
+
 ## [4.9.0] — 2026-12-04
 
 ### Added

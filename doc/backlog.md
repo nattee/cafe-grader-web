@@ -22,6 +22,68 @@ Conventions:
 
 ---
 
+## Viva hidden from the problem list when the contest start moves after it began (found 2026-12-04)
+
+**What happened.** In the 2110328 grader final (contest 52, viva problem 2040),
+the contest's start was changed from 09:00 to 09:02 at 09:01. Three students
+had opened the viva at 09:00:52–55; their sessions vanished from their problem
+list, and staff gave each another attempt (8, 25 and 45 minutes later, no extra
+time). Course-prep `dsa-2110328/viva/shell-sort-2569-postexam-2026-12-04/report.html` §6.
+
+**Cause.** `MainController#prepare_list_information` keeps only submissions
+inside `HelpDeduction.contest_window(@current_user)`, so a viva session that
+began before the current start drops out of the problem's row and the page
+offers a fresh start instead of the open session. The contest's Viva check
+page (`VivaCheckReport`, via `Contest#submissions`) applies the same window,
+so staff do not see those sessions there either.
+
+**Direction.** Keep a viva session that is still open (not finished, not
+archived) visible whatever the window; or warn on the contest page when its
+start moves after the first submission (see "Contest checklist" below). The
+human half is in the authoring guide's §8b gate.
+
+**Size:** small.
+
+---
+
+## Examiner closes a viva with scored rungs never asked (found 2026-10-18, again 2026-12-04)
+
+**What happened.** When a student's first message answers the whole task list,
+the examiner model treats it as verified, skips rungs and closes; the grader
+then credits the unprobed claims. The briefing and the authoring guide (§4b
+"Plan for the prepared answer") already forbid it. 2110328 final, 2026-12-04:
+5 examiner-closed sessions never reached rung 7 or 9; one scored 83 from 4
+answers, another 50 from 1 (report §6 finding 3, same folder as above).
+
+**Direction.** The prompt rule exists and is broken, so (authoring guide §9)
+change the layer: (1) the platform refuses the end-of-interview token while a
+scored rung is unasked — needs the plan's rungs in a machine-readable form; or
+(2) choose an examiner model that keeps the rule, tested on a pasted-answer
+test-drive.
+
+**Size:** medium for (1); config plus one test for (2).
+
+---
+
+## Viva opening message drops parts of the scenario (found 2026-12-04)
+
+**What happened.** The conduct orders a verbatim reproduction of the scenario
+in the opening message, plus a Thai translation. In the 2110328 final the
+opening dropped the scenario's last line ("no compilable program is needed")
+in 210 of 217 sessions, and the Thai translation covered the task list in only
+26 of 217.
+
+**Direction.** (1) The platform posts the scenario itself as the first
+message and the examiner only adds its greeting — the reproduction stops
+depending on the model; or (2) the conduct text says "including the task list
+and the last line" and the post-exam audit counts it. (2) is a course-prep
+conduct edit (the `DSA-viva-conduct-2569` and `DS-viva-conduct-2569` tags);
+(1) is code.
+
+**Size:** small for (2); small to medium for (1).
+
+---
+
 ## Import Users Check — follow-ups (found 2026-11-21)
 
 Found in the final review of the exam slip password work
@@ -192,6 +254,14 @@ the same list is the authoring guide's §8b gate):
 - The grading model configured for the exam differs from the one chosen in
   "Exam viva grading" below.
 
+**Items added by the 2026-12-04 audit of the 2110328 final viva** (course-prep
+`dsa-2110328/viva/shell-sort-2569-postexam-2026-12-04/report.html`):
+- A staff test-drive that never got past the opening message counts as none:
+  the viva went live with one test-drive and zero student answers. Warn unless
+  a test-drive with at least one student answer exists since the last edit.
+- The contest's start moved after the first submission in it (see "Viva hidden
+  from the problem list…" above).
+
 **Reuse:** `Viva::Rubric.parse` (rubric readable, weights sum to 100) and the
 contest's Viva check page (`VivaCheckReport`) already exist; the checklist's
 viva rows can call the same code.
@@ -241,6 +311,21 @@ in 4 of 30 sessions against 22. Still open: Quiz 2 (Rule of Three) is 9
 points high; check the first exam graded by argon against a blind sample
 (authoring guide §9) before closing this item. Direction (1) is still worth
 doing for any model.
+
+**Two exams graded by argon, each against a blind 30-session sample.** DS
+Quiz 4 (2026-11-18, problem 736): +8.4, and 41 of 91 narratives name part of
+the answer (course-prep `data-structures/viva/quiz-2569-4-postexam-2026-11-18/`).
+2110328 final (2026-12-04, problem 2040, rubric with per-criterion caps): +3.6
+(+6.2 in the top third, never more than 10 below), and 36 of 180 narratives
+name part of the answer (`dsa-2110328/viva/shell-sort-2569-postexam-2026-12-04/`).
+
+**Narratives: decided 2026-12-04 (dae) — keep showing them to students.** An
+exam viva has start limit 1, so a student cannot use their own narrative on a
+second try. The leak matters only (a) when staff use **Allow another attempt**
+on a session that was already graded, or (b) when the same viva is given to
+other students later (make-up, next cohort) — and then the scenario itself has
+leaked too. So no code change; keep scoring candidate graders on narrative
+leaks, and grant another attempt only for sessions with no grade.
 
 ---
 
