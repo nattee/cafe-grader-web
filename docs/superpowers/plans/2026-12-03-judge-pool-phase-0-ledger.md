@@ -9,11 +9,25 @@ machine, with `bin/rails engine:replay` (box 99). The web server must be up
 on the `worker.yml` `web:` address while it runs: the engine fetches testcase
 files from it.
 
-**Revision numbers (2026-12-05):** the phase was built on top of rev 2354 and
-moved onto release 4.9.0 afterwards, so every phase-0 revision number in
-this file is 11 higher than when the run it names was made (the first
-phase-0 commit is 2366, the last of the build 2401). Release 4.9.0 already
+**Revision numbers (2026-12-05):** the phase was built on top of rev 2354,
+moved onto release 4.9.0, moved again onto the Rails 8.1 master (rev
+2381), and moved a third time onto release 4.10.0 (rev 2383) when it was
+brought into the main repository. Every phase-0 revision number in this
+file is the number the commit has now, not the one it had when the run it
+names was made: the first
+phase-0 commit is 2385, the last of the build 2412, and this note's own
+commit 2414. Nine commits of the build (the sandboxed checker of Task 8,
+the Task 9 hardening and its fix rounds) were folded into one, rev 2405,
+on the second move; a row or sentence below that names 2405 for an
+intermediate run of Task 9 means the state of the build at that step, and
+only the last such run is the state rev 2405 holds. Release 4.9.0 already
 carries the compile and run hardening of Task 9 (its rev 2362).
+
+The third move put nothing new under the phase's files: release 4.10.0
+(revs 2382 and 2383) changed `CHANGELOG.md`, `APP_VERSION` and `.hgtags`
+only, so every other file is identical to the one replayed, and the replay
+was not run again. The phase's changelog entries now sit under
+`[Unreleased]`.
 
 ## Coverage of the baseline
 
@@ -58,7 +72,7 @@ Python submissions whose compiled file gives 404 on download.
 
 ## Noise floor
 
-The unchanged engine (rev 2368, engine code identical to 2354) re-grading its
+The unchanged engine (rev 2387, engine code identical to 2354) re-grading its
 own baseline on the same machine:
 
 | file | records | exact | benign | timing | mismatch | structural | new errors |
@@ -90,12 +104,12 @@ isolate are pinned by unit tests instead (Tasks 4 and 7).
 
 | task | rev | exact | benign | timing | mismatch | structural | errored |
 |---|---|---|---|---|---|---|---|
-| 2 languages | 2370 | 583 | 0 | 2 | 0 | 0 | 0 |
-| 2 checkers | 2370 | 336 | 0 | 3 | 0 | 0 | 0 |
-| 4 languages (covers 3) | 2375 | 582 | 0 | 3 | 0 | 0 | 0 |
-| 4 checkers (covers 3) | 2375 | 334 | 0 | 5 | 0 | 0 | 0 |
-| 5–7 languages | 2382 | 581 | 0 | 4 | 0 | 0 | 0 |
-| 5–7 checkers | 2382 | 331 | 1 | 7 | 0 | 0 | 0 |
+| 2 languages | 2389 | 583 | 0 | 2 | 0 | 0 | 0 |
+| 2 checkers | 2389 | 336 | 0 | 3 | 0 | 0 | 0 |
+| 4 languages (covers 3) | 2394 | 582 | 0 | 3 | 0 | 0 | 0 |
+| 4 checkers (covers 3) | 2394 | 334 | 0 | 5 | 0 | 0 | 0 |
+| 5–7 languages | 2401 | 581 | 0 | 4 | 0 | 0 | 0 |
+| 5–7 checkers | 2401 | 331 | 1 | 7 | 0 | 0 | 0 |
 
 ## Checker census (Task 8)
 
@@ -143,33 +157,58 @@ hosts turn the checker sandbox on (read-only):
 
 and then `bin/rails engine:langcheck` on its judge hosts, which after Task 9
 names any interpreter a checker there needs and the box cannot see.
-| 7 fixes languages | 2384 | 579 | 0 | 6 | 0 | 0 | 0 |
-| 7 fixes checkers | 2384 | 334 | 0 | 5 | 0 | 0 | 0 |
-| 9 checkers (in the box) | 2388 | 333 | 0 | 6 | 0 | 0 | 0 |
-| 9 fixes checkers | 2393 | 336 | 0 | 3 | 0 | 0 | 0 |
-| 9 fixes languages | 2393 | 581 | 0 | 3 | 1 | 0 | 0 |
+| 7 fixes languages | 2403 | 579 | 0 | 6 | 0 | 0 | 0 |
+| 7 fixes checkers | 2403 | 334 | 0 | 5 | 0 | 0 | 0 |
+| 9 checkers (in the box) | 2405 | 333 | 0 | 6 | 0 | 0 | 0 |
+| 9 fixes checkers | 2405 | 336 | 0 | 3 | 0 | 0 | 0 |
+| 9 fixes languages | 2405 | 581 | 0 | 3 | 1 | 0 | 0 |
 
-The one mismatch at 2393 is a Java submission on which one testcase went from
+The one mismatch at 2405 is a Java submission on which one testcase went from
 wrong to crash and one from wrong to time limit, with no change in points,
 while other sandbox trials were loading the machine. Regraded alone three
 times on the same code it gave the baseline result each time, so it is
 counted as load, not as a change in the engine.
-| 9–10 checkers | 2396 | 333 | 0 | 6 | 0 | 0 | 0 |
-| 9–10 languages | 2396 | 584 | 0 | 1 | 0 | 0 | 0 |
+| 9–10 checkers | 2407 | 333 | 0 | 6 | 0 | 0 | 0 |
+| 9–10 languages | 2407 | 584 | 0 | 1 | 0 | 0 | 0 |
 
-The run at 2396 was made with nothing else using the sandbox; the Java
-mismatch of 2393 did not come back.
+The run at 2407 was made with nothing else using the sandbox; the Java
+mismatch of 2405 did not come back.
 
 | task | rev | exact | benign | timing | mismatch | structural | errored |
 |---|---|---|---|---|---|---|---|
-| final (11 + fix round) checkers | 2400 | 337 | 0 | 2 | 0 | 0 | 0 |
-| final (11 + fix round) languages | 2400 | 580 | 0 | 5 | 0 | 0 | 0 |
+| final (11 + fix round) checkers | 2411 | 337 | 0 | 2 | 0 | 0 | 0 |
+| final (11 + fix round) languages | 2411 | 580 | 0 | 5 | 0 | 0 | 0 |
 
-Rev 2399 (Task 11) was not replayed by itself: its run was stopped when the
-fix round landed, and the run at 2400 covers both. At 2400 `engine:detect`
-printed the same proposal as at 2399, `engine:langcheck` passed 13 of 13
+Rev 2410 (Task 11) was not replayed by itself: its run was stopped when the
+fix round landed, and the run at 2411 covers both. At 2411 `engine:detect`
+printed the same proposal as at 2410, `engine:langcheck` passed 13 of 13
 rows, `engine:namecheck` found no refused name in the local data, and
 `bin/rails check` passed (2,105 tests, 154 API examples, swagger fresh).
+
+## Replay after the move onto Ruby 3.4.13 and Rails 8.1 (2026-12-05)
+
+The whole phase on top of master rev 2381 (Ruby 3.4.13, Rails 8.1.4.1), at
+rev 2413; rev 2405 was folded afterwards and the files of the folded
+history are identical to the ones replayed (empty diff).
+
+| run | rev | exact | benign | timing | mismatch | structural | errored |
+|---|---|---|---|---|---|---|---|
+| languages | 2413 | 582 | 0 | 3 | 0 | 0 | 0 |
+| checkers | 2413 | 336 | 0 | 1 | 2 | 0 | 0 |
+
+The two mismatches are two submissions of evaluation type `postgres`, one
+after the other, on the same testcase: the SQL client ended with exit
+status 1 where the baseline has a partial score. Each was then re-graded
+by itself with `engine:smoke` (three runs in all) and gave the baseline
+result every time. The type shares one database across runs and already
+gives no signal in replay (see "Not run on this machine"), so this is
+recorded as not reproduced, not as explained. Five checker submissions
+whose baseline run could not download its executable now grade.
+
+The replay made when the phase was moved onto 4.9.0 was stopped before it
+finished; this run is the only complete one after the final review.
+`engine:langcheck` passed 13 of 13 rows and `bin/rails check` passed
+(2,122 tests, 154 API examples, swagger fresh).
 
 ## Not run on this machine
 

@@ -12,7 +12,7 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ### Security
 
-- **Dataset initializers run inside the sandbox** (revs 2395, 2397). A dataset's
+- **Dataset initializers run inside the sandbox** (revs 2406, 2408). A dataset's
   initializer (today the PostgreSQL datasets' setup script) ran on the judge
   host as the grader's user. It now runs in an isolate box of its own, once
   per dataset per worker as before. It sees the problem's files on the judge
@@ -60,14 +60,14 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
   non-zero one, or a signal, is logged as a warning.
 
 - **The checker and initializer boxes have the private `/dev`, `/dev/shm` and
-  `/tmp`** that the compile and run boxes got in 4.9.0 (rev 2391).
+  `/tmp`** that the compile and run boxes got in 4.9.0 (rev 2362).
 
 - **The grader's own files in the compile directory are always written as new
-  files** (revs 2389, 2394), and removals there never follow a link. This
+  files** (rev 2405), and removals there never follow a link. This
   adds to 4.9.0's rule that only regular files are taken from a compile.
 
-- **Checkers uploaded with a dataset run inside the sandbox** (revs 2386,
-  2388). The evaluation types `custom_cafe`, `custom_testlib`,
+- **Checkers uploaded with a dataset run inside the sandbox** (rev
+  2405). The evaluation types `custom_cafe`, `custom_testlib`,
   `custom_testlib_raw` and `cms_comparator` ran their checker program on the
   judge host as the grader's user. It now runs in an isolate box of its own
   after the submission's run. It sees this testcase's input and answer, the
@@ -92,7 +92,7 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
   `relative`, `postgres`) still run on the host.
 
 - **File and directory names on a sandbox's command line are quoted**
-  (revs 2388, 2390, 2394). The host directories on isolate's command line and the
+  (rev 2405). The host directories on isolate's command line and the
   file names in the compile and run commands (the submission's file name,
   a dataset's main file and manager files) are each one argument, whatever
   characters they hold, in every sandbox; command lines of ordinary names
@@ -117,7 +117,7 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
   earlier run (`SAVE=tmp/replay/x.json`, then `AGAINST=...`); exit status 1 on
   any mismatch. The result files hold ids and grades and are never committed.
 
-- **`bin/rails engine:reset_datasets TYPE=postgres`** (rev 2397) has this
+- **`bin/rails engine:reset_datasets TYPE=postgres`** (rev 2408) has this
   judge host prepare its PostgreSQL datasets again: with `CONFIRM=1` it
   removes the host's `worker_datasets` rows of those datasets, so the next
   job of each downloads it, checks that a sandbox reaches PostgreSQL and
@@ -130,7 +130,7 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 ### Changed
 
 - **A dataset with an empty time or memory limit now stops grading at once,
-  with a message naming the empty limit** (rev 2384). Its submissions used to
+  with a message naming the empty limit** (rev 2403). Its submissions used to
   crash in the grader on every testcase and end, after three retries, as
   "Internal grading error after 3 retries, please rejudge."; the student now
   sees "This problem's dataset has no time limit set; ask the staff to set
@@ -138,7 +138,7 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
   dataset and rejudge.
 
 - **`checker_sandbox: false` in `worker.yml` runs uploaded checkers and
-  dataset initializers on the host as before** (revs 2386, 2395), the way
+  dataset initializers on the host as before** (revs 2405, 2406), the way
   back for one release if a checker or an initializer that worked no longer
   does in the sandbox (see Security). New in `worker.yml`: `limits:
   checker_memory_mb` (default 2048, the memory of both sandboxes) and the
@@ -165,12 +165,12 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
   `/tmp` (the sandboxes keep their own; `engine:detect` prints the same
   line). After the deploy, on each judge host: `bin/rails engine:detect`,
   then `WRITE=1` if it proposes a line, restart the graders, `bin/rails
-  engine:langcheck` (revs 2386, 2388, 2392, 2394, 2395).
+  engine:langcheck` (revs 2405, 2406).
 
 ### Fixed
 
 - **Checker output that is not valid UTF-8 no longer makes the evaluate job
-  fail** (rev 2394). A byte of a checker's score line or comment that is
+  fail** (rev 2405). A byte of a checker's score line or comment that is
   not valid UTF-8 becomes U+FFFD before the output is read, and the
   testcase gets its verdict as usual; valid output is read as before.
 

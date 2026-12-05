@@ -742,7 +742,7 @@ renames it explicitly; the web import path does not.
   checker uploaded as "checker (1)" failed in the shell string). Optional
   hardening left: `${UID}` → `Process.uid` so `run_isolate` can drop the shell. **Separate larger item:**
   move custom checkers inside isolate if checkers are ever accepted from
-  less-trusted authors — DONE rev 2386 (`CafeJudge::Checker#check_in_box`);
+  less-trusted authors — DONE rev 2405 (`CafeJudge::Checker#check_in_box`);
   follow-ups under "Uploaded checkers in the sandbox".
 - ✅ FIXED 2026-07-19 — `test/controllers/` and `test/integration/` must not declare
   the same class name (Ruby merges them and cross-contaminates `setup`); the
@@ -751,7 +751,7 @@ renames it explicitly; the web import path does not.
 
 ---
 
-## Uploaded checkers in the sandbox — follow-ups (revs 2386–2388, 2026-12-03)
+## Uploaded checkers in the sandbox — follow-ups (rev 2405, 2026-12-03)
 
 Uploaded checkers run in the job's isolate box (`lib/cafe_judge/checker.rb`,
 `check_in_box`); built-in comparisons stay on the host.
@@ -771,7 +771,7 @@ Uploaded checkers run in the job's isolate box (`lib/cafe_judge/checker.rb`,
   outside the standard library (2026-12-03); `isolate_options: checker:`
   takes a mount and `--env=` for a host that needs one.
 
-## Dataset initializers in the sandbox — follow-ups (rev 2395, 2026-12-03)
+## Dataset initializers in the sandbox — follow-ups (rev 2406, 2026-12-03)
 
 Initializers run in the job's isolate box (`lib/cafe_judge/initializer_run.rb`);
 `checker_sandbox: false` runs them on the host as before, and goes with the
@@ -792,7 +792,7 @@ checker item above.
   installed without `postgres: true` is not prepared again, and its
   submissions' runs cannot reach PostgreSQL either: wrong answers, not the
   grader error. Today the operator runs `bin/rails engine:reset_datasets
-  TYPE=postgres CONFIRM=1` and rejudges (rev 2397; `engine:netgate`, the
+  TYPE=postgres CONFIRM=1` and rejudges (rev 2408; `engine:netgate`, the
   sample file and the CHANGELOG say so). Check in the evaluate job of a
   `postgres` submission too (as the network datasets' gate is), so that no
   step is needed. Small.
