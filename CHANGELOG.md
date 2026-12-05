@@ -10,6 +10,8 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ## [Unreleased]
 
+## [4.10.0] — 2026-12-05
+
 ### Security
 
 - **Rails 8.1** (rev 2375). The project moves from Rails 8.0.5.1 to
