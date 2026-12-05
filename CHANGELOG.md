@@ -21,6 +21,12 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
   minutes longer; restart the web server, Solid Queue and the graders as
   for any release. `minitest` stays on 5.x for now (rev 2377).
 
+- **Deleting a problem's file accepts only the three file kinds** (rev
+  2380). The address that deletes a problem's statement, generated
+  statement or attachment took the kind from the URL without checking it
+  against that list. Only someone who may edit the problem could reach it.
+  Unknown kinds now get "400 Bad Request".
+
 ### Fixed
 
 - **Bulk "Add tags" no longer fails when a selected problem already has

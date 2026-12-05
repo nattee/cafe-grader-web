@@ -41,10 +41,24 @@ class ProblemsController < ApplicationController
     render 'datasets/update'
   end
 
+  # The Active Storage attachments of a Problem that the two *_by_type
+  # actions may name. The name comes from the URL, so it is looked up here
+  # and never sent to the model as a method name.
+  ATTACHMENT_TYPES = %w[statement generated_statement attachment].freeze
+
+  def problem_attachment(type)
+    case type
+    when 'statement' then @problem.statement
+    when 'generated_statement' then @problem.generated_statement
+    when 'attachment' then @problem.attachment
+    end
+  end
+  private :problem_attachment
+
   def download_by_type
     # Find the attachment on the model
     attachment_type = params[:attachment_type]
-    unless %w[statement generated_statement attachment].include? attachment_type
+    unless ATTACHMENT_TYPES.include? attachment_type
       @error_message = "File is not available in the server."
       render 'error' and return
     end
@@ -60,7 +74,7 @@ class ProblemsController < ApplicationController
       render 'error' and return
     end
 
-    attachment = @problem.send(attachment_type)
+    attachment = problem_attachment(attachment_type)
 
     # build the filename or render error when the type is invalid
     filename =
@@ -81,7 +95,8 @@ class ProblemsController < ApplicationController
   end
 
   def delete_by_type
-    attachment_to_purge = @problem.send(params[:attachment_type])
+    attachment_to_purge = problem_attachment(params[:attachment_type])
+    return head :bad_request unless attachment_to_purge
 
     if attachment_to_purge.attached?
       attachment_to_purge.purge

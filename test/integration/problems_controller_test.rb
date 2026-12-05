@@ -73,6 +73,22 @@ class ProblemsControllerTest < ActionDispatch::IntegrationTest
     assert prob.reload.available?, "change_enable=yes should set available true"
   end
 
+  test "delete_by_type accepts only the three attachment names" do
+    sign_in_as("admin", "admin")
+    prob = problems(:prob_add)
+    %w[destroy delete tags name].each do |not_an_attachment|
+      delete delete_by_type_problem_path(prob, not_an_attachment),
+             headers: { "Accept" => "text/vnd.turbo-stream.html" }
+      assert_response :bad_request, not_an_attachment
+    end
+    assert Problem.exists?(prob.id)
+
+    delete delete_by_type_problem_path(prob, "attachment"),
+           headers: { "Accept" => "text/vnd.turbo-stream.html" }
+    assert_response :success
+    assert_match "not found", response.body
+  end
+
   test "do_manage add_tags adds a new tag and keeps one the problem already has" do
     sign_in_as("admin", "admin")
     tagged = problems(:prob_add)   # fixture: already tagged easy
