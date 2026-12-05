@@ -413,18 +413,6 @@ class Submission < ApplicationRecord
     regular.where("user_id = ? AND problem_id = ?", user_id, problem_id).last
   end
 
-  def self.find_all_last_by_problem(problem_id)
-    # need to put in SQL command, maybe there's a better way
-    Submission.includes(:user).find_by_sql("SELECT * FROM submissions " +
-      "WHERE id = " +
-        "(SELECT MAX(id) FROM submissions AS subs " +
-      "WHERE subs.user_id = submissions.user_id AND " +
-        "problem_id = " + problem_id.to_s + " " +
-        "AND repaired_from_id IS NULL " +
-      "GROUP BY user_id) " +
-      "ORDER BY user_id")
-  end
-
   def revealed_comments_for_user(user)
     comments.joins(:comment_reveals).where(comment_reveals: { user_id: user.id })
   end

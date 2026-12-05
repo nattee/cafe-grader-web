@@ -6,7 +6,7 @@
         -# Bootstrap `.rounded` is redundant with the SVG's own rounded corners
         -# but keeps the silhouette tidy if the SVG ever changes.
         = image_tag 'icon.svg', alt: '', height: 28, width: 28, class: 'rounded'
-        = GraderConfiguration.site_name&.html_safe || 'MAIN'
+        = sanitized_html(GraderConfiguration.site_name).presence || 'MAIN'
       .navbar-expand
         / display MODE button (with countdown in contest mode)
         - if GraderConfiguration.analysis_mode?

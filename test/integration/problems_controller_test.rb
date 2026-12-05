@@ -73,6 +73,36 @@ class ProblemsControllerTest < ActionDispatch::IntegrationTest
     assert prob.reload.available?, "change_enable=yes should set available true"
   end
 
+  test "delete_by_type accepts only the three attachment names" do
+    sign_in_as("admin", "admin")
+    prob = problems(:prob_add)
+    %w[destroy delete tags name].each do |not_an_attachment|
+      delete delete_by_type_problem_path(prob, not_an_attachment),
+             headers: { "Accept" => "text/vnd.turbo-stream.html" }
+      assert_response :bad_request, not_an_attachment
+    end
+    assert Problem.exists?(prob.id)
+
+    delete delete_by_type_problem_path(prob, "attachment"),
+           headers: { "Accept" => "text/vnd.turbo-stream.html" }
+    assert_response :success
+    assert_match "not found", response.body
+  end
+
+  test "do_manage add_tags adds a new tag and keeps one the problem already has" do
+    sign_in_as("admin", "admin")
+    tagged = problems(:prob_add)   # fixture: already tagged easy
+    plain = problems(:prob_sub)    # fixture: tagged hard only
+    easy = tags(:tag_easy)
+    post manage_problems_path, params: {
+      "prob-#{tagged.id}" => "on", "prob-#{plain.id}" => "on",
+      add_tags: "1", tag_ids: ["", easy.id.to_s]
+    }, headers: { "Accept" => "text/vnd.turbo-stream.html" }
+    assert_response :success
+    assert_equal [easy.id], tagged.reload.tag_ids
+    assert_equal [easy.id, tags(:tag_hard).id].sort, plain.reload.tag_ids.sort
+  end
+
   test "do_manage change_date_added sets date_added" do
     sign_in_as("admin", "admin")
     prob = problems(:prob_add)

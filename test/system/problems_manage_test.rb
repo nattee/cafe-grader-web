@@ -71,10 +71,12 @@ class ProblemsManageTest < ApplicationSystemTestCase
 
     find("#prob-#{@prob_add.id}").check
     check "add_tags"
-    select2_select "easy", from: "tag_ids"
+    # prob_add is tagged easy by its fixture, so add the one it lacks
+    select2_select "hard", from: "tag_ids"
     click_on "Apply to Selected"
 
-    assert_includes @prob_add.reload.tags.pluck(:name), "easy"
+    assert_selector ".toast", wait: 10
+    assert_equal %w[easy hard], @prob_add.reload.tags.pluck(:name).sort
   end
 
   test "add problem to group" do
