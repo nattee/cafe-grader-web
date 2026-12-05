@@ -152,6 +152,9 @@ group :test do
   gem "capybara"
   gem "selenium-webdriver"
   gem "minitest-reporters"
+  # minitest 6 no longer ships minitest/mock (test_helper requires it) and
+  # minitest-reporters 1.7 targets 5.x; stay on 5 until both are settled.
+  gem "minitest", "~> 5.25"
 end
 
 # Swagger UI for API docs (served at /api-docs in all environments)

@@ -201,9 +201,7 @@ GEM
     marcel (1.2.1)
     matrix (0.4.2)
     mini_mime (1.1.5)
-    minitest (6.1.0)
-      drb (~> 2.0)
-      prism (>= 1.5, < 3)
+    minitest (5.27.0)
     minitest-reporters (1.7.1)
       ansi
       builder
@@ -490,6 +488,7 @@ DEPENDENCIES
   kramdown
   listen (~> 3.9)
   mail
+  minitest (~> 5.25)
   minitest-reporters
   mutex_m
   mysql2
