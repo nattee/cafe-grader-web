@@ -282,7 +282,10 @@ class ProblemsController < ApplicationController
       @result << "Set \"Available\" to <strong>#{params[:enable]}</strong>"
     end
     if params[:add_tags] == '1'
-      problems.each { |p| p.tag_ids += params[:tag_ids] }
+      # union, not append: a selected problem that already has one of the
+      # tags keeps it (appending raised RecordInvalid, a 500 for the whole batch)
+      new_tag_ids = Array(params[:tag_ids]).reject(&:blank?).map(&:to_i)
+      problems.each { |p| p.tag_ids |= new_tag_ids }
       tag_names = Tag.where(id: params[:tag_ids]).pluck(:name).map { |x| "[<strong>#{x}</strong>]" }.join(', ')
       @result << "Add tags #{tag_names}"
     end

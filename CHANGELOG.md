@@ -10,6 +10,14 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ## [Unreleased]
 
+### Fixed
+
+- **Bulk "Add tags" no longer fails when a selected problem already has
+  the tag** (rev 2373). On Manage problems, "Apply to Selected" with a tag
+  that one of the ticked problems already carried raised an error and
+  added the tag to none of them. The tag is now added where it is missing
+  and left alone where it is present.
+
 ### Changed
 
 - **Ruby 3.4.13 is now required** (rev 2371). The Gemfile accepts only
