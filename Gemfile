@@ -4,7 +4,7 @@ git_source(:github) { |repo| "https://github.com/#{repo}.git" }
 ruby ">= 3.4.13", "< 3.5"
 
 # rails
-gem "rails", "~>8.0.0"
+gem "rails", "~>8.1.0"
 
 # The original asset pipeline for Rails [https://github.com/rails/sprockets-rails]
 # gem "sprockets-rails"
