@@ -19,6 +19,11 @@ module CafeGrader
 
     config.time_zone = "Asia/Bangkok"
 
+    # No view asks Active Storage for an image variant. Saying so stops
+    # Rails 8.1 from logging "Generating image variants require the
+    # image_processing gem" at every production boot.
+    config.active_storage.variant_processor = :disabled
+
     # Configuration for the application, engines, and railties goes here.
     #
     # These settings can be overridden in specific environments using the files

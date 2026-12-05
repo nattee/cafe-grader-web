@@ -60,9 +60,49 @@ string will be frozen" warning from the `marcel` gem and from
   8.0 here; the only change in `db/schema.rb` and `db/queue_schema.rb` is
   the version in `ActiveRecord::Schema[8.1]` (checked with a sorted diff).
   The plan's Review Focus point 5 expected a reorder; there is none.
+- **minitest held on 5.x** (rev 2377, `gem "minitest", "~> 5.25"`, now
+  5.27.0). The bump brought minitest 6.1.0, which has no `minitest/mock`;
+  `test/test_helper.rb` requires it, so no test started. No test changed.
+- **`config.active_storage.variant_processor = :disabled`** (rev 2378).
+  Rails 8.1 logs "Generating image variants require the image_processing
+  gem" at every production boot; no view uses an image variant.
 
 ## Result on 8.1
 
+Rails 8.1.4.1, Ruby 3.4.13, 2026-12-05, at rev 2377.
+
+| Suite | 8.0 baseline | 8.1 |
+|---|---|---|
+| minitest | 1743 tests, 0 failures, 0 errors, 5 skips | the same |
+| RSpec API specs | 154 examples, 0 failures | the same |
+| system tests | 71 tests, 320 assertions, 0 failures | the same |
+| swagger file | up to date | up to date |
+| brakeman | 30 warnings | 30 warnings |
+
+No Rails deprecation warning in any 8.1 log, so nothing goes to the
+backlog for 8.2.
+
 ## Hand checks
 
+All on the development machine, Rails 8.1.4.1, 2026-12-05.
+
+| Check | What was seen | Result |
+|---|---|---|
+| Production-mode boot with every class loaded | prints 8.1.4.1, no error | pass |
+| Session cookie and signed cookie written by 8.0.5.1, read by 8.1.4.1 | both read back unchanged | pass |
+| 17 pages as an admin against the development database (main list, problem edit, Manage problems, problems, a report, audit log, API docs and swagger file, grader processes, users, contests, a contest, its Viva check, a viva session, a submission, configuration, groups) | all 200, no error in the log | pass |
+| `engine:smoke BOX=99` on one stored submission each of C++, Python, C, Java, Haskell and Ruby | "verdict identical to the stored grade" six times | pass |
+| Solid Queue: one job on a queue of its own, worker started with that queue only | the job ran; `SolidQueue::Configuration` valid | pass |
+
+Found on the way, not caused by 8.1 and left alone: `config/routes.rb`
+has `get`/`post 'login_stat'` under `report`, but `ReportController` has
+no such action (404).
+
 ## Not proven here
+
+- Apache with Passenger and `rack` 3.2 on a real host.
+- The recurring tasks. They were not started here: the development task
+  changes viva rows, and the local queue database holds old waiting jobs
+  that a normal worker would run. Only the configuration was checked
+  (valid; seven production tasks in the file).
+- A night of the real grader fleet and the 02:00 clean-up.
