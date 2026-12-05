@@ -18,7 +18,7 @@ If your deployment predates 2023 — Rails 4.2 + Bootstrap 3, the `v1.0.0` era �
 
 ## Tech stack
 
-- Ruby 3.4.4, Rails 8.0
+- Ruby 3.4.13, Rails 8.1
 - **MySQL 8.0+ only** (Oracle MySQL or Percona Server; primary DB `grader`, queue DB `grader_queue`).
   **MariaDB will NOT work**: every table uses the `utf8mb4_0900_ai_ci` collation (MySQL 8's default),
   which MariaDB does not implement — the schema will not even load. This is a deliberate decision

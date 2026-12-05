@@ -10,6 +10,17 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ## [Unreleased]
 
+### Security
+
+- **Rails 8.1** (rev 2375). The project moves from Rails 8.0.5.1 to
+  8.1.4.1, because Rails 8.0 stopped receiving security fixes on
+  2026-11-07. No behavior is meant to change: the framework defaults stay
+  those of 8.0, and the test results are the same before and after. There
+  is no migration. The deploy's `bundle install` builds new gems
+  (`bigdecimal` among them), so the first deploy on each host takes a few
+  minutes longer; restart the web server, Solid Queue and the graders as
+  for any release. `minitest` stays on 5.x for now (rev 2377).
+
 ### Fixed
 
 - **Bulk "Add tags" no longer fails when a selected problem already has

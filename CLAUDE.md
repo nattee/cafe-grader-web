@@ -41,7 +41,7 @@ Three documents track the two LLM-facing student features and must be kept curre
 
 ## Tech Stack
 
-- **Ruby 3.4.4, Rails 8.0.0** (with `load_defaults 7.0`)
+- **Ruby 3.4.13, Rails 8.1** (with `load_defaults 8.0`; the six 8.1 defaults in `config/initializers/new_framework_defaults_8_1.rb` are all off)
 - **MySQL 8.0+ only** (Oracle MySQL or Percona; **MariaDB unsupported** — every table uses the `utf8mb4_0900_ai_ci` collation, which MariaDB lacks; enforced by `test/schema_collation_test.rb`, rationale in `doc/decisions.md`). Primary DB: `grader`, queue DB: `grader_queue`
 - **Propshaft** asset pipeline, **ImportMap** for JS, **dartsass-rails** for CSS (no Node/yarn dependency)
 - **Hotwire** (Turbo + Stimulus), jQuery (legacy), Bootstrap 5

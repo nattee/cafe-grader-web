@@ -98,6 +98,14 @@ Found on the way, not caused by 8.1 and left alone: `config/routes.rb`
 has `get`/`post 'login_stat'` under `report`, but `ReportController` has
 no such action (404).
 
+## chula_cp trial merge
+
+`hg merge master` into `chula_cp` in the clone at master rev 2378, not
+committed and discarded afterwards: no conflict left for a person
+(`app/controllers/problems_controller.rb` and `db/schema.rb` merged by the
+tool). `bin/rails check` on the merge: 1754 tests, 0 failures, 0 errors,
+6 skips; 154 API examples, 0 failures; swagger file up to date.
+
 ## Not proven here
 
 - Apache with Passenger and `rack` 3.2 on a real host.
