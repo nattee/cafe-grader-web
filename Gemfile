@@ -1,7 +1,7 @@
 source "https://rubygems.org"
 git_source(:github) { |repo| "https://github.com/#{repo}.git" }
 
-ruby ">= 3.4.4", "< 3.5"
+ruby ">= 3.4.13", "< 3.5"
 
 # rails
 gem "rails", "~>8.0.0"

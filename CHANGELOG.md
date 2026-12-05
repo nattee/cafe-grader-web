@@ -10,6 +10,16 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ## [Unreleased]
 
+### Changed
+
+- **Ruby 3.4.13 is now required** (rev 2371). The Gemfile accepts only
+  3.4.13 and later 3.4.x; release 4.9.1 still accepted 3.4.4 so that hosts
+  could be switched one at a time. A host whose web server or grader still
+  starts Ruby 3.4.4 will refuse to start after this release, so check the
+  `PassengerRuby` line and `ruby -v` in the app directory on every host
+  before deploying. Rolling back to Ruby 3.4.4 now means rolling back to
+  release 4.9.1 as well.
+
 ## [4.9.1] — 2026-12-04
 
 ### Security
