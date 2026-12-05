@@ -27,6 +27,20 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
   against that list. Only someone who may edit the problem could reach it.
   Unknown kinds now get "400 Bad Request".
 
+- **Problem names and the site name are escaped on the page** (rev 2381).
+  A problem's full name was put on the main list, the submission pages and
+  the problem stat page as markup, so HTML typed into it by a group editor
+  would have run in the browser of everyone who saw the problem. It is now
+  shown as text. The site name in the header keeps the same limited set
+  of tags that announcements may use. No full name on the Chula server
+  contained markup.
+
+- **Brakeman's accepted warnings are down from 30 to 18 and each has a
+  written reason** in `doc/brakeman-baseline.md` (rev 2381). Unused code
+  that carried seven of them is deleted: two files in
+  `script/old_scripts/`, `Submission.find_all_last_by_problem` and the
+  unrouted `MainController#load_output`.
+
 ### Fixed
 
 - **Bulk "Add tags" no longer fails when a selected problem already has

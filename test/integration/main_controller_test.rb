@@ -44,7 +44,7 @@ class MainControllerTest < ActionDispatch::IntegrationTest
 
   # --- Dead actions (no routes) ---
   #
-  # MainController defines `source`, `load_output`, `confirm_contest_start`,
+  # MainController defines `source`, `confirm_contest_start`,
   # and `error` actions, but none are routed in config/routes.rb. The
   # singular `resource :main` block only routes login/logout/list/help/submit
   # /submission/prob_grop. These actions are therefore unreachable; either
@@ -53,12 +53,6 @@ class MainControllerTest < ActionDispatch::IntegrationTest
   test "main#source is not routed (DEAD action)" do
     assert_raises(ActionController::UrlGenerationError) do
       url_for(controller: "main", action: "source", only_path: true)
-    end
-  end
-
-  test "main#load_output is not routed (DEAD action)" do
-    assert_raises(ActionController::UrlGenerationError) do
-      url_for(controller: "main", action: "load_output", only_path: true)
     end
   end
 

@@ -1,10 +1,11 @@
 -# problem name
 %div.d-flex.align-items-center
   %strong
-    = "#{problem.full_name}".gsub("_","_&ZeroWidthSpace;").html_safe
+    -# escape first: the names are staff-typed text, not markup
+    = h(problem.full_name).gsub("_","_&ZeroWidthSpace;").html_safe
   %span.d-inline-flex.align-items-center{style: 'color: var(--bs-orange)'}= render_star(problem.difficulty)
 .text-muted.font-monospace
-  = "#{problem.name}".gsub("_","_&ZeroWidthSpace;").html_safe
+  = h(problem.name).gsub("_","_&ZeroWidthSpace;").html_safe
 -# link for download statement, attachment, testcases
 - links = []
 - links << link_to_description_if_any("<span class='mi md-18'>description</span> Read".html_safe, problem, class: 'link-flex')

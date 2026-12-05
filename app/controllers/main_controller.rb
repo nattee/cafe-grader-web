@@ -129,37 +129,6 @@ class MainController < ApplicationController
     end
   end
 
-  def load_output
-    if !GraderConfiguration.show_grading_result or params[:num]==nil
-      redirect_to action: 'list' and return
-    end
-    @user = User.find(session[:user_id])
-    @submission = Submission.find(params[:id])
-    if @submission.user!=@user || @submission.repaired_from_id.present?
-      flash[:notice] = 'You are not allowed to view result of other users.'
-      redirect_to action: 'list' and return
-    end
-    case_num = params[:num].to_i
-    out_filename = output_filename(@user.login,
-                                   @submission.problem.name,
-                                   @submission.id,
-                                   case_num)
-    if !FileTest.exists?(out_filename)
-      flash[:notice] = 'Output not found.'
-      redirect_to action: 'list' and return
-    end
-
-    if defined?(USE_APACHE_XSENDFILE) and USE_APACHE_XSENDFILE
-      response.headers['Content-Type'] = "application/force-download"
-      response.headers['Content-Disposition'] = "attachment; filename=\"output-#{case_num}.txt\""
-      response.headers["X-Sendfile"] = out_filename
-      response.headers['Content-length'] = File.size(out_filename)
-      render nothing: true
-    else
-      send_file out_filename, stream: false, filename: "output-#{case_num}.txt", type: "text/plain"
-    end
-  end
-
   def error
     @user = User.find(session[:user_id])
   end
