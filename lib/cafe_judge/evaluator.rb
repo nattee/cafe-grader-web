@@ -95,8 +95,9 @@ module CafeJudge
     end
 
     # Options of the run box: PATH and the box's own /dev
-    # (Isolate::PRIVATE_DEV), the language's own, then the host's (one
-    # element, even when empty), --share-net once for a network dataset (the
+    # (Isolate::PRIVATE_DEV), the number of processes and threads the box may
+    # hold (#process_limit), the language's own options, then the host's
+    # (one element, even when empty), --share-net once for a network dataset (the
     # gate was proven by the caller; some languages, postgres, already carry
     # it), the output file, stdin from the input file and stderr into the
     # output (except digital, whose run script reads the input file itself),
@@ -106,6 +107,7 @@ module CafeJudge
     def run_isolate_args(network: false)
       language = @envelope.language
       isolate_args = %w[-E PATH] + Isolate::PRIVATE_DEV
+      isolate_args << "--processes=#{process_limit}"
       options = [language.isolate_options, @host.isolate_options_for(language.name)]
                 .reject { |part| part.nil? || Text.blank_string?(part) }.join(' ')
       isolate_args << options
@@ -115,6 +117,23 @@ module CafeJudge
       isolate_args += ['-i', BoxPaths::INPUT_FILE.to_s] if input_redirect? # redirect input, if needed
       isolate_args += ['-f 50000'] # allow max 50MB output
       isolate_args
+    end
+
+    # How many processes and threads the run box may hold: this host's own
+    # number for the language (worker.yml `process_limits:`) when it gives
+    # one, else the envelope's (the language's, LanguageProfile). Only a
+    # positive whole number is accepted: isolate reads a missing number as
+    # "any number of processes".
+    def process_limit
+      name = @envelope.language.name
+      limit = @host.process_limit_for(name)
+      limit = @envelope.language.process_limit if limit.nil?
+      unless limit.is_a?(Integer) && limit >= 1
+        raise CafeJudge::Error, "the process limit of #{name} is not a positive whole number: #{limit.inspect} " \
+                                '(worker.yml `process_limits:`, or the language section of the job)'
+      end
+
+      limit
     end
 
     # A run that died mid-way (box collision, killed grader) leaves stdout.txt

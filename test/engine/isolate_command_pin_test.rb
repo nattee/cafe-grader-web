@@ -105,10 +105,10 @@ class IsolateCommandPinTest < ActiveSupport::TestCase
   end
 
   test 'language options of the isolate sandbox' do
-    assert_equal '-p -d /venv -E HOME -d /etc/alternatives --env=OPENBLAS_NUM_THREADS=1 --env=OMP_NUM_THREADS=1',
+    assert_equal '-d /venv -E HOME -d /etc/alternatives --env=OPENBLAS_NUM_THREADS=1 --env=OMP_NUM_THREADS=1',
                  CafeJudge::LanguageProfile.for('python').isolate_options
-    assert_equal '-p -d /gocache:tmp --env=GOCACHE=/gocache --open-files=1024', CafeJudge::LanguageProfile.for('go').isolate_options
-    assert_equal '-p -d /var/lib/ghc --dir=/tmp:tmp', CafeJudge::LanguageProfile.for('haskell').isolate_options
+    assert_equal '-d /gocache:tmp --env=GOCACHE=/gocache --open-files=1024', CafeJudge::LanguageProfile.for('go').isolate_options
+    assert_equal '-d /var/lib/ghc --dir=/tmp:tmp', CafeJudge::LanguageProfile.for('haskell').isolate_options
     assert_equal '', CafeJudge::LanguageProfile.for('c').isolate_options
   end
 

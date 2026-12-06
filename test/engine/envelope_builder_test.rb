@@ -64,8 +64,14 @@ class EnvelopeBuilderTest < ActiveSupport::TestCase
     section = EnvelopeBuilder.langcheck_language('java')
     assert_equal builder_for_language('java').build['language'].merge('ext' => 'java'), section
     assert_equal({ 'name' => 'cobol', 'pretty_name' => 'cobol', 'exec_filename' => 'submission', 'need_cg' => false,
-                   'isolate_options' => '', 'compile_timeout_s' => 10, 'compile_wall_s' => 21, 'ext' => 'cobol' },
+                   'isolate_options' => '', 'process_limit' => 1, 'compile_timeout_s' => 10, 'compile_wall_s' => 21, 'ext' => 'cobol' },
                  EnvelopeBuilder.langcheck_language('cobol'), 'no Language row: the name stands in')
+  end
+
+  test "process limit: the language profile's number, 1 for a language that has none" do
+    assert_equal 1, builder_for_language('cpp').build.dig('language', 'process_limit')
+    assert_equal CafeJudge::LanguageProfile.for('java').process_limit, builder_for_language('java').build.dig('language', 'process_limit')
+    assert_operator builder_for_language('java').build.dig('language', 'process_limit'), :>, 1
   end
 
   test 'compile limits: 10 s CPU and 21 s wall, Go 30 and 61' do
@@ -78,7 +84,7 @@ class EnvelopeBuilderTest < ActiveSupport::TestCase
   test 'language options are language-level only: no host mount, no /my_lib' do
     saved = Rails.configuration.worker[:isolate_options]
     Rails.configuration.worker[:isolate_options] = { java: '-d /etc/java-21-openjdk', digital: '-d /my_lib=/opt/x' }
-    assert_equal '-p -d /etc/alternatives', builder_for_language('java').build.dig('language', 'isolate_options')
+    assert_equal '-d /etc/alternatives', builder_for_language('java').build.dig('language', 'isolate_options')
     refute_includes builder_for_language('digital').build.dig('language', 'isolate_options'), '/my_lib'
   ensure
     saved ? Rails.configuration.worker[:isolate_options] = saved : Rails.configuration.worker.delete(:isolate_options)

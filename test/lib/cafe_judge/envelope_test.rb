@@ -7,7 +7,7 @@ class CafeJudgeEnvelopeTest < ActiveSupport::TestCase
       'job' => { 'kind' => 'grade', 'shadow' => false, 'requires' => ['lang:cpp'] },
       'submission' => { 'id' => 11, 'language' => 'cpp',
                         'source' => { 'inline' => "int main(){}\n", 'filename' => 'main.cpp' } },
-      'language' => { 'name' => 'cpp', 'pretty_name' => 'C++', 'exec_filename' => 'a.out', 'need_cg' => false,
+      'language' => { 'name' => 'cpp', 'pretty_name' => 'C++', 'exec_filename' => 'a.out', 'need_cg' => false, 'process_limit' => 1,
                       'isolate_options' => '', 'compile_timeout_s' => 10, 'compile_wall_s' => 21 },
       'dataset' => { 'id' => 5, 'problem_id' => 7, 'problem_name' => 'demo', 'time_limit' => 1.0,
                      'cpu_kill_s' => 1.2, 'wall_limit_s' => 3.0, 'memory_limit' => 256,
@@ -27,6 +27,7 @@ class CafeJudgeEnvelopeTest < ActiveSupport::TestCase
     assert_equal 'C++', e.language.pretty_name
     assert_equal 'a.out', e.language.exec_filename
     assert_equal false, e.language.need_cg
+    assert_equal 1, e.language.process_limit
     assert_equal 21, e.language.compile_wall_s
     d = e.dataset
     assert_equal [5, 7, 'demo', 1.0, 1.2, 3.0, 256], [d.id, d.problem_id, d.problem_name, d.time_limit, d.cpu_kill_s, d.wall_limit_s, d.memory_limit]
@@ -91,7 +92,11 @@ class CafeJudgeEnvelopeTest < ActiveSupport::TestCase
       'memory_limit 0' => ->(h) { h['dataset']['memory_limit'] = 0 },
       'time_limit 0' => ->(h) { h['dataset']['time_limit'] = 0 },
       'cpu_kill_s 0' => ->(h) { h['dataset']['cpu_kill_s'] = 0 },
-      'wall_limit_s 0' => ->(h) { h['dataset']['wall_limit_s'] = 0 }
+      'wall_limit_s 0' => ->(h) { h['dataset']['wall_limit_s'] = 0 },
+      'no process_limit' => ->(h) { h['language'].delete('process_limit') },
+      'process_limit 0' => ->(h) { h['language']['process_limit'] = 0 },
+      'process_limit as text' => ->(h) { h['language']['process_limit'] = '64' },
+      'process_limit 2.5' => ->(h) { h['language']['process_limit'] = 2.5 }
     }
     both_validators do |gem|
       cases.each do |name, change|

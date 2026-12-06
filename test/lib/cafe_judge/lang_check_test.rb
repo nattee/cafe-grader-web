@@ -301,8 +301,9 @@ class LangCheckTest < ActiveSupport::TestCase
     assert_equal 'run.sh', envelope.language.exec_filename
     assert_equal 'submission.java', envelope.submission.source_filename
     assert_equal 'src', envelope.submission.source_bytes
-    assert_equal '-p -d /etc/alternatives', envelope.language.isolate_options, 'the language part only; the host adds its own'
+    assert_equal '-d /etc/alternatives', envelope.language.isolate_options, 'the language part only; the host adds its own'
     assert_equal [10, 21, true], [envelope.language.compile_timeout_s, envelope.language.compile_wall_s, envelope.language.need_cg]
+    assert_equal CafeJudge::LanguageProfile.for('java').process_limit, envelope.language.process_limit
     assert CafeJudge::Envelope.validate!(envelope.to_h)
   end
 end

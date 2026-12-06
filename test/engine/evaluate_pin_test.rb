@@ -210,7 +210,7 @@ class EvaluatePinTest < ActiveSupport::TestCase
     assert_equal [[:setup, false],
                   "#{ISOLATE}  --run -b 99 --meta=SUB/add_1/meta.txt -t 1.0 -x 1.2 -w 3.0 -m 262144 " \
                   "-d /output=SUB/add_1/output:rw -d /input=PROB/#{@tc.id}/input -d /data=DS/data -d /mybin=SUB/bin/99 " \
-                  "-E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp  -o /output/stdout.txt --stderr-to-stdout -i /input/input.txt -f 50000 -- /mybin/a.out #{@tc.id}",
+                  "-E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp --processes=1  -o /output/stdout.txt --stderr-to-stdout -i /input/input.txt -f 50000 -- /mybin/a.out #{@tc.id}",
                   "#{ISOLATE}  --run -b 99  -t 1 -x 1.2 -w 3 -m 1048576 -d /output=SUB/add_1/output:rw  -- " \
                   '/usr/bin/chmod 0666 /output/stdout.txt',
                   [:cleanup, false]], calls
@@ -224,34 +224,35 @@ class EvaluatePinTest < ActiveSupport::TestCase
     assert_equal 0o777, File.stat("#{sub_dir}/add_1/output").mode & 0o777
   end
 
-  # language => [cgroups, isolate options of the run (built-in, then the host's), stdin from input.txt, program]
+  # language => [cgroups, processes the run box may hold, isolate options of the run (built-in, then the host's),
+  #              stdin from input.txt, program]
   RUN = {
-    'c' => [false, '', true, 'submission'],
-    'cpp' => [false, '', true, 'a.out'],
-    'python' => [true, '-p -d /venv -E HOME -d /etc/alternatives --env=OPENBLAS_NUM_THREADS=1 --env=OMP_NUM_THREADS=1', true,
+    'c' => [false, 1, '', true, 'submission'],
+    'cpp' => [false, 1, '', true, 'a.out'],
+    'python' => [true, 64, '-d /venv -E HOME -d /etc/alternatives --env=OPENBLAS_NUM_THREADS=1 --env=OMP_NUM_THREADS=1', true,
                  'cafe_code.py'],
-    'ruby' => [false, '', true, 'submission'],
-    'java' => [true, '-p -d /etc/alternatives -d /etc/java-21-openjdk', true, 'run.sh'],
-    'digital' => [true, '-p -d /etc --dir=/tmp:tmp -d /my_lib=BIN', false, 'run.sh'],
-    'haskell' => [false, '-p -d /var/lib/ghc --dir=/tmp:tmp', true, 'submission'],
-    'php' => [false, '-d /etc/alternatives', true, 'submission'],
-    'pas' => [false, '-d /etc/alternatives', true, 'submission'],
-    'rust' => [false, '-p -d /etc/alternatives', true, 'submission'],
-    'go' => [true, '-p -d /gocache:tmp --env=GOCACHE=/gocache --open-files=1024', true, 'submission'],
-    'postgres' => [false, '-p --share-net', true, 'submission'],
-    'archive' => [false, '', true, 'submission'],
-    'text' => [false, '', true, 'submission']
+    'ruby' => [false, 1, '', true, 'submission'],
+    'java' => [true, 256, '-d /etc/alternatives -d /etc/java-21-openjdk', true, 'run.sh'],
+    'digital' => [true, 256, '-d /etc --dir=/tmp:tmp -d /my_lib=BIN', false, 'run.sh'],
+    'haskell' => [false, 64, '-d /var/lib/ghc --dir=/tmp:tmp', true, 'submission'],
+    'php' => [false, 1, '-d /etc/alternatives', true, 'submission'],
+    'pas' => [false, 1, '-d /etc/alternatives', true, 'submission'],
+    'rust' => [false, 64, '-d /etc/alternatives', true, 'submission'],
+    'go' => [true, 256, '-d /gocache:tmp --env=GOCACHE=/gocache --open-files=1024', true, 'submission'],
+    'postgres' => [false, 64, '--share-net', true, 'submission'],
+    'archive' => [false, 1, '', true, 'submission'],
+    'text' => [false, 1, '', true, 'submission']
   }.freeze
 
   test 'every language: cgroups, isolate options, stdin redirect and program of the run' do
-    RUN.each do |lang, (cg, options, redirect, program)|
+    RUN.each do |lang, (cg, processes, options, redirect, program)|
       use(lang)
       FileUtils.rm_rf(sub_dir)
       assert_equal success, evaluate!, lang
       run = "#{ISOLATE} #{'--cg' if cg} --run -b 99 --meta=SUB/add_1/meta.txt -t 1.0 -x 1.2 -w 3.0 " \
             "#{cg ? '--cg-mem' : '-m'} 262144 " \
             "-d /output=SUB/add_1/output:rw -d /input=PROB/#{@tc.id}/input -d /data=DS/data -d /mybin=SUB/bin/99 " \
-            "-E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp #{options} -o /output/stdout.txt#{' --stderr-to-stdout -i /input/input.txt' if redirect} " \
+            "-E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp --processes=#{processes} #{options} -o /output/stdout.txt#{' --stderr-to-stdout -i /input/input.txt' if redirect} " \
             "-f 50000 -- /mybin/#{program} #{@tc.id}"
       assert_equal [[:setup, cg], run, chmod_line(cg: cg), [:cleanup, cg]], calls, lang
     end
@@ -742,7 +743,7 @@ class EvaluatePinTest < ActiveSupport::TestCase
                   "#{ISOLATE} --cleanup -b 99"], probes
     assert_equal "#{ISOLATE}  --run -b 99 --meta=SUB/add_1/meta.txt -t 1.0 -x 1.2 -w 3.0 -m 262144 " \
                  "-d /output=SUB/add_1/output:rw -d /input=PROB/#{@tc.id}/input -d /data=DS/data -d /mybin=SUB/bin/99 " \
-                 "-E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp  --share-net -o /output/stdout.txt --stderr-to-stdout -i /input/input.txt -f 50000 -- /mybin/a.out #{@tc.id}",
+                 "-E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp --processes=1  --share-net -o /output/stdout.txt --stderr-to-stdout -i /input/input.txt -f 50000 -- /mybin/a.out #{@tc.id}",
                  calls[1]
     assert_equal chmod_line, calls[2], 'the chmod run has no network'
     assert_equal 'correct', row['result']
@@ -768,10 +769,10 @@ class EvaluatePinTest < ActiveSupport::TestCase
     @conf[:isolate_options] = { cpp: '--share-net' }
     use('cpp')
     evaluate!
-    assert_includes calls[1], ' -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp --share-net -o /output/stdout.txt '
+    assert_includes calls[1], ' -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp --processes=1 --share-net -o /output/stdout.txt '
     @dataset.update_columns(network_access: true)
     with_proven_gate { evaluate! }
-    assert_includes calls[1], ' -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp --share-net -o /output/stdout.txt '
+    assert_includes calls[1], ' -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp --processes=1 --share-net -o /output/stdout.txt '
     assert_equal 1, calls[1].scan('--share-net').size
   end
 
@@ -779,7 +780,7 @@ class EvaluatePinTest < ActiveSupport::TestCase
     @dataset.update_columns(network_access: true)
     use('postgres')
     with_proven_gate { evaluate! }
-    assert_includes calls[1], ' -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -p --share-net -o /output/stdout.txt '
+    assert_includes calls[1], ' -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp --processes=64 --share-net -o /output/stdout.txt '
     assert_equal 1, calls[1].scan('--share-net').size
   end
 end

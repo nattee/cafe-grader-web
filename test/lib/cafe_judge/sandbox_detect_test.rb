@@ -92,12 +92,12 @@ class SandboxDetectTest < ActiveSupport::TestCase
   test 'no problem when the effective options carry the detected mount' do
     dir = @root.to_s
     d = detect_needing(dir)
-    assert_equal [], d.problems(effective: ->(_) { "-p -d /etc/alternatives -d #{dir}" }, host: { java: "-d #{dir}" }, compiler: {})
+    assert_equal [], d.problems(effective: ->(_) { "-d /etc/alternatives -d #{dir}" }, host: { java: "-d #{dir}" }, compiler: {})
   end
 
   test 'a detected mount that no option provides is reported' do
     d = detect_needing('/etc/java-21-openjdk')
-    found = d.problems(effective: ->(_) { '-p -d /etc/alternatives' }, host: {}, compiler: {})
+    found = d.problems(effective: ->(_) { '-d /etc/alternatives' }, host: {}, compiler: {})
     assert_equal 1, found.size
     assert_match(%r{java: the sandbox does not mount /etc/java-21-openjdk}, found.first)
     assert_match(/engine:detect WRITE=1/, found.first)

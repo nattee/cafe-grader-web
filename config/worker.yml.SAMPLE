@@ -78,6 +78,18 @@ shared:
   #   checker: "-d /opt/ruby-3.4"
   #   initializer: "-d /opt/ruby-3.4"
 
+  # how many processes and threads the sandbox that runs a submission may
+  # hold at once, per language, when THIS host needs another number than the
+  # built-in one (1 for most languages, 64 for python, haskell, rust and
+  # postgres, 256 for java, digital and go: the Java runtime and Go start
+  # more threads the more cores a host has). Leave it out unless
+  # `engine:langcheck` or real submissions show a runtime that cannot start
+  # its threads, e.g. Java printing "Failed to start thread" on a host with
+  # far more than 32 cores. A positive whole number; the compile is not
+  # bound by it.
+  # process_limits:
+  #   java: 512
+
   # extra compiler command-line options THIS host needs, per language. Same
   # rule: written by `bin/rails engine:detect WRITE=1`, not by hand. Today only
   # Pascal reads it: fpc cannot see /etc/fpc.cfg inside the sandbox, so its

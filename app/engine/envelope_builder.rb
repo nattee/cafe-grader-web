@@ -186,6 +186,7 @@ class EnvelopeBuilder
       'exec_filename' => profile.exec_filename,
       'need_cg' => profile.need_cg,
       'isolate_options' => profile.isolate_options,
+      'process_limit' => profile.process_limit,
       'compile_timeout_s' => compile_limit,
       'compile_wall_s' => IsolateRunner.wall_limit_for(compile_limit)
     }

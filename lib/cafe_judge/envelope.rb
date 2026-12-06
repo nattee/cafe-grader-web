@@ -23,7 +23,7 @@ module CafeJudge
     end
 
     LanguageInfo = Data.define(:name, :pretty_name, :exec_filename, :need_cg, :isolate_options,
-                               :compile_timeout_s, :compile_wall_s)
+                               :process_limit, :compile_timeout_s, :compile_wall_s)
 
     TestcaseInfo = Data.define(:id, :num, :code_name, :group, :weight, :input, :answer) do
       # The directory name of the testcase; the same rule as Testcase#get_name_for_dir

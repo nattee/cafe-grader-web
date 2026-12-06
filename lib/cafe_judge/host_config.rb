@@ -23,6 +23,7 @@ module CafeJudge
       @compilers = (h[:compiler] || {}).to_h { |k, v| [k.to_s, v.to_s.strip] }
       @isolate_options = string_map(h[:isolate_options])
       @compiler_options = string_map(h[:compiler_options])
+      @process_limits = (h[:process_limits] || {}).to_h { |lang, n| [lang.to_s, n] }
       @isolate_path = h[:isolate_path].to_s
       limits = h[:limits] || {}
       @checker_timeout = limits[:checker_timeout] || DEFAULT_CHECKER_TIMEOUT
@@ -57,6 +58,14 @@ module CafeJudge
       return configured if jar.empty? || configured.match?(MY_LIB_MOUNT)
 
       ["-d /my_lib=#{Pathname.new(jar).dirname}", configured].reject(&:empty?).join(' ')
+    end
+
+    # This host's own number of processes for the run box of a language
+    # (`process_limits:` in the file), nil when the file gives none: the
+    # language's number then stands (LanguageProfile). Kept as written; the
+    # Evaluator refuses anything but a positive whole number.
+    def process_limit_for(language_name)
+      @process_limits[language_name.to_s]
     end
 
     # The languages the file gives isolate options for, in file order.

@@ -30,15 +30,15 @@ class IsolateOptionsTest < ActiveSupport::TestCase
   end
 
   test 'haskell may start threads: the GHC 9 runtime spawns a timer thread at start' do
-    assert_includes @judge.isolate_options_by_lang('haskell').split, '-p'
+    assert_operator CafeJudge::LanguageProfile.for('haskell').process_limit, :>=, 2
   end
 
   test 'digital gets its /my_lib mount exactly once, as before the host config split' do
     jar = Rails.configuration.worker[:compiler][:digital]
-    expected = "-p -d /etc --dir=/tmp:tmp -d /my_lib=#{Pathname.new(jar).dirname}"
+    expected = "-d /etc --dir=/tmp:tmp -d /my_lib=#{Pathname.new(jar).dirname}"
     assert_equal expected, @judge.isolate_options_by_lang('digital')
     @worker_conf[:isolate_options] = { digital: '-d /my_lib=/x' }
-    assert_equal '-p -d /etc --dir=/tmp:tmp -d /my_lib=/x', @judge.isolate_options_by_lang('digital')
+    assert_equal '-d /etc --dir=/tmp:tmp -d /my_lib=/x', @judge.isolate_options_by_lang('digital')
     @worker_conf[:isolate_options] = { digital: '-d /etc/foo' }
     assert_equal "#{expected} -d /etc/foo", @judge.isolate_options_by_lang('digital')
   end
@@ -48,13 +48,13 @@ class IsolateOptionsTest < ActiveSupport::TestCase
   end
 
   test 'without isolate_options in worker.yml a language gets exactly its built-in options' do
-    assert_equal '-p -d /etc/alternatives', @judge.isolate_options_by_lang('java')
+    assert_equal '-d /etc/alternatives', @judge.isolate_options_by_lang('java')
   end
 
   test "the host's isolate_options are added after the built-in ones, for that language only" do
     @worker_conf[:isolate_options] = { java: '-d /etc/java-21-openjdk' }
-    assert_equal '-p -d /etc/alternatives -d /etc/java-21-openjdk', @judge.isolate_options_by_lang('java')
-    assert_equal '-p -d /etc/alternatives', @judge.isolate_options_by_lang('rust')
+    assert_equal '-d /etc/alternatives -d /etc/java-21-openjdk', @judge.isolate_options_by_lang('java')
+    assert_equal '-d /etc/alternatives', @judge.isolate_options_by_lang('rust')
   end
 
   test 'a host option for a language with no built-in options stands alone' do

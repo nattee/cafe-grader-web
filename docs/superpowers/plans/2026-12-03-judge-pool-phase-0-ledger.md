@@ -268,7 +268,7 @@ needs each one is named.
   one submission, phase 2): see `doc/backlog.md`, "Judge sandboxes —
   follow-ups".
 - **Per-language process limits** (independent of the pool; `doc/backlog.md`,
-  marked "before the next exam").
+  marked "before the next exam"): done in rev 2415.
 - **Mapping to `agent.yml`, `input_redirect` in the envelope, and the failure
   classes of spec §6.2** (phase 1): `HostConfig` reads `worker.yml` keys
   today; the envelope has no field for a language's input redirection.

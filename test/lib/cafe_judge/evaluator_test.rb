@@ -92,12 +92,12 @@ class CafeJudgeEvaluatorTest < ActiveSupport::TestCase
     g
   end
 
-  def envelope(language:, isolate_options:, need_cg:, exec_filename:, time_limit:, cpu_kill_s:, wall_limit_s:, memory_limit:,
+  def envelope(language:, isolate_options:, need_cg:, process_limit:, exec_filename:, time_limit:, cpu_kill_s:, wall_limit_s:, memory_limit:,
                network_access:, evaluation_type:)
     CafeJudge::Envelope.new(
       'protocol' => 1, 'job' => { 'kind' => 'grade', 'requires' => [] },
       'submission' => { 'id' => 42, 'language' => language, 'source' => { 'inline' => '', 'filename' => 'main.src' } },
-      'language' => { 'name' => language, 'pretty_name' => 'L', 'exec_filename' => exec_filename, 'need_cg' => need_cg,
+      'language' => { 'name' => language, 'pretty_name' => 'L', 'exec_filename' => exec_filename, 'need_cg' => need_cg, 'process_limit' => process_limit,
                       'isolate_options' => isolate_options, 'compile_timeout_s' => 10, 'compile_wall_s' => 21 },
       'dataset' => { 'id' => 1, 'problem_id' => 1, 'problem_name' => 'p', 'time_limit' => time_limit, 'cpu_kill_s' => cpu_kill_s,
                      'wall_limit_s' => wall_limit_s, 'memory_limit' => memory_limit, 'network_access' => network_access,
@@ -106,18 +106,20 @@ class CafeJudgeEvaluatorTest < ActiveSupport::TestCase
                      'testcases' => [{ 'id' => 7, 'num' => 1, 'code_name' => 'add_1', 'group' => 1, 'weight' => 1 }] })
   end
 
-  def evaluator(stdout: "3\n", answer: "3\n", meta: CLEAN, err: "OK\n", language: 'cpp', isolate_options: '', need_cg: false,
+  def evaluator(stdout: "3\n", answer: "3\n", meta: CLEAN, err: "OK\n", language: 'cpp', isolate_options: '', need_cg: false, process_limit: 1,
                 exec_filename: 'a.out', time_limit: 1.0, cpu_kill_s: 1.2, wall_limit_s: 3.0, memory_limit: 256,
                 network_access: false, network_gate: gate(proven: true), evaluation_type: 'default', checker_file: nil,
-                host_options: {}, on_run: nil)
+                host_options: {}, host_process_limits: nil, on_run: nil)
     File.write(@paths.answer_file, answer)
     @isolate = FakeIsolate.new(stdout: stdout, meta: meta, err: err, on_run: on_run)
     @gate = network_gate
-    host = CafeJudge::HostConfig.from_hash({ isolate_path: '/usr/local/bin/isolate', isolate_options: host_options },
+    host = CafeJudge::HostConfig.from_hash({ isolate_path: '/usr/local/bin/isolate', isolate_options: host_options,
+                                             process_limits: host_process_limits },
                                            builtin_checker_dir: Rails.root.join('lib/checker'))
     workspace = CafeJudge::Workspace.new(run_bin_dir: @dir + 'bin', data_dir: @dir + 'data', checker_file: checker_file,
                                          testcases: { 7 => @paths })
-    env = envelope(language: language, isolate_options: isolate_options, need_cg: need_cg, exec_filename: exec_filename,
+    env = envelope(language: language, isolate_options: isolate_options, need_cg: need_cg, process_limit: process_limit,
+                   exec_filename: exec_filename,
                    time_limit: time_limit, cpu_kill_s: cpu_kill_s, wall_limit_s: wall_limit_s, memory_limit: memory_limit,
                    network_access: network_access, evaluation_type: evaluation_type)
     CafeJudge::Evaluator.new(envelope: env, host: host, workspace: workspace, box_id: 99, isolate: @isolate,
@@ -170,15 +172,39 @@ class CafeJudgeEvaluatorTest < ActiveSupport::TestCase
   end
 
   test 'the run options: the language part, then the host part, the output, stdin and stderr, the output cap' do
-    ev = evaluator(language: 'java', isolate_options: '-p -d /etc/alternatives', host_options: { java: '-d /etc/java-21-openjdk' })
-    assert_equal ['-E', 'PATH', '--dir=/dev=', '--dir=/dev:dev:norec', '--dir=/dev/shm:tmp', '-p -d /etc/alternatives -d /etc/java-21-openjdk',
+    ev = evaluator(language: 'java', isolate_options: '-d /etc/alternatives', process_limit: 256,
+                   host_options: { java: '-d /etc/java-21-openjdk' })
+    assert_equal ['-E', 'PATH', '--dir=/dev=', '--dir=/dev:dev:norec', '--dir=/dev/shm:tmp', '--processes=256', '-d /etc/alternatives -d /etc/java-21-openjdk',
                   '-o', '/output/stdout.txt', '--stderr-to-stdout', '-i', '/input/input.txt', '-f 50000'], ev.run_isolate_args
-    assert_equal ['-E', 'PATH', '--dir=/dev=', '--dir=/dev:dev:norec', '--dir=/dev/shm:tmp', '', '-o', '/output/stdout.txt', '--stderr-to-stdout', '-i', '/input/input.txt',
+    assert_equal ['-E', 'PATH', '--dir=/dev=', '--dir=/dev:dev:norec', '--dir=/dev/shm:tmp', '--processes=1', '', '-o', '/output/stdout.txt', '--stderr-to-stdout', '-i', '/input/input.txt',
                   '-f 50000'], evaluator.run_isolate_args, 'no options at all: still one (empty) element'
   end
 
+  test "the run box holds as many processes as the envelope says, or as the host says for that language" do
+    assert_includes evaluator(process_limit: 64).run_isolate_args, '--processes=64'
+    args = evaluator(language: 'java', process_limit: 256, host_process_limits: { java: 512, go: 300 }).run_isolate_args
+    assert_equal ['--processes=512'], args.grep(/processes/), "the host's number replaces the language's"
+    args = evaluator(language: 'cpp', process_limit: 1, host_process_limits: { 'java' => 512 }).run_isolate_args
+    assert_equal ['--processes=1'], args.grep(/processes/), 'another language keeps its own'
+    assert_not_includes args.join(' ').split, '-p', 'never the unlimited form'
+  end
+
+  test 'without a usable process limit the run stops before the box is used' do
+    [nil, 0, -1, '64', 2.5].each do |bad|
+      ev = evaluator(process_limit: bad)
+      err = assert_raises(CafeJudge::Error, bad.inspect) { ev.run_testcase(@tc) }
+      assert_match(/process limit of cpp/, err.message)
+      assert_equal [], @isolate.runs, bad.inspect
+    end
+    [0, 'many', true].each do |bad|
+      ev = evaluator(process_limit: 1, host_process_limits: { cpp: bad })
+      assert_raises(CafeJudge::Error, bad.inspect) { ev.run_testcase(@tc) }
+      assert_equal [], @isolate.runs, bad.inspect
+    end
+  end
+
   test 'digital reads its input file itself: no stdin, no stderr redirect' do
-    args = evaluator(language: 'digital', isolate_options: '-p -d /etc --dir=/tmp:tmp').run_isolate_args
+    args = evaluator(language: 'digital', isolate_options: '-d /etc --dir=/tmp:tmp').run_isolate_args
     assert_not_includes args, '-i'
     assert_not_includes args, '--stderr-to-stdout'
   end
@@ -187,14 +213,14 @@ class CafeJudgeEvaluatorTest < ActiveSupport::TestCase
     ev = evaluator(network_access: true)
     ev.run_testcase(@tc)
     assert_equal 1, @isolate.runs.first.isolate_args.count('--share-net')
-    assert_equal ['-E', 'PATH', '--dir=/dev=', '--dir=/dev:dev:norec', '--dir=/dev/shm:tmp', '', '--share-net', '-o'], @isolate.runs.first.isolate_args.first(8)
+    assert_equal ['-E', 'PATH', '--dir=/dev=', '--dir=/dev:dev:norec', '--dir=/dev/shm:tmp', '--processes=1', '', '--share-net', '-o'], @isolate.runs.first.isolate_args.first(9)
     assert_equal [], @isolate.chmods.first.isolate_args
     assert_equal 1, @gate.asked
     assert_not_includes evaluator.run_isolate_args, '--share-net'
   end
 
   test 'postgres already has --share-net: not added twice' do
-    args = evaluator(language: 'postgres', isolate_options: '-p --share-net').run_isolate_args(network: true)
+    args = evaluator(language: 'postgres', isolate_options: '--share-net').run_isolate_args(network: true)
     assert_equal 1, args.join(' ').scan('--share-net').size
   end
 

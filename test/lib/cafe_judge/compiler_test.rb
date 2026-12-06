@@ -35,12 +35,12 @@ class CafeJudgeCompilerTest < ActiveSupport::TestCase
   # name => [exec_filename, need_cg, the language's isolate options, compile CPU limit, extension]
   LANGS = {
     'cpp' => ['a.out', false, '', 10, 'cpp'],
-    'java' => ['run.sh', true, '-p -d /etc/alternatives', 10, 'java'],
+    'java' => ['run.sh', true, '-d /etc/alternatives', 10, 'java'],
     'pas' => ['submission', false, '-d /etc/alternatives', 10, 'pas'],
-    'go' => ['submission', true, '-p -d /gocache:tmp --env=GOCACHE=/gocache --open-files=1024', 30, 'go'],
+    'go' => ['submission', true, '-d /gocache:tmp --env=GOCACHE=/gocache --open-files=1024', 30, 'go'],
     'php' => ['submission', false, '-d /etc/alternatives', 10, 'php'],
     'ruby' => ['submission', false, '', 10, 'rb'],
-    'postgres' => ['submission', false, '-p --share-net', 10, 'sql']
+    'postgres' => ['submission', false, '--share-net', 10, 'sql']
   }.freeze
 
   setup do
@@ -77,7 +77,7 @@ class CafeJudgeCompilerTest < ActiveSupport::TestCase
     CafeJudge::Envelope.new(
       'protocol' => 1, 'job' => { 'kind' => 'grade', 'requires' => ["lang:#{lang}"] },
       'submission' => { 'id' => 42, 'language' => lang, 'source' => inline.merge('filename' => "main.#{ext}") },
-      'language' => { 'name' => lang, 'pretty_name' => pretty_name, 'exec_filename' => exec, 'need_cg' => cg,
+      'language' => { 'name' => lang, 'pretty_name' => pretty_name, 'exec_filename' => exec, 'need_cg' => cg, 'process_limit' => 1,
                       'isolate_options' => options, 'compile_timeout_s' => limit, 'compile_wall_s' => 2 * limit + 1 },
       'dataset' => { 'id' => 5, 'problem_id' => 7, 'problem_name' => 'demo', 'time_limit' => 1.0, 'cpu_kill_s' => 1.2,
                      'wall_limit_s' => 3.0, 'memory_limit' => 256, 'network_access' => false,
@@ -111,7 +111,7 @@ class CafeJudgeCompilerTest < ActiveSupport::TestCase
     c = compiler_for('java', source: 'public class A {}', host: host(compilers: { javac: 'javac' },
                                                                       isolate_options: { java: '-d /etc/java-21-openjdk' }))
     c.compile
-    assert_equal ['-p', '-E', 'PATH', '--dir=/dev=', '--dir=/dev:dev:norec', '--dir=/dev/shm:tmp', '-p -d /etc/alternatives', '-d /etc/java-21-openjdk'],
+    assert_equal ['-p', '-E', 'PATH', '--dir=/dev=', '--dir=/dev:dev:norec', '--dir=/dev/shm:tmp', '-d /etc/alternatives', '-d /etc/java-21-openjdk'],
                  @isolate.runs.first.isolate_args
     assert_equal "#{@bin}/javac -encoding utf8 /source/A.java -d /mybin", @isolate.runs.first.prog
     assert @isolate.runs.first.cg
@@ -250,7 +250,7 @@ class CafeJudgeCompilerTest < ActiveSupport::TestCase
     CafeJudge::Envelope.new(
       'protocol' => 1, 'job' => { 'kind' => 'grade', 'requires' => [] },
       'submission' => { 'id' => 42, 'language' => lang, 'source' => { 'inline' => '', 'filename' => name } },
-      'language' => { 'name' => lang, 'pretty_name' => lang, 'exec_filename' => exec, 'need_cg' => false,
+      'language' => { 'name' => lang, 'pretty_name' => lang, 'exec_filename' => exec, 'need_cg' => false, 'process_limit' => 1,
                       'isolate_options' => '', 'compile_timeout_s' => 10, 'compile_wall_s' => 21 },
       'dataset' => { 'id' => 5, 'problem_id' => 7, 'problem_name' => 'demo', 'time_limit' => 1.0, 'cpu_kill_s' => 1.2,
                      'wall_limit_s' => 3.0, 'memory_limit' => 256, 'network_access' => false,

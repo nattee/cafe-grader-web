@@ -821,10 +821,12 @@ checker item above.
 - **The name rule should also be checked when a dataset or testcase is
   saved** (`EnvelopeBuilder.unusable_name?`, today checked when grading), so
   staff see a rejected name at once. Small.
-- **Per-language process limits (before the next exam).** The boxes that
-  run submissions use an unlimited process count for several languages;
-  give each language a number in `CafeJudge::LanguageProfile`. Needs a
-  replay. Medium.
+- **Per-language process limits** — DONE rev 2415
+  (`CafeJudge::LanguageProfile#process_limit`, `worker.yml`
+  `process_limits:` for a host's own number). Left: the compile box has no
+  number of its own yet; a compiler's need grows with the host's cores, so
+  it wants a measurement per compiler on the largest judge host first.
+  Small.
 - **A missing output file after a clean exit** is retried and then an
   internal error; consider a wrong answer instead. Small.
 - **The plain-Ruby guard test** (`test/lib/cafe_judge/plain_ruby_test.rb`)

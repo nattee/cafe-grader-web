@@ -12,6 +12,19 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ### Security
 
+- **The sandbox that runs a submission limits the number of processes for
+  every language** (rev 2415). Python, Java, Digital, Haskell, Rust, Go and
+  PostgreSQL submissions ran with no limit on processes and threads. They
+  may now hold 64 at once (Python, Haskell, Rust, PostgreSQL) or 256 (Java,
+  Digital, Go, whose runtimes start more threads the more cores the host
+  has); the other languages keep their limit of one. A program that asks
+  for more is refused by the system, as on a machine with no room for
+  another thread. A host that needs another number for a language gives it
+  in `worker.yml` under `process_limits:` (see `worker.yml.SAMPLE`); none of
+  today's hosts should need it. After the deploy, `bin/rails
+  engine:langcheck` on each judge host shows that every language still
+  starts. The compile is not bound by these numbers.
+
 - **Dataset initializers run inside the sandbox** (revs 2406, 2408). A dataset's
   initializer (today the PostgreSQL datasets' setup script) ran on the judge
   host as the grader's user. It now runs in an isolate box of its own, once

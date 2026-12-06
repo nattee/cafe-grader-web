@@ -55,8 +55,8 @@ class CafeJudgeInitializerRunTest < ActiveSupport::TestCase
     CafeJudge::Envelope.new(
       'protocol' => 1, 'job' => { 'kind' => 'grade', 'requires' => [] },
       'submission' => { 'id' => 42, 'language' => 'postgres', 'source' => { 'inline' => '', 'filename' => 'a.sql' } },
-      'language' => { 'name' => 'postgres', 'pretty_name' => 'PostgreSQL', 'exec_filename' => 'a.rb', 'need_cg' => false,
-                      'isolate_options' => '-p --share-net', 'compile_timeout_s' => 10, 'compile_wall_s' => 21 },
+      'language' => { 'name' => 'postgres', 'pretty_name' => 'PostgreSQL', 'exec_filename' => 'a.rb', 'need_cg' => false, 'process_limit' => 1,
+                      'isolate_options' => '--share-net', 'compile_timeout_s' => 10, 'compile_wall_s' => 21 },
       'dataset' => { 'id' => 9, 'problem_id' => 5, 'problem_name' => 'p', 'time_limit' => 1, 'cpu_kill_s' => 1.2,
                      'wall_limit_s' => 3, 'memory_limit' => 64, 'network_access' => false, 'evaluation_type' => evaluation_type,
                      'score_type' => 'sum', 'compilation_type' => 'self_contained', 'main_filename' => nil,

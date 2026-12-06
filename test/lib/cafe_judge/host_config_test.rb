@@ -17,6 +17,13 @@ class CafeJudgeHostConfigTest < ActiveSupport::TestCase
     assert_equal({}, c.sandbox_network)
   end
 
+  test('process_limits: the number written for a language, nil for the others; string or symbol keys') do
+    assert_nil conf.process_limit_for('java')
+    c = conf(process_limits: { java: 512, 'go' => 300 })
+    assert_equal [512, 300, nil], [c.process_limit_for('java'), c.process_limit_for(:go), c.process_limit_for('cpp')]
+    assert_equal 'many', conf(process_limits: { java: 'many' }).process_limit_for('java'), 'kept as written; the Evaluator refuses it'
+  end
+
   test('limits override') do
     c = conf(limits: { checker_timeout: 5, initializer_timeout: 7 })
     assert_equal 5, c.checker_timeout

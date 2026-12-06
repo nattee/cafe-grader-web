@@ -62,7 +62,7 @@ class CafeJudgePlainRubyTest < ActiveSupport::TestCase
           envelope = CafeJudge::Envelope.new(
             'protocol' => 1, 'job' => { 'kind' => 'grade', 'requires' => [] },
             'submission' => { 'id' => 1, 'language' => lang, 'source' => { 'inline' => 'public class A {}', 'filename' => 'main.src' } },
-            'language' => { 'name' => lang, 'pretty_name' => nil, 'exec_filename' => exec, 'need_cg' => false,
+            'language' => { 'name' => lang, 'pretty_name' => nil, 'exec_filename' => exec, 'need_cg' => false, 'process_limit' => 1,
                             'isolate_options' => '', 'compile_timeout_s' => 10, 'compile_wall_s' => 21 },
             'dataset' => { 'id' => 1, 'problem_id' => 1, 'problem_name' => 'p', 'time_limit' => 1, 'cpu_kill_s' => 1.2,
                            'wall_limit_s' => 3, 'memory_limit' => 64, 'network_access' => false, 'evaluation_type' => 'default',
@@ -90,7 +90,7 @@ class CafeJudgePlainRubyTest < ActiveSupport::TestCase
         envelope = CafeJudge::Envelope.new(
           'protocol' => 1, 'job' => { 'kind' => 'grade', 'requires' => [] },
           'submission' => { 'id' => 1, 'language' => 'cpp', 'source' => { 'inline' => '', 'filename' => 'a.cpp' } },
-          'language' => { 'name' => 'cpp', 'pretty_name' => 'C++', 'exec_filename' => 'a.out', 'need_cg' => false,
+          'language' => { 'name' => 'cpp', 'pretty_name' => 'C++', 'exec_filename' => 'a.out', 'need_cg' => false, 'process_limit' => 1,
                           'isolate_options' => '', 'compile_timeout_s' => 10, 'compile_wall_s' => 21 },
           'dataset' => { 'id' => 1, 'problem_id' => 1, 'problem_name' => 'p', 'time_limit' => 1, 'cpu_kill_s' => 1.2,
                          'wall_limit_s' => 3, 'memory_limit' => 64, 'network_access' => false, 'evaluation_type' => 'default',

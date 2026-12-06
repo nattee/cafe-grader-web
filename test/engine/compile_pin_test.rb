@@ -232,7 +232,7 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_equal [[:setup, true],
                   "#{ISOLATE} --cg --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 --cg-mem 1048576 " \
                   '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager ' \
-                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -p -d /venv -E HOME -d /etc/alternatives --env=OPENBLAS_NUM_THREADS=1 --env=OMP_NUM_THREADS=1 -- ' \
+                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -d /venv -E HOME -d /etc/alternatives --env=OPENBLAS_NUM_THREADS=1 --env=OMP_NUM_THREADS=1 -- ' \
                   "BIN/python3 -c \"import py_compile; py_compile.compile('/source/submission.py','/mybin/cafe_code.pyc')\"",
                   chmod_run, [:cleanup, true]], calls
     assert_equal({'submission.py' => "print(int(input()) + 1)\n"}, tree("#{sub_dir}/source"))
@@ -350,7 +350,7 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_equal [[:setup, true],
                   "#{ISOLATE} --cg --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 --cg-mem 1048576 " \
                   '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager ' \
-                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -p -d /etc/alternatives -d /etc/java-21-openjdk -- ' \
+                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -d /etc/alternatives -d /etc/java-21-openjdk -- ' \
                   'BIN/javac -encoding utf8 /source/Main.java -d /mybin',
                   chmod_run, [:cleanup, true]], calls
     assert_equal({'Main.java' => "public class Main {\n\n  public static void main(String[] args) {}\n\n}\n",
@@ -379,7 +379,7 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_equal [[:setup, true],
                   "#{ISOLATE} --cg --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 --cg-mem 1048576 " \
                   '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager ' \
-                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -p -d /etc --dir=/tmp:tmp -d /my_lib=BIN -- /usr/bin/echo ',
+                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -d /etc --dir=/tmp:tmp -d /my_lib=BIN -- /usr/bin/echo ',
                   chmod_run, [:cleanup, true]], calls
     assert_equal '/usr/bin/echo ', calls[1].split(' -- ', 2).last
     assert_equal({'run.sh' => "#!/bin/sh\njava -cp /my_lib/Digital.jar CLI test -circ /mybin/submitted.dig -tests /input/input.txt\n",
@@ -395,7 +395,7 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_equal [[:setup, false],
                   "#{ISOLATE} --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 -m 1048576 " \
                   '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager ' \
-                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -p -d /var/lib/ghc --dir=/tmp:tmp -- ' \
+                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -d /var/lib/ghc --dir=/tmp:tmp -- ' \
                   'BIN/ghc -odir /mybin -outputdir /mybin -o /mybin/submission /source/submission.hs',
                   chmod_run, [:cleanup, false]], calls
     assert_equal [['submission']], @uploads
@@ -441,7 +441,7 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_equal [[:setup, false],
                   "#{ISOLATE} --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 -m 1048576 " \
                   '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager ' \
-                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -p -d /etc/alternatives -- BIN/rustc -o /mybin/submission -O /source/submission.rs',
+                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -d /etc/alternatives -- BIN/rustc -o /mybin/submission -O /source/submission.rs',
                   chmod_run, [:cleanup, false]], calls
   end
 
@@ -452,7 +452,7 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_equal [[:setup, true],
                   "#{ISOLATE} --cg --run -b 99 --meta=SUB/compile_result/compile_meta -t 30 -x 30.2 -w 61 --cg-mem 1048576 " \
                   '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager ' \
-                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -p -d /gocache:tmp --env=GOCACHE=/gocache --open-files=1024 -- ' \
+                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -d /gocache:tmp --env=GOCACHE=/gocache --open-files=1024 -- ' \
                   'BIN/go build -o /mybin/submission /source/submission.go',
                   chmod_run, [:cleanup, true]], calls
   end
@@ -466,7 +466,7 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_equal [[:setup, false],
                   "#{ISOLATE} --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 -m 1048576 " \
                   '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager ' \
-                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -p --share-net -- /usr/bin/echo ',
+                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp --share-net -- /usr/bin/echo ',
                   chmod_run, [:cleanup, false]], calls
     assert_equal({'explain.sql' => "\\set ON_ERROR_STOP\nEXPLAIN SELECT name FROM emp;", 'submission.sql' => 'SELECT name FROM emp;'},
                  tree("#{sub_dir}/source"))

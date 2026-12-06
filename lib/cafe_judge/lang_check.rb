@@ -174,7 +174,7 @@ module CafeJudge
 
     # languages: a callable, language name -> Hash: the envelope's language
     # section for a program in that language ('name', 'pretty_name',
-    # 'exec_filename', 'need_cg', 'isolate_options', 'compile_timeout_s',
+    # 'exec_filename', 'need_cg', 'isolate_options', 'process_limit', 'compile_timeout_s',
     # 'compile_wall_s') plus 'ext', the extension of its source file. The
     # values are LanguageProfile's; the pretty name and the extension are the
     # app's (its Language rows), so the app passes
@@ -418,7 +418,7 @@ module CafeJudge
         'job' => { 'kind' => 'grade', 'requires' => [] },
         'submission' => { 'id' => 0, 'language' => 'checker', 'source' => { 'inline' => '', 'filename' => 'none' } },
         'language' => { 'name' => 'checker', 'pretty_name' => 'checker', 'exec_filename' => 'none', 'need_cg' => false,
-                        'isolate_options' => '', 'compile_timeout_s' => 1, 'compile_wall_s' => 1 },
+                        'isolate_options' => '', 'process_limit' => 1, 'compile_timeout_s' => 1, 'compile_wall_s' => 1 },
         'dataset' => { 'id' => 0, 'problem_id' => 0, 'problem_name' => 'langcheck',
                        'time_limit' => RUN_TIME_LIMIT, 'cpu_kill_s' => Isolate.kill_point_for(RUN_TIME_LIMIT),
                        'wall_limit_s' => Isolate.wall_limit_for(RUN_TIME_LIMIT), 'memory_limit' => RUN_MEMORY_LIMIT,
