@@ -90,6 +90,14 @@ shared:
   # process_limits:
   #   java: 512
 
+  # log/judge.log rotates by size: at `megabytes` it becomes judge.log.0 and
+  # the oldest file beyond `files` is deleted, so the log takes at most about
+  # files x megabytes of disk. These are the built-in numbers (about 20 GB);
+  # set them only to change them.
+  # judge_log:
+  #   files: 20
+  #   megabytes: 1024
+
   # extra compiler command-line options THIS host needs, per language. Same
   # rule: written by `bin/rails engine:detect WRITE=1`, not by hand. Today only
   # Pascal reads it: fpc cannot see /etc/fpc.cfg inside the sandbox, so its
