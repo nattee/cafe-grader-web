@@ -184,10 +184,17 @@ module CafeJudge
 
     # Writes data to path in compile_dir as a new file: whatever is at path
     # (a file, a directory, a link) is removed first (SecureRemove.entry),
-    # and the file is created only if nothing is there by then.
+    # and the file is created only if nothing is there by then. The bytes go
+    # out as they are (binmode): File::BINARY is 0 on Linux, and inside Rails
+    # (Encoding.default_internal = UTF-8) a file opened without binmode
+    # refuses a binary string that holds a byte above 127, which is any
+    # Digital circuit or manager file with a Thai letter in it.
     def write_compiled(path, data, mode = 0o666)
       SecureRemove.entry(path)
-      File.open(path, File::WRONLY | File::CREAT | File::EXCL | File::NOFOLLOW | File::BINARY, mode) { |f| f.write(data) }
+      File.open(path, File::WRONLY | File::CREAT | File::EXCL | File::NOFOLLOW, mode) do |f|
+        f.binmode
+        f.write(data)
+      end
     end
 
     # A copy of the host file src (a manager, the source) as compile_dir/<its name>.

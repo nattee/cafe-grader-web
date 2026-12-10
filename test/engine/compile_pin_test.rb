@@ -388,6 +388,14 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_equal [%w[run.sh submitted.dig]], @uploads
   end
 
+  # (bytes that are not UTF-8: test/lib/cafe_judge/compiler_test.rb)
+  test 'digital: a circuit with a Thai label is copied byte for byte' do
+    source = "<circuit><l>\u0E01\u0E32\u0E23</l></circuit>\n"
+    use('digital', source)
+    assert_compiled(compile!)
+    assert_equal source.b, File.binread("#{sub_dir}/compile/submitted.dig")
+  end
+
   test 'haskell' do
     use('haskell', "main = interact id\n")
     result = compile!(on_run: ok(produces: ['submission']))

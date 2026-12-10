@@ -331,6 +331,21 @@ class CafeJudgeCompilerTest < ActiveSupport::TestCase
     assert_not File.exist?(@dir + 'elsewhere')
   end
 
+  # Inside Rails Encoding.default_internal is UTF-8: a file opened without
+  # binmode refuses a binary string with a byte above 127.
+  test 'write_compiled and copy_into_compile_dir put bytes out unchanged: Thai text, and bytes that are not UTF-8' do
+    c = compiler_for('ruby', host: host(compilers: { ruby: 'ruby' }))
+    ["# \u0E01\u0E32\u0E23\nx = 1\n".b, "\xE0\xC3\xFF\x00".b].each_with_index do |bytes, i|
+      target = @workspace.compile_dir + "out#{i}"
+      c.write_compiled(target, bytes)
+      assert_equal bytes, File.binread(target), i
+      src = @workspace.manager_dir + "helper#{i}.py"
+      File.binwrite(src, bytes)
+      c.copy_into_compile_dir(src)
+      assert_equal bytes, File.binread(@workspace.compile_dir + "helper#{i}.py"), i
+    end
+  end
+
   test 'after the box only regular files and directories stay in the compile directory, at any depth' do
     scratch = @dir + 'scratch.txt'
     File.write(scratch, "scratch\n")
