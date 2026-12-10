@@ -138,7 +138,11 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
   changes nothing. Run it when no PostgreSQL submission is being judged on
   the host, because the dataset is prepared again. For a host that installed the network gate before
   setting `sandbox_network: postgres: true` (see Security); rejudge the
-  submissions graded in between.
+  submissions graded in between. Preparing a dataset again runs its setup
+  SQL again: a testcase whose SQL creates its tables without dropping them
+  first then holds every row twice and its answers come out wrong (the
+  task says so); this was already so whenever a judge host prepared a
+  dataset a second time.
 
 ### Changed
 
@@ -181,6 +185,17 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
   engine:langcheck` (revs 2405, 2406).
 
 ### Fixed
+
+- **PostgreSQL submissions no longer get a time-limit or crash verdict by
+  chance** (rev 2417). Their runs had the memory limit as a limit on
+  address space, and under it the Ruby script that starts `psql` now and
+  then could not start a thread: 2 to 3 runs of a testcase in 100, shown
+  as "time limit" with Ruby 3.4.4 and as a crash with Ruby 3.4.13. The
+  language now has its memory counted by the cgroup, as Python, Java and
+  Go have (0 failures in 300 runs of the same testcase). A judge host that
+  grades PostgreSQL submissions therefore needs cgroups for isolate, which
+  every host that grades Python already has. Earlier submissions that got
+  such a verdict are not rejudged by the upgrade.
 
 - **Checker output that is not valid UTF-8 no longer makes the evaluate job
   fail** (rev 2405). A byte of a checker's score line or comment that is

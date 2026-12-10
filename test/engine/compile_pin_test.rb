@@ -471,11 +471,11 @@ class CompilePinTest < ActiveSupport::TestCase
     use('postgres', 'SELECT name FROM emp;')
     result = compile!(pg_config: PG_CONFIG)
     assert_compiled(result)
-    assert_equal [[:setup, false],
-                  "#{ISOLATE} --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 -m 1048576 " \
+    assert_equal [[:setup, true],
+                  "#{ISOLATE} --cg --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 --cg-mem 1048576 " \
                   '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager ' \
                   '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp --share-net -- /usr/bin/echo ',
-                  chmod_run, [:cleanup, false]], calls
+                  chmod_run, [:cleanup, true]], calls
     assert_equal({'explain.sql' => "\\set ON_ERROR_STOP\nEXPLAIN SELECT name FROM emp;", 'submission.sql' => 'SELECT name FROM emp;'},
                  tree("#{sub_dir}/source"))
     script = <<~'SCRIPT'

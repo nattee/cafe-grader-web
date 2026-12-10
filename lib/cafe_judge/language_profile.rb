@@ -87,7 +87,14 @@ module CafeJudge
       # last 6 Go submissions on cp-grader, 2026-10).
       'go' => entry('Go', %i[go], need_cg: true, compile_time_limit: 30,
                     process_limit: 256, isolate_options: '-d /gocache:tmp --env=GOCACHE=/gocache --open-files=1024'),
-      'postgres' => entry('Postgres', %i[ruby], process_limit: 64, isolate_options: '--share-net'),
+      # need_cg: the run is a Ruby script that starts psql and reads it with
+      # threads. Without cgroups the memory limit is a limit on address
+      # space (isolate -m), and under it Ruby now and then cannot start a
+      # thread: 2 to 3 of every 100 runs of one testcase ended as a crash
+      # (Ruby 3.4.13) or sat until the wall clock (Ruby 3.4.4), on a
+      # 32-core machine, 2026-12-10. With the memory counted by the cgroup:
+      # 0 of 300.
+      'postgres' => entry('Postgres', %i[ruby], need_cg: true, process_limit: 64, isolate_options: '--share-net'),
       # no program to compile: the Blank compiler class
       'archive' => entry('Blank', []),
       'text' => entry('Blank', [])

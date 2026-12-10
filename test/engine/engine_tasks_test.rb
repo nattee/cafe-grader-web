@@ -68,6 +68,7 @@ class EngineTasksTest < ActiveSupport::TestCase
     out, status = run_task('engine:reset_datasets')
     assert_equal 1, status
     assert_includes out, 'nothing changed'
+    assert_includes out, 'holds every row twice'
     assert_equal 1, WorkerDataset.where(dataset_id: @ds.id).count
   end
 
@@ -83,6 +84,7 @@ class EngineTasksTest < ActiveSupport::TestCase
     out, status = run_task('engine:reset_datasets')
     assert_equal 0, status
     assert_includes out, 'reset 1 PostgreSQL dataset(s)'
+    assert_includes out, 'holds every row twice'
     refute WorkerDataset.exists?(mine.id)
     assert WorkerDataset.exists?(elsewhere.id)
     assert WorkerDataset.exists?(not_pg.id)

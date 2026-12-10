@@ -93,7 +93,7 @@ class EnvelopeBuilderTest < ActiveSupport::TestCase
   test 'requires: language, cg, postgres, net' do
     assert_equal ['lang:cpp'], builder_for_language('cpp').build.dig('job', 'requires')
     assert_equal %w[lang:java cg], builder_for_language('java').build.dig('job', 'requires')
-    assert_equal %w[lang:postgres postgres], builder_for_language('postgres').build.dig('job', 'requires')
+    assert_equal %w[lang:postgres cg postgres], builder_for_language('postgres').build.dig('job', 'requires')
     @ds.update_columns(network_access: true)
     assert_equal %w[lang:cpp net], builder_for_language('cpp').build.dig('job', 'requires')
   end

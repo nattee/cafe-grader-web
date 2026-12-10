@@ -237,6 +237,7 @@ namespace :engine do
     exit(found.values.all?(&:empty?) ? 0 : 1)
   end
 
+  reset_datasets_warning = "Preparing a dataset again runs its setup SQL again: a testcase whose SQL does not drop its tables first then holds every row twice, and its answers come out wrong. Look at such datasets' tables before the rejudge."
   desc "Prepare this host's PostgreSQL datasets again (download, PostgreSQL check, initializer) on each one's next job, e.g. after the network gate changed. Run it when no PostgreSQL submission is being judged on this host: the dataset is prepared again. TYPE=postgres CONFIRM=1"
   task reset_datasets: :environment do
     abort 'usage: bin/rails engine:reset_datasets TYPE=postgres [CONFIRM=1]   (only TYPE=postgres is known)' unless ENV['TYPE'] == 'postgres'
@@ -246,11 +247,13 @@ namespace :engine do
     unless ENV['CONFIRM'] == '1'
       puts "#{count} PostgreSQL dataset(s) are prepared on worker #{worker_id}; nothing changed — " \
            'run with CONFIRM=1 to have each prepared again on its next job'
+      puts reset_datasets_warning
       exit(count.zero? ? 0 : 1)
     end
     deleted = rows.delete_all
     puts "reset #{deleted} PostgreSQL dataset(s) on worker #{worker_id}: the next job of each prepares it again " \
          '(download, PostgreSQL check, initializer). Rejudge the submissions that got a grader error or wrong answers meanwhile.'
+    puts reset_datasets_warning
   end
 
   desc 'Write the firewall rule that limits sandboxed programs to worker.yml `sandbox_network: allow:`. CHECK=1 tests the installed rule [BOX=99, a box no running grader uses]'

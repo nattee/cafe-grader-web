@@ -796,6 +796,22 @@ checker item above.
   sample file and the CHANGELOG say so). Check in the evaluate job of a
   `postgres` submission too (as the network datasets' gate is), so that no
   step is needed. Small.
+- **Preparing a PostgreSQL dataset a second time doubles its rows** when a
+  testcase's setup SQL creates tables without dropping them first (seen
+  2026-12-10 on a local copy: three of 50 problems). Any second
+  preparation does it: `engine:reset_datasets`, a new judge host sharing
+  the database, a lost `worker_datasets` row. The task prints a warning
+  today. Have the initializer run each testcase's SQL in a way that starts
+  clean (drop the translated tables first), or check at save time that the
+  SQL drops what it creates. Medium.
+- **A PostgreSQL initializer that loads nothing still reports success.**
+  The stock `postgresql_initializer.rb` does not look at `psql`'s exit
+  status, so a preparation in which no table could be created ends with
+  exit 0 and the dataset is marked ready; every answer is then wrong (seen
+  2026-12-10 on a local test database without its schema). Run `psql` with
+  `-v ON_ERROR_STOP=1` and exit non-zero when it fails; the script is a
+  per-dataset upload, so the datasets that carry the old copy need it
+  replaced. Small, plus the replacement.
 - **Which datasets are PostgreSQL datasets** is read from the evaluation type
   `postgres` or a `postgresql_config.yml` among the initializer files; most
   PostgreSQL datasets are graded with `default`. A dataset field would say it

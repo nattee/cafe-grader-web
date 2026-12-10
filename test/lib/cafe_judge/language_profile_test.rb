@@ -21,7 +21,7 @@ class LanguageProfileTest < ActiveSupport::TestCase
     'pas' => ['submission', false, 1, '-d /etc/alternatives', 10, true, %i[pas], 'Pascal'],
     'rust' => ['submission', false, 64, '-d /etc/alternatives', 10, true, %i[rust], 'Rust'],
     'go' => ['submission', true, 256, '-d /gocache:tmp --env=GOCACHE=/gocache --open-files=1024', 30, true, %i[go], 'Go'],
-    'postgres' => ['submission', false, 64, '--share-net', 10, true, %i[ruby], 'Postgres'],
+    'postgres' => ['submission', true, 64, '--share-net', 10, true, %i[ruby], 'Postgres'],
     'archive' => ['submission', false, 1, '', 10, true, [], 'Blank'],
     'text' => ['submission', false, 1, '', 10, true, [], 'Blank'],
     'brainfuck' => ['submission', false, 1, '', 10, true, [], nil]

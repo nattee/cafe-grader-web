@@ -239,7 +239,7 @@ class EvaluatePinTest < ActiveSupport::TestCase
     'pas' => [false, 1, '-d /etc/alternatives', true, 'submission'],
     'rust' => [false, 64, '-d /etc/alternatives', true, 'submission'],
     'go' => [true, 256, '-d /gocache:tmp --env=GOCACHE=/gocache --open-files=1024', true, 'submission'],
-    'postgres' => [false, 64, '--share-net', true, 'submission'],
+    'postgres' => [true, 64, '--share-net', true, 'submission'],
     'archive' => [false, 1, '', true, 'submission'],
     'text' => [false, 1, '', true, 'submission']
   }.freeze
