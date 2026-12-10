@@ -742,11 +742,114 @@ renames it explicitly; the web import path does not.
   checker uploaded as "checker (1)" failed in the shell string). Optional
   hardening left: `${UID}` → `Process.uid` so `run_isolate` can drop the shell. **Separate larger item:**
   move custom checkers inside isolate if checkers are ever accepted from
-  less-trusted authors.
+  less-trusted authors — DONE rev 2405 (`CafeJudge::Checker#check_in_box`);
+  follow-ups under "Uploaded checkers in the sandbox".
 - ✅ FIXED 2026-07-19 — `test/controllers/` and `test/integration/` must not declare
   the same class name (Ruby merges them and cross-contaminates `setup`); the
   integration file is now `report_controller_access_test.rb` /
   `ReportControllerAccessTest`. The rule stands for new test files.
+
+---
+
+## Uploaded checkers in the sandbox — follow-ups (rev 2405, 2026-12-03)
+
+Uploaded checkers run in the job's isolate box (`lib/cafe_judge/checker.rb`,
+`check_in_box`); built-in comparisons stay on the host.
+
+- **Remove `checker_sandbox: false` after one release.** The switch
+  (`CafeJudge::HostConfig#checker_sandbox?`, `Checker#in_box?`, the
+  worker.yml.SAMPLE lines) is the way back for the release that moves the
+  checkers; drop it, with `check_on_host` for uploaded types, in the release
+  after. Small.
+- **What the box inherits from the grader's environment** is PATH and the
+  locale (LANG, LC_ALL, LC_CTYPE; without them Ruby reads files as US-ASCII
+  and a regexp on UTF-8 output raises), plus the one-thread BLAS settings of
+  rev 2342. Not HOME, GEM_PATH or RUBYOPT: a checker that imports a package
+  installed only in a home directory, or a gem only in a gemset, worked on
+  the host and fails in the box (`ERROR IN CHECKER`, exit 1). No script
+  checker in the local copy of the largest server's data imports anything
+  outside the standard library (2026-12-03); `isolate_options: checker:`
+  takes a mount and `--env=` for a host that needs one.
+
+## Dataset initializers in the sandbox — follow-ups (rev 2406, 2026-12-03)
+
+Initializers run in the job's isolate box (`lib/cafe_judge/initializer_run.rb`);
+`checker_sandbox: false` runs them on the host as before, and goes with the
+checker item above.
+
+- **What a Ruby program inherited on the host.** The grader runs under
+  Bundler, so a Ruby checker or initializer started from it got
+  `RUBYOPT=-rbundler/setup`: the bundle's gems, and `Pathname`, `IPAddr` and
+  `IPSocket` defined without a `require`. The PostgreSQL initializer
+  template uses `Pathname` without requiring it, so the initializer box sets
+  `RUBYOPT=-rpathname` (`InitializerRun::RUBY_OPTIONS`); the checker box sets
+  nothing. In the local copy of the largest server's data no Ruby checker
+  uses one of the three without a `require` (2026-12-03); a server's other
+  checkers are not known. Decide whether the checker box gets the same
+  option. Small.
+- **The PostgreSQL pre-check runs only when a worker prepares the
+  dataset.** A dataset already ready on a worker when the network gate is
+  installed without `postgres: true` is not prepared again, and its
+  submissions' runs cannot reach PostgreSQL either: wrong answers, not the
+  grader error. Today the operator runs `bin/rails engine:reset_datasets
+  TYPE=postgres CONFIRM=1` and rejudges (rev 2408; `engine:netgate`, the
+  sample file and the CHANGELOG say so). Check in the evaluate job of a
+  `postgres` submission too (as the network datasets' gate is), so that no
+  step is needed. Small.
+- **Preparing a PostgreSQL dataset a second time doubles its rows** when a
+  testcase's setup SQL creates tables without dropping them first (seen
+  2026-12-10 on a local copy: three of 50 problems). Any second
+  preparation does it: `engine:reset_datasets`, a new judge host sharing
+  the database, a lost `worker_datasets` row. The task prints a warning
+  today. Have the initializer run each testcase's SQL in a way that starts
+  clean (drop the translated tables first), or check at save time that the
+  SQL drops what it creates. Medium.
+- **A PostgreSQL initializer that loads nothing still reports success.**
+  The stock `postgresql_initializer.rb` does not look at `psql`'s exit
+  status, so a preparation in which no table could be created ends with
+  exit 0 and the dataset is marked ready; every answer is then wrong (seen
+  2026-12-10 on a local test database without its schema). Run `psql` with
+  `-v ON_ERROR_STOP=1` and exit non-zero when it fails; the script is a
+  per-dataset upload, so the datasets that carry the old copy need it
+  replaced. Small, plus the replacement.
+- **Which datasets are PostgreSQL datasets** is read from the evaluation type
+  `postgres` or a `postgresql_config.yml` among the initializer files; most
+  PostgreSQL datasets are graded with `default`. A dataset field would say it
+  directly. Small.
+
+## Judge sandboxes — follow-ups (found 2026-12-03)
+
+- **Testcase code names equal to an entry of the dataset directory**
+  (`checker`, `data`, `initializers`, `init_workspace`, `source_manager`)
+  pass the name rule; the per-testcase link in the dataset directory is then
+  silently not made. Nothing reads that link today. Add them to the reserved
+  names or drop the link. Small.
+- **A compile directory per box.** Two compiles of one submission on two
+  boxes share `isolate_submission/<id>/compile` today; a directory of each
+  box's own would keep them apart and leave nothing of one box's user in
+  another box's way. Medium. The testcase output directory
+  (`isolate_submission/<id>/<code name>/output`) wants the same: per box or
+  per grading chain, since two gradings of one submission share it today.
+- **State that outlives a box's cleanup, per box user, should be cleared
+  between jobs.** Kernel-level; needs investigation first.
+- **Compiled files have no bound on size or count** and are read whole into
+  memory on the evaluate host; give them one. Small.
+- **The name rule should also be checked when a dataset or testcase is
+  saved** (`EnvelopeBuilder.unusable_name?`, today checked when grading), so
+  staff see a rejected name at once. Small.
+- **Per-language process limits** — DONE rev 2415
+  (`CafeJudge::LanguageProfile#process_limit`, `worker.yml`
+  `process_limits:` for a host's own number). Left: the compile box has no
+  number of its own yet; a compiler's need grows with the host's cores, so
+  it wants a measurement per compiler on the largest judge host first.
+  Small.
+- **A missing output file after a clean exit** is retried and then an
+  internal error; consider a wrong answer instead. Small.
+- **The plain-Ruby guard test** (`test/lib/cafe_judge/plain_ruby_test.rb`)
+  should run its child without Bundler's `RUBYOPT` and exercise the
+  initializer and in-box checker paths too. Small.
+- **The Digital box mounts the host's `/etc` read-only** (its Java needs a
+  part of it); narrow it to what is needed. Small.
 
 ---
 
@@ -828,10 +931,11 @@ falling back to `Language#default_submission_filename`); which languages a
 problem accepts is per problem.
 
 **Still in code, keyed by `Language#name`:** the compile command (one class per
-language under `app/engine/compiler/`, chosen by `Compiler.get_compiler`;
+language under `lib/cafe_judge/compiler/`, chosen by `CafeJudge::Compiler.for`;
 compiler binaries from `config/worker.yml` `compiler:`), the sandbox options
-(`JudgeBase#isolate_options_by_lang`, `#isolate_need_cg_by_lang`), and the
-editor mode (`ApplicationHelper#get_ace_mode`, plus the Ace mode list in
+(now `CafeJudge::LanguageProfile`, the single place those facts live: the
+program name, cgroups, the language's isolate options, the compile CPU
+limit and the compiler keys), and the editor mode (`ApplicationHelper#get_ace_mode`, plus the Ace mode list in
 `config/importmap.rb`).
 
 **Why not a one-day job:** a first slice — `ace_mode`, `isolate_options`,

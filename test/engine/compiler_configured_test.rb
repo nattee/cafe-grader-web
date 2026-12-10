@@ -1,8 +1,9 @@
 require 'test_helper'
 
-# Compiler#ensure_compiler_configured: a host with no compiler for a language
-# must say so as a grader error, before any command is built. PHP and Pascal
-# ran for years with an empty program name and blamed the student.
+# Compiler#ensure_compiler_configured (the check is the library's,
+# CafeJudge::Compiler.configuration_error): a host with no compiler for a
+# language must say so as a grader error, before any command is built. PHP
+# and Pascal ran for years with an empty program name and blamed the student.
 class CompilerConfiguredTest < ActiveSupport::TestCase
   Sub = Struct.new(:id, :language)
   Lang = Struct.new(:name, :pretty_name)
@@ -56,17 +57,17 @@ class CompilerConfiguredTest < ActiveSupport::TestCase
   end
 
   test 'every compiler class reads only keys listed for its language, and every listed key is read' do
-    Compiler::COMPILER_PATH_KEYS.each do |language, keys|
-      klass = Compiler.get_compiler(Sub.new(1, Lang.new(language, nil)))
-      code = File.read(Rails.root.join('app', 'engine', 'compiler', "#{klass.name.demodulize.underscore}.rb"))
-      read = code.scan(/\[:compiler\]\[:(\w+)\]/).flatten.map(&:to_sym).uniq
+    CafeJudge::Compiler::COMPILER_PATH_KEYS.each do |language, keys|
+      klass = CafeJudge::Compiler.for(language)
+      code = File.read(Rails.root.join('lib', 'cafe_judge', 'compiler', "#{klass.name.demodulize.underscore}.rb"))
+      read = code.scan(/@host\.compiler\(:(\w+)\)/).flatten.map(&:to_sym).uniq
       assert_equal keys.sort, read.sort, "#{language} (#{klass}): keys read by the class vs COMPILER_PATH_KEYS"
     end
   end
 
   test 'every language with a compiler class of its own is listed' do
     %w[cpp c python ruby java digital haskell php pas rust go postgres].each do |language|
-      assert Compiler::COMPILER_PATH_KEYS.key?(language), "#{language} is missing from COMPILER_PATH_KEYS"
+      assert CafeJudge::Compiler::COMPILER_PATH_KEYS.key?(language), "#{language} is missing from COMPILER_PATH_KEYS"
     end
   end
 end

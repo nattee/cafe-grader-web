@@ -108,9 +108,9 @@ time — it spends its limit faster.
 
 - **Compiling.** A compile has its own CPU limit (10 s; 30 s for Go), bounded
   by the same two-clock rule.
-- **The checker** that compares the output. It runs outside the sandbox with a
-  wall-clock bound of its own (30 s by default); see
-  `doc/dataset-scoring-and-evaluation.md`.
+- **The checker** that compares the output. It has bounds of its own (30 s
+  by default; an uploaded checker runs in a sandbox of its own after the
+  program's); see `doc/dataset-scoring-and-evaluation.md`.
 - **Machine speed.** One second means one second on the host that judged the
   run. A faster host lets slower solutions pass; nothing scales the limit.
 
@@ -128,7 +128,7 @@ time — it spends its limit faster.
 
 - The rule lives in `app/engine/isolate_runner.rb` (`EXTRA_TIME`,
   `wall_limit_for`, `kill_point_for`); what is stored for a timed-out testcase
-  is decided in `Evaluator#evaluate`.
+  is decided in `CafeJudge::Evaluator#evaluate` (`lib/cafe_judge/evaluator.rb`).
 - It is passed to [isolate](https://github.com/ioi/isolate) as
   `--time=L --extra-time=L+0.2 --wall-time=2L+1`. Note that isolate counts
   `--extra-time` from zero, not from the limit: it kills once CPU time is past

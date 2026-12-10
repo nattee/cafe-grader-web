@@ -216,4 +216,29 @@ class DatasetTest < ActiveSupport::TestCase
     assert_nil ordered[1].weight
     assert_nil ordered[0].group        # not CMS mode -> no group written
   end
+
+  test 'Dataset.with_postgres: evaluation type postgres, or a postgresql_config.yml among the initializers' do
+    by_type = datasets(:ds_add)
+    by_file = datasets(:ds_sub)
+    assert_empty Dataset.with_postgres.where(id: [by_type.id, by_file.id])
+    by_type.update!(evaluation_type: :postgres)
+    by_file.initializers.attach(io: StringIO.new("database_name: db\n"), filename: 'postgresql_config.yml')
+    assert_equal [by_type.id, by_file.id].sort, Dataset.with_postgres.where(id: [by_type.id, by_file.id]).pluck(:id).sort
+  end
+
+  test 'a config file by another name does not make a PostgreSQL dataset' do
+    ds = datasets(:ds_sub)
+    ds.initializers.attach(io: StringIO.new("a: 1\n"), filename: 'settings.yml')
+    assert_empty Dataset.with_postgres.where(id: ds.id)
+  end
+
+  test "WorkerDataset.postgres_of_worker: one worker's rows of the PostgreSQL datasets only" do
+    pg = datasets(:ds_add)
+    pg.update!(evaluation_type: :postgres)
+    other = datasets(:ds_sub)
+    mine = WorkerDataset.create!(worker_id: 4242, dataset: pg, managers_status: :ready, testcases_status: :ready)
+    WorkerDataset.create!(worker_id: 4243, dataset: pg, managers_status: :ready, testcases_status: :ready)
+    WorkerDataset.create!(worker_id: 4242, dataset: other, managers_status: :ready, testcases_status: :ready)
+    assert_equal [mine.id], WorkerDataset.postgres_of_worker(4242).pluck(:id)
+  end
 end

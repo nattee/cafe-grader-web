@@ -11,7 +11,7 @@ class Dataset < ApplicationRecord
 
   # How a submission's output is judged against the expected answer.
   # Behavior of each value is documented in doc/dataset-scoring-and-evaluation.md
-  # and consumed by app/engine/checker.rb (check_command, process_result).
+  # and consumed by lib/cafe_judge/checker.rb (check_command, process_result).
   # Quick reference:
   #   default        diff -b -B -Z (ignores whitespace + blank lines)
   #   exact          diff -q (strict)
@@ -58,7 +58,7 @@ class Dataset < ApplicationRecord
   #   raw_sum     literal Σ of testcase scores. Pair with evaluation_type :custom_testlib_raw.
   enum :score_type,      { sum: 0,
                            group_min: 1,
-                           raw_sum: 2,
+                           raw_sum: 2
                          }, prefix: :st
 
   has_one_attached :checker
@@ -71,7 +71,7 @@ class Dataset < ApplicationRecord
   # are attached, points main_filename at the first manager if the
   # current value isn't a member of the manager set (covers blank,
   # stale, and renamed-file cases). When managers are empty, clears
-  # the field. See app/engine/compiler.rb:87/158, compiler/python.rb:33
+  # the field. See lib/cafe_judge/compiler.rb and lib/cafe_judge/compiler/python.rb (post_compile)
   # for how main_filename is consumed at compile time.
   before_validation :update_main_filename
 
@@ -196,6 +196,18 @@ class Dataset < ApplicationRecord
   # which matched nothing, so callers silently invalidated nothing.)
   def invalidate_worker
     WorkerDataset.where(dataset_id: id).delete_all
+  end
+
+  # The datasets whose initializer sets up PostgreSQL, by the rule of
+  # CafeJudge::InitializerRun#postgres?: evaluation type postgres, or a
+  # postgresql_config.yml among the initializer files. (Dataset.postgres is
+  # the enum's scope, evaluation type only.)
+  def self.with_postgres
+    with_config = ActiveStorage::Attachment.joins(:blob)
+                                           .where(record_type: name, name: 'initializers',
+                                                  active_storage_blobs: { filename: CafeJudge::InitializerRun::POSTGRES_CONFIG })
+                                           .select(:record_id)
+    where(evaluation_type: :postgres).or(where(id: with_config))
   end
 
   # set main_filename if null and should be set

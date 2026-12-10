@@ -1,18 +1,17 @@
 require 'net/http'
 
-# This class runs the submission against a given testcases
-# It also runs the checker on the output produced by the submission
-# There are two mains method *execute* which runs the sub and *evaluate*
-# which compare the output
-
+# The evaluate job of the legacy chain: one testcase of one submission. The
+# run and the check themselves — the sandbox run with its command line, the
+# verdict from isolate's meta, the checker — are the library's
+# (CafeJudge::Evaluator and CafeJudge::Checker, lib/cafe_judge/). This class
+# does what is the legacy host's: it fills the judge directories the way the
+# chain always has (the prepare_* calls, the dataset download of
+# prepare_worker_dataset, the download of the compiled program), builds the
+# envelope from the database, calls the library, and writes the outcome to
+# the Evaluation row through ActiveRecordSink.
 class Evaluator
-  include IsolateRunner
   include JudgeBase
   include Rails.application.routes.url_helpers
-
-  TARGET_SCORE_ABS_LIMIT = 1_000_000_000.to_d
-  # Fallback when score column metadata is unavailable.
-  FALLBACK_STORED_SCORE_MAX = 99.999999.to_d
 
   # main run function
   # run the submission against the testcase
@@ -22,161 +21,60 @@ class Evaluator
     @sub = sub
     @testcase = testcase
     @working_dataset = @testcase.dataset
-    @chain_id = chain_id
+    ensure_limits_set
+    host = LegacyHost.config
+    sink = ActiveRecordSink.new(@sub, dataset: @working_dataset, testcases: [@testcase])
+    envelope = CafeJudge::Envelope.new(EnvelopeBuilder.new(@sub, @working_dataset, testcases: [@testcase]).build)
 
     # a network dataset runs with the host network only behind a proven gate;
-    # checked before the box is set up, so a refusal leaves nothing to clean
-    # (has_attribute?: a host running this code on a not-yet-migrated database must still grade)
-    network = @working_dataset.has_attribute?(:network_access) && @working_dataset.network_access?
-    if network && !SandboxNetwork.gate_proven?(box_id: @box_id)
-      raise GraderError.new("This judge host does not allow network access for submissions: " \
-                            "worker.yml has no usable `sandbox_network: allow:` list or the firewall rule is not installed " \
-                            "(bin/rails engine:netgate)",
-                            submission_id: @sub.id,
-                            message_for_user: "The grader is not set up for problems that need network access. Please tell the staff.")
-    end
-
-    # init isolate
-    need_cg = isolate_need_cg_by_lang(@sub.language.name)
-    setup_isolate(@box_id, need_cg)
-
-    begin
+    # checked before anything is prepared, so a refusal leaves nothing behind
+    # (the library checks again before its box, from the gate's 60-second proof)
+    gate_error = CafeJudge::Evaluator.network_gate_error(envelope, host: host, box_id: @box_id, gate: LegacyHost::NetworkGate)
+    sink.failed(gate_error) if gate_error
 
     # prepare data files
     prepare_submission_directory(@sub)
     prepare_dataset_directory(@working_dataset)
     prepare_worker_dataset(@working_dataset, :all)
     prepare_testcase_directory(@sub, @testcase)
-    clear_stale_output
     prepare_executable
 
-    # prepare params for running sandbox
-    executable = @isolate_bin_path + @sub.problem.exec_filename(@sub.language)
-    cmd = [executable, testcase.id]
-    cmd_string = cmd.join ' '
-
-    # run the evaluation in the isolated environment
-    isolate_args = run_isolate_args(@sub.language.name, network: network)
-    input = {"#{@isolate_input_path}": @input_file.dirname,
-             "#{@isolate_data_path}": @prob_data_path.cleanpath,
-             "#{@isolate_bin_path}": @mybin_path.cleanpath}
-    output = {"#{@isolate_output_path}": @output_path}
-    meta_file = @sub_testcase_path + 'meta.txt'
-
-    out, err, status, meta = run_isolate(cmd_string, input: input, output: output, isolate_args: isolate_args, meta: meta_file,
-                                  time_limit: @working_dataset.time_limit, mem_limit: @working_dataset.memory_limit,
-                                  cg: need_cg)
-
-    # also run isolate to chmod the outputfile
-    run_isolate('/usr/bin/chmod 0666 '+@isolate_stdout_file.to_s, output: output, meta: nil, cg: need_cg)
-
-    ensure
-      cleanup_isolate(need_cg)
-    end
-
-    # there should be nothing in "out" because we redirect it by -o
-    # save isolate's stderr to disk
-    stderr_file = @sub_testcase_path + StdErrFilename
-    File.write(stderr_file, err)
-
-    # call evaluate to check the result
-    result = evaluate(out, meta, err)
-    return result
-  end
-
-  # isolate options for running a compiled submission of this language.
-  # Shared with LangCheck (bin/rails engine:langcheck), which runs a built-in
-  # program in the same sandbox without a testcase.
-  # network: the dataset allows network access (and the gate was proven by the
-  # caller); some languages (postgres) already carry --share-net.
-  def run_isolate_args(language_name, network: false)
-    isolate_args = %w[-E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp]
-    options = isolate_options_by_lang(language_name)
-    isolate_args << options
-    isolate_args << '--share-net' if network && !options.split.include?('--share-net')
-    isolate_args += ["-o", "#{@isolate_stdout_file}"] # redirect program stdout to @isolate_stdout_file
-    isolate_args += ['--stderr-to-stdout'] if input_redirect_by_lang(language_name)  # also redirect stderr, if needed
-    isolate_args += ["-i", "#{@isolate_input_file}"] if input_redirect_by_lang(language_name) # redirect input, if needed
-    isolate_args += ['-f 50000'] # allow max 50MB output
-    isolate_args
-  end
-
-  # A run that died mid-way (box collision, killed grader) leaves stdout.txt
-  # owned by that box's uid at 0644; a rerun landing on a different box then
-  # cannot truncate-open it and isolate fails with open("/output/stdout.txt")
-  # -> grader_error (14 of 142 rejudged submissions, 2026-08-27). We own the
-  # 0777 directory, so unlinking works whoever owns the file. rm_f, not
-  # unlink: main_loop only rescues GraderError, and an EACCES raised here
-  # would take the whole grader down with the job left in :process.
-  #
-  # Lives here, not in the shared prepare_testcase_directory: the Checker
-  # re-prepares the same directory after the run, and an unlink there deletes
-  # the output it is about to compare (2026-08-30 fleet outage).
-  def clear_stale_output
-    FileUtils.rm_f(@output_file)
-  end
-
-  WALL_CLOCK_NOTE = 'wall clock limit reached: the program was waiting, not computing'
-
-  # isolate ends a run with status TO for both limits and tells them apart
-  # only in the message: "Time limit exceeded" (CPU) or "Time limit exceeded
-  # (wall clock)".
-  def wall_clock_timeout?(meta)
-    meta['message'].to_s.match?(/wall/i)
-  end
-
-  # this should be called after execute, it will runs the comparator
-  def evaluate(out, meta, err)
-    judge_log "#{rb_sub(@sub)} Testcase: #{rb_testcase(@testcase)} checking execution result..."
-
-    # any error?
-    unless meta['status'].blank?
-      judge_log "#{rb_sub(@sub)} Testcase: #{rb_testcase(@testcase)} forced exit by isolate (#{Rainbow(meta['status']).color(COLOR_EVALUATION_FORCE_EXIT)}) #{Rainbow(err).color(COLOR_EVALUATION_FORCE_EXIT)} "
-      time = meta['time'] || meta['time-wall'] || 0
-      if meta['status'] == 'SG'
-        attrs = {time: time * 1000, memory: meta['max-rss'], isolate_message: meta['message'], result: :crash}
-      elsif meta['status'] == 'TO'
-        # The stored time is the one that was judged: CPU time, unless the
-        # wall-clock backstop did the killing (a program that waits may have
-        # used almost no CPU) — then the wall clock, with a note the student
-        # sees under the result. doc/Execution-Time-Limits.md.
-        wall = wall_clock_timeout?(meta)
-        time = meta['time-wall'] || time if wall
-        attrs = {time: time * 1000, memory: meta['max-rss'], isolate_message: meta['message'], result: :time_limit,
-                 result_text: (WALL_CLOCK_NOTE if wall)}
-      elsif meta['status'] == 'RE'
-        attrs = {time: time * 1000, memory: meta['max-rss'], isolate_message: meta['message'], result: :crash}
-      elsif meta['status'] == 'XX'
-        attrs = {isolate_message: meta['message'], result: :grader_error}
-      else
-        # other status
-        attrs = {time: time * 1000, memory: meta['max-rss'], isolate_message: meta['message'], result: :unknown_error}
-      end
-    else
-      judge_log "#{rb_sub(@sub)} Testcase: #{rb_testcase(@testcase)} ends normally"
-      # ends normally, runs the comparator
-      checker = Checker.get_checker(@sub).new(@worker_id, @box_id)
-      check_result = checker.process(@sub, @testcase)
-
-      normalized_score = normalize_score_for_storage(check_result[:score])
-      attrs = {time: meta['time'] * 1000, memory: meta['max-rss'],
-               result: check_result[:result], score: normalized_score,
-               result_text: (check_result[:comment] || '').truncate(250)}
+    begin
+      result = library_evaluator(envelope, host).run_testcase(envelope.dataset.testcases.first)
+    rescue CafeJudge::Error => e
+      sink.failed(e)
     end
 
     # Checked as late as possible: the run and the checker above can take
     # many seconds, and a rejudge in that time owns this row now.
-    return superseded_result if superseded?(@chain_id)
+    return superseded_result if superseded?(chain_id)
 
-    # One row per (submission, testcase), held by a unique index: find first,
-    # and if two writers race to create it, the loser finds the winner's row.
-    e = Evaluation.find_by(submission: @sub, testcase: @testcase) ||
-        Evaluation.create_or_find_by!(submission: @sub, testcase: @testcase)
-    e.update(attrs)
+    sink.testcase(result)
 
     # save final result
     judge_log "#{rb_sub(@sub)} Testcase: #{rb_testcase(@testcase)} Evaluation #{Rainbow('done').color(COLOR_EVALUATION_DONE)}"
     return EngineResponse::Result.success(result_description: "Evaluation completed successfully")
+  end
+
+  # A dataset whose time or memory limit is empty stops here, before
+  # anything is prepared or run: the envelope would carry the documented
+  # defaults (1 s, 512 MB), and a problem must not be graded with limits
+  # nobody set. Before the run moved into the library, such a run crashed
+  # in the engine (nil arithmetic) and ended after three retries as
+  # "Internal grading error".
+  def ensure_limits_set
+    { time_limit: 'time limit', memory_limit: 'memory limit' }.each do |column, name|
+      next unless @working_dataset.public_send(column).nil?
+
+      raise GraderError.new("Dataset ##{@working_dataset.id} has no #{name} (#{column} is empty)",
+                            submission_id: @sub.id,
+                            message_for_user: "This problem's dataset has no #{name} set; ask the staff to set it.")
+    end
+  end
+
+  def library_evaluator(envelope, host = LegacyHost.config)
+    CafeJudge::Evaluator.new(envelope: envelope, host: host, workspace: library_workspace(@testcase),
+                             box_id: @box_id, log: method(:judge_log), network_gate: LegacyHost::NetworkGate)
   end
 
   def prepare_executable
@@ -203,41 +101,5 @@ class Evaluator
   def self.get_evaluator(submission)
     # TODO: should return appropriate compiler class
     return self
-  end
-
-  private
-
-  def normalize_score_for_storage(score)
-    return nil if score.nil?
-
-    numeric_score = score.to_d
-    min_score, max_score = score_bounds_for_dataset
-    return max_score if numeric_score > max_score
-    return min_score if numeric_score < min_score
-
-    numeric_score
-  end
-
-  def score_bounds_for_dataset
-    # Keep all non-raw modes compatible with historical scoring semantics.
-    return [0.to_d, 1.to_d] unless @working_dataset&.custom_testlib_raw?
-
-    raw_max_score = [max_score_supported_by_column, TARGET_SCORE_ABS_LIMIT].min
-    [-raw_max_score, raw_max_score]
-  end
-
-  def max_score_supported_by_column
-    @max_score_supported_by_column ||= begin
-      col = Evaluation.columns_hash['score']
-      precision = col&.precision
-      scale = col&.scale || 0
-
-      if precision.present? && precision > scale
-        digits_before_decimal = precision - scale
-        (10.to_d**digits_before_decimal) - (1.to_d / (10.to_d**scale))
-      else
-        FALLBACK_STORED_SCORE_MAX
-      end
-    end
   end
 end

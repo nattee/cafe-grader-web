@@ -1,10 +1,10 @@
 require 'test_helper'
-require 'tmpdir'
 
-# JudgeBase#run_bounded: the wall-clock bound on the dataset programs that run
-# on the judge host outside isolate (checker, initializer). Before it, both
-# ran under Open3.capture3 / system with no bound, so one checker stuck in a
-# loop held its grader box, and the job, forever.
+# JudgeBase#run_bounded (CafeJudge::BoundedRun): a wall-clock bound on a
+# program run on the judge host. Before it, checkers and initializers ran
+# under Open3.capture3 / system with no bound, so one checker stuck in a
+# loop held its grader box, and the job, forever. The initializer's own
+# bound is in test/engine/run_initializer_test.rb.
 class RunBoundedTest < ActiveSupport::TestCase
   class Judge
     include JudgeBase
@@ -12,11 +12,6 @@ class RunBoundedTest < ActiveSupport::TestCase
 
   setup do
     @judge = Judge.new('test-worker', 7)
-    @worker_conf = Rails.configuration.worker
-  end
-
-  teardown do
-    @worker_conf.delete(:limits)
   end
 
   def gone_or_zombie?(pid)
@@ -47,24 +42,5 @@ class RunBoundedTest < ActiveSupport::TestCase
     deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 2
     sleep 0.05 until gone_or_zombie?(grandchild) || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
     assert gone_or_zombie?(grandchild), 'the forked sleep must die with its process group'
-  end
-
-  test 'an initializer past its bound raises a GraderError for the submission' do
-    @worker_conf[:limits] = {initializer_timeout: 1}
-    orig_judge_path = @worker_conf[:directory][:judge_path]
-    Dir.mktmpdir do |dir|
-      @worker_conf[:directory][:judge_path] = dir
-      dataset = datasets(:ds_add)
-      dataset.update!(initializer_filename: 'init.sh')
-      @judge.prepare_dataset_directory(dataset)
-      init = Pathname.new(dir).join('isolate_problem', dataset.problem.id.to_s, "dsid_#{dataset.id}", 'initializers', 'init.sh')
-      File.write(init, "#!/bin/sh\nsleep 30\n")
-      File.chmod(0o755, init)
-
-      error = assert_raises(GraderError) { @judge.run_initializer(dataset) }
-      assert_equal 'dataset initializer timed out after 1 s', error.message
-    end
-  ensure
-    @worker_conf[:directory][:judge_path] = orig_judge_path
   end
 end

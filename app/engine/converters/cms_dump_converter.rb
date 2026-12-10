@@ -31,7 +31,7 @@ class Converters::CmsDumpConverter
   # correct, USER) (cms/grading/steps/trusted.py), while custom_testlib is
   # cafe's testlib/Codeforces-order evaluator (input, USER, correct). Using
   # the testlib type here fed CMS checkers arguments in the wrong order (see
-  # app/engine/checker.rb, doc/dataset-scoring-and-evaluation.md).
+  # lib/cafe_judge/checker.rb, doc/dataset-scoring-and-evaluation.md).
   EVAL_MAP       = { 'diff' => 'default', 'comparator' => 'cms_comparator' }.freeze
 
   # Cap on the scale factor k used by scale_group_min_weights! (see there).

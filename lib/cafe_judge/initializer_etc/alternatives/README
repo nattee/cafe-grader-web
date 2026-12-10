@@ -1,0 +1,3 @@
+The mount point of the host's /etc/alternatives in the dataset initializer's sandbox
+(CafeJudge::InitializerRun): isolate binds a directory only onto one that exists.
+On a host without /etc/alternatives the sandbox shows this file instead.

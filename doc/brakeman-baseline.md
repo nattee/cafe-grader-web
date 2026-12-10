@@ -1,7 +1,8 @@
 # Brakeman baseline
 
-`bundle exec brakeman -q` reports **18 warnings** as of 2026-12-05 (it was
-30 until that day's triage). This file says why each one is accepted. The
+`bundle exec brakeman -q` reports **17 warnings** as of 2026-12-05 (it was
+30 until that day's triage, 18 after it, and 17 with phase 0 of the judge
+pool). This file says why each one is accepted. The
 rule stays: a **new** warning is fixed, not added here; a warning listed
 here whose reason stops being true is fixed too. Line numbers drift; the
 file and the kind identify the warning.
@@ -10,16 +11,15 @@ How each was judged: the value that reaches the command, the SQL, the page
 or the path was traced back to its source, and the question was who can
 set that source and who can reach the code.
 
-## The 18 accepted warnings
+## The 17 accepted warnings
 
 | File | Kind | Value comes from | Why accepted |
 |---|---|---|---|
 | `app/engine/converters/cms_dump_converter.rb` (`zip`) | Command | names inside a CMS dump given to a rake task | argument-list call, no shell; attachment names pass `SAFE_FILENAME`; only a shell operator runs it |
 | `app/engine/grader.rb` (watchdog start) | Command | `grader_processes.box_id` (integer), `worker.yml` | integer column and deployment config |
 | `app/engine/grader.rb` (`cleanup_judge`) | Command | `worker.yml` paths, an integer age | config and constants |
-| `app/engine/isolate_runner.rb` (init) | Command | `worker.yml` isolate path, box id, a boolean | config and integers |
-| `app/engine/isolate_runner.rb` (cleanup) | Command | the same | config and integers |
-| `app/engine/isolate_runner.rb` (run) | Command | limits (numbers), `worker.yml` options, and the compile or run command | **open**: this one is not accepted as it stands. It is closed by the engine changes of the judge pool phase 0 (built, not yet released); remove this row when they ship and the warning is re-judged |
+| `lib/cafe_judge/isolate.rb` (init) | Command | `worker.yml` isolate path, box id, a boolean | config and integers; the path is quoted |
+| `lib/cafe_judge/isolate.rb` (cleanup) | Command | the same | config and integers; the path is quoted |
 | `app/engine/problem_exporter.rb` (`zip`) | Command | `problem.name.parameterize` | argument-list call; name is parameterized and format-validated; admin-only action |
 | `app/engine/problem_importer.rb` (`unzip`) | Command | upload temp path, `name.parameterize` | argument-list call; `validate_containment!` checks the result |
 | `app/views/layouts/_header.html.haml` (check-in interval) | XSS | `Contest.check_in_interval` | a literal number in the code |
@@ -39,6 +39,9 @@ set that source and who can reach the code.
   the URL to the model as a method name (rev 2380); the problem-name
   partial escapes the full name and the name; the site name in the header
   goes through `sanitized_html` instead of `.html_safe`.
+- **Gone with phase 0 of the judge pool (1):** the sandbox run command.
+  Every host path and every file name on it is quoted, and a job whose
+  names are unusable stops before any command is built (rev 2405).
 - **Dead code deleted (7 warnings):** `script/old_scripts/grader_script.rb`
   and `script/old_scripts/testdata_importer.rb` (nothing loaded or called
   them), `Submission.find_all_last_by_problem` (no caller), and

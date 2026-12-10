@@ -262,10 +262,10 @@ without the protocol knowing. The compiled binary stays on the worker's disk.
   "server": {"name": "cp-grader", "base_url": "https://grader.nattee.net/grader"},
   "submission": {
     "id": 987654, "language": "cpp",
-    "source": {"inline": "…", "filename": "main.cpp"}
+    "source": {"inline": "…", "filename": "main.cpp"}   // + "encoding": "base64" when not JSON text
   },
   "language": {
-    "name": "cpp", "exec_filename": "a.out", "need_cg": false,
+    "name": "cpp", "pretty_name": "C++", "exec_filename": "a.out", "need_cg": false,
     "isolate_options": "", "compile_timeout_s": 10, "compile_wall_s": 21
   },
   "dataset": {
@@ -273,6 +273,7 @@ without the protocol knowing. The compiled binary stays on the worker's disk.
     "time_limit": 1.0, "cpu_kill_s": 1.2, "wall_limit_s": 3.0,
     "memory_limit": 256, "network_access": false,
     "evaluation_type": "default", "score_type": "sum",
+    "compilation_type": "self_contained",
     "main_filename": null, "initializer_filename": null,
     "files": {
       "checker": {"name": "checker", "sha256": "…", "bytes": 48213, "mode": "0755"},
@@ -322,6 +323,14 @@ without the protocol knowing. The compiled binary stays on the worker's disk.
   isolate refuses to start a box whose mount is missing. One built-in
   entry is also host-specific and moves to the host part: the `digital`
   language's mount of the directory that holds its jar.
+- **Three fields the engine reads today are part of the envelope:**
+  `dataset.compilation_type` (`self_contained` or `with_managers`: whether
+  a submission filename is required and managers are compiled in),
+  `language.pretty_name` (the "grader is not set up for …" message), and
+  `submission.source.encoding: "base64"`, used when the source cannot be
+  carried as JSON text (not valid UTF-8, e.g. an uploaded archive);
+  otherwise the field is absent. `inline` then holds the base64 of the
+  exact bytes.
 - Every file is referenced by `sha256`; the agent fetches only hashes it does
   not already hold.
 - Settings (limits, evaluation type, score type) are never cached on the

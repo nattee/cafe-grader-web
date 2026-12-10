@@ -39,6 +39,16 @@ cafe-grader supports four checker invocation styles: **Testlib**, **Testlib raw*
 
 A checker must exit with status `0`. A non-zero exit status is treated as a **grader error**, and the stderr output is captured in the evaluation comment for diagnosis.
 
+## Where the checker runs
+
+The checker runs inside the same kind of sandbox as the submission, after the submission's run. What that means for a checker you write:
+
+- **The paths it receives are inside the sandbox**, e.g. `/cj/tc/input/input.txt`, `/cj/out/stdout.txt` and `/cj/tc/answer.txt`. Open the files by the paths given in the arguments; do not build paths of your own.
+- **It sees only this testcase's input and answer, the submission's output and its own file**, all read-only. Other testcases, the dataset's data files, `/etc`, home directories and the network are not there.
+- **It may write temporary files** in its working directory, `/tmp` or `/dev/shm` (all private to this run, removed after it). Files it writes are limited to 50 MB, what it prints to the first 256 KB of `STDOUT` and of `STDERR`, its memory to 2 GB and its processes and threads to 64; its time to 30 s of CPU time and of wall clock by default; past the time limit the testcase is a grader error (`!`).
+- **A script checker names its interpreter with `#!/usr/bin/env python3` (or `ruby`)** and gets the one installed on the judge host. Packages it imports must be installed for that interpreter system-wide; a package installed only in a user's home directory is not visible. The administrator of the judge host can check this with `bin/rails engine:langcheck` (rows `checker:ruby` and `checker:python`).
+- **A compiled checker** is easiest as a static binary (`g++ -static`); a dynamically linked one needs only libraries under `/usr` or `/lib`.
+
 ---
 
 ## Testlib Style (`custom_testlib`, formerly `custom_cms`)
@@ -264,4 +274,14 @@ The initializer is invoked with three arguments:
 2. A dataset-specific config file path (currently reserved for `postgresql_config.yml`).
 3. A workspace path the initializer may use for scratch files.
 
-Initializer exit status is not currently inspected; any setup errors must be diagnosed from worker logs.
+Initializer exit status is not currently inspected, with one exception: in the sandbox, exit status 126 or 127 means the program could not be started (its file, or the interpreter its first line names, is not found or not executable in the sandbox), and that is a grading error (with `checker_sandbox: false` the status is not inspected). Any other setup error must be diagnosed from worker logs, where a non-zero exit status is logged as a warning.
+
+## Where the initializer runs
+
+The initializer runs inside the same kind of sandbox as a checker, once per dataset on each judge host. What that means for an initializer you write:
+
+- **The paths it receives are inside the sandbox**: the testcase files are `/cj/problem/<testcase_id>/input/input.txt` and `/cj/problem/<testcase_id>/answer.txt`, the initializer and its config file are in `/cj/init/`, and the workspace is `/cj/work`. Open the files by the paths given in the arguments.
+- **It sees this problem's files on the judge host**, read-only: its testcases and, for each of its datasets, the checker, managers, data files and initializer files. Other problems, home directories, the grader's own files and the host's `/etc` (except `/etc/alternatives`) are not there; its `/etc` has only a `hosts` file naming `localhost` (`127.0.0.1`).
+- **It may write** in the workspace `/cj/work`, its working directory, `/tmp` and `/dev/shm`, all private to this run and removed after it. Files it writes are limited to 50 MB, its memory to 2 GB, its processes and threads to 64, and its time to 120 s of CPU time and of wall clock by default; past the time limit, or when it cannot be started, the submission gets a grading error and the next job on that host runs the initializer again.
+- **A PostgreSQL dataset's initializer has the network**, to reach the judge host's own PostgreSQL at `localhost` (`127.0.0.1`, port 5432). A dataset counts as PostgreSQL when its evaluation type is `postgres` or its initializer files include `postgresql_config.yml`. When a judge host first prepares such a dataset, before the initializer runs, the grader checks that a sandbox can reach that address; if it cannot, the submission gets a grading error ("The grader is not set up for database problems. Please tell the staff.") instead of wrong answers on every testcase. The check does not run again for a dataset the host has already prepared, so the administrator of a host that grades PostgreSQL datasets sets `sandbox_network: postgres: true` before installing the network firewall rule, or afterwards runs `bin/rails engine:reset_datasets TYPE=postgres CONFIRM=1` so the host prepares them again (when no PostgreSQL submission is being judged on it, because the dataset is prepared again); submissions that got the error or wrong answers in between need a rejudge. Any other initializer has no network.
+- **A script initializer names its interpreter with `#!/usr/bin/env ruby`** (or `python3`) and gets the one installed on the judge host, with the packages installed for it system-wide. Ruby starts with `pathname` loaded. The administrator of the judge host can check this with `bin/rails engine:langcheck` (row `initializer:ruby`).

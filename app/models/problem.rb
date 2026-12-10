@@ -415,20 +415,9 @@ class Problem < ApplicationRecord
   end
 
 
-  # TODO: change to language specific
-  def exec_filename(language)
-    case language.name
-    when 'cpp'
-      'a.out'
-    when 'python'
-      'cafe_code.py'
-    when 'java', 'digital'
-      # for java, the compilation create a shell script that runs the file
-      'run.sh'
-    else
-      'submission'
-    end
-  end
+  # The name of the program a compile leaves in the box (the language's own,
+  # CafeJudge::LanguageProfile).
+  def exec_filename(language) = CafeJudge::LanguageProfile.for(language.name).exec_filename
 
   # export the problem into the given dir (default: judge dump dir)
   def export(all_datasets: false, base_dir: Rails.root.join('../judge/dump'), zip: true)

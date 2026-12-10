@@ -9,28 +9,10 @@
 require 'open3'
 
 module JudgeBase
-  # Wall-clock bounds, in seconds, for the dataset programs that run on the
-  # judge host outside isolate: the checker (per testcase) and the
-  # initializer (once per dataset per worker). A host overrides them in
-  # worker.yml under `limits:` (see worker.yml.SAMPLE); these are the defaults.
-  CHECKER_TIMEOUT = 30
-  INITIALIZER_TIMEOUT = 120
-
   INPUT_FILENAME = 'input.txt'
   STDOUT_FILENAME = 'stdout.txt'
   StdErrFilename = 'stderr.txt'
   AnsFilename = 'answer.txt'
-
-  COMPILE_RESULT_STDOUT_FILENAME = 'compile_output'
-  COMPILE_RESULT_STDERR_FILENAME = 'compile_err'
-  COMPILE_RESULT_META_FILENAME = 'compile_meta'
-
-  ISOLATE_BIN_PATH = 'mybin'
-  ISOLATE_SOURCE_PATH = 'source'
-  ISOLATE_SOURCE_MANAGER_PATH = 'source_manager'
-  ISOLATE_INPUT_PATH = 'input'
-  ISOLATE_OUTPUT_PATH = 'output'
-  ISOLATE_DATA_PATH = 'data'
 
   # color for Rainbow
   COLOR_SUB = :skyblue
@@ -45,7 +27,6 @@ module JudgeBase
   COLOR_GRADING_PARTIAL = :mediumpurple
   COLOR_SCORE_RESULT = :orange
   COLOR_ERROR = :darkred
-  COLOR_ISOLATE_CMD = :darkslategray
   COLOR_CHECK_CMD = :indianred
 
   def initialize(worker_id, box_id)
@@ -55,99 +36,16 @@ module JudgeBase
     judge_log "#{self.class} created"
   end
 
-  def isolate_need_cg_by_lang(language_name)
-    case language_name
-    when 'java', 'digital', 'go', 'python'
-      true
-    else
-      false
-    end
-  end
-
   # Extra isolate options for a language, applied to both the compile and the
-  # run sandbox: the built-in ones below, then whatever this host adds in
-  # worker.yml under `isolate_options: <language>:` (see worker.yml.SAMPLE).
+  # run sandbox: the built-in ones (the profile's), then whatever this host adds
+  # in worker.yml under `isolate_options: <language>:` (see worker.yml.SAMPLE).
   # The host part is for what depends on the machine, not on the language —
   # e.g. Debian/Ubuntu's OpenJDK keeps its conf files in /etc/java-<N>-openjdk,
   # which the sandbox does not see unless it is mounted. Nothing is detected
   # here: `bin/rails engine:detect` works the host part out and writes it to
   # worker.yml, so what a grader uses is always readable in that file.
   def isolate_options_by_lang(language_name)
-    [builtin_isolate_options(language_name), host_isolate_options(language_name)].reject(&:blank?).join(' ')
-  end
-
-  def host_isolate_options(language_name)
-    Rails.configuration.worker.dig(:isolate_options, language_name.to_sym).to_s.strip
-  end
-
-  # Extra compiler command-line options this host needs for a language, from
-  # worker.yml `compiler_options: <language>:` — the compiler-flag counterpart
-  # of host_isolate_options, for what cannot be solved by a mount. Written by
-  # `bin/rails engine:detect` too. Only Compiler::Pascal reads it today: fpc
-  # learns its unit path from /etc/fpc.cfg, a single file the sandbox cannot
-  # mount (isolate binds directories only).
-  def host_compiler_options(language_name)
-    Rails.configuration.worker.dig(:compiler_options, language_name.to_sym).to_s.strip
-  end
-
-  def builtin_isolate_options(language_name)
-    case language_name
-    when 'pas', 'php'
-      '-d /etc/alternatives'
-    when 'python'
-      # The two *_NUM_THREADS: numpy's OpenBLAS starts one thread per core of
-      # the host at import, and the CPU limit counts every thread — a bare
-      # `import numpy` cost 1.3-1.7 s of CPU on a 20-core judge host against
-      # 0.08 s with one thread (2026-11-20), so the verdict depended on the
-      # host's core count.
-      '-p -d /venv -E HOME -d /etc/alternatives --env=OPENBLAS_NUM_THREADS=1 --env=OMP_NUM_THREADS=1'
-    when 'java'
-      '-p -d /etc/alternatives'
-    when 'haskell'
-      # -p: the runtime of GHC 9.x starts a timer thread at program start, and
-      # isolate allows a single process/thread without it — every run died
-      # with "Ticker: Failed to spawn thread" (signal 6) from the judge hosts'
-      # move to Ubuntu 24.04 in 2025-07 until 2026-11.
-      '-p -d /var/lib/ghc'
-    when 'digital'
-      "-p -d /etc -d /my_lib=#{Pathname.new(Rails.configuration.worker[:compiler][:digital]).dirname}"
-    when 'rust'
-      '-p -d /etc/alternatives'
-    when 'go'
-      # --open-files: isolate caps the sandbox at 64 open files by default;
-      # `go build` of anything importing fmt/os runs out ("pipe2: too many
-      # open files", issue #40). Applies to the run phase too — harmless.
-      '-p -d /gocache:tmp --env=GOCACHE=/gocache --open-files=1024'
-    when 'postgres'
-      '-p --share-net'
-    else
-      ''
-    end
-  end
-
-  # CPU seconds a compile may use (isolate -t counts every thread of every
-  # process). Go gets more: its build cache is a fresh tmpfs per compile
-  # (GOCACHE=/gocache, see the options above), so each `go build` first
-  # compiles the standard library — 6.8 CPU seconds for a five-line program on
-  # a 32-core dev machine with the judge host's Go 1.22 (2 s of wall clock);
-  # on the judge host, under load, compiles crossed the
-  # common 10 and came back as "Time limit exceeded" (4 of the last 6 Go
-  # submissions on cp-grader, 2026-10).
-  COMPILE_TIME_LIMIT = 10
-  GO_COMPILE_TIME_LIMIT = 30
-
-  def compile_time_limit_by_lang(language_name)
-    language_name == 'go' ? GO_COMPILE_TIME_LIMIT : COMPILE_TIME_LIMIT
-  end
-
-  # return true when we must redirect the input into stdin
-  def input_redirect_by_lang(language_name)
-    case language_name
-    when 'digital'
-      return false
-    else
-      return true
-    end
+    CafeJudge::LanguageProfile.for(language_name).isolate_options_with(LegacyHost.config)
   end
 
   # download (via worker controller) files from the web server at url
@@ -205,14 +103,14 @@ module JudgeBase
     @lib_path.mkpath
 
     # prepare path name inside isolate
-    @isolate_bin_path = Pathname.new('/'+ISOLATE_BIN_PATH)
-    @isolate_source_path = Pathname.new('/'+ISOLATE_SOURCE_PATH)
-    @isolate_source_manager_path = Pathname.new('/'+ISOLATE_SOURCE_MANAGER_PATH)
-    @isolate_input_path = Pathname.new('/'+ISOLATE_INPUT_PATH)
-    @isolate_input_file = @isolate_input_path + INPUT_FILENAME
-    @isolate_output_path = Pathname.new('/'+ISOLATE_OUTPUT_PATH)
-    @isolate_stdout_file = @isolate_output_path + STDOUT_FILENAME
-    @isolate_data_path = Pathname.new('/'+ISOLATE_DATA_PATH)
+    @isolate_bin_path = CafeJudge::BoxPaths::BIN
+    @isolate_source_path = CafeJudge::BoxPaths::SOURCE
+    @isolate_source_manager_path = CafeJudge::BoxPaths::SOURCE_MANAGER
+    @isolate_input_path = CafeJudge::BoxPaths::INPUT
+    @isolate_input_file = CafeJudge::BoxPaths::INPUT_FILE
+    @isolate_output_path = CafeJudge::BoxPaths::OUTPUT
+    @isolate_stdout_file = CafeJudge::BoxPaths::STDOUT_FILE
+    @isolate_data_path = CafeJudge::BoxPaths::DATA
   end
 
   # set up directory and path/filename of the dataset
@@ -362,72 +260,35 @@ module JudgeBase
     end
   end
 
+  # The dataset's initializer, run by the library (CafeJudge::InitializerRun:
+  # in the job's box, or on the host under `checker_sandbox: false`), with
+  # the job's submission's envelope over every testcase of the dataset and
+  # the directories prepared above. Its failure (a timeout, a sandbox that
+  # could not run it, a PostgreSQL dataset on a host whose sandbox cannot
+  # reach PostgreSQL) is raised as the GraderError the job chain handles,
+  # inside prepare_worker_dataset's WorkerDataset transaction: the rollback
+  # returns testcases_status to 'created' and the next job on this worker
+  # downloads and initializes the dataset again.
   def run_initializer(dataset)
-    # build all testcases files into a json
-    tc_hash = {testcases: Hash.new { |h, k| h[k] = {} } }
-    dataset.testcases.each do |tc|
+    testcases = dataset.testcases.to_a
+    paths = testcases.to_h do |tc|
       prepare_testcase_directory(nil, tc)
-      tc_hash[:testcases][tc.id][:inp_file] = @input_file
-      tc_hash[:testcases][tc.id][:ans_file] = @ans_file
+      [tc.id, CafeJudge::TestcasePaths.new(input_dir: @input_path, input_file: @input_file, answer_file: @ans_file)]
     end
-
-    # argv form: system(*argv) bypasses the shell, so no quoting/escaping is
-    # needed. The previous single-string `system(init_cmd.join ' ')` used
-    # String#dump — Ruby-source escaping, NOT shell escaping — to "quote" three
-    # of the four args (and left @prob_init_file unquoted), which breaks on any
-    # space / $ / backtick in a path. Nothing here is student-controlled, but
-    # argv is the robust form regardless.
-    init_cmd = [@prob_init_file.to_s,
-                tc_hash.to_json,
-                @prob_config_file.to_s,
-                @prob_init_work_path.to_s,
-               ]
-    judge_log "init file = #{@prob_init_file}"
-    judge_log "init command = #{init_cmd.join ' '}"
-    timeout = worker_limit(:initializer_timeout, INITIALIZER_TIMEOUT)
-    out, err, status, timed_out = run_bounded(init_cmd, timeout: timeout)
-    judge_log "init finished: #{status}#{' (timed out)' if timed_out}\n-- stdout --\n#{out}-- stderr --\n#{err}"
-    # Raised inside prepare_worker_dataset's WorkerDataset transaction, so the
-    # rollback returns testcases_status to 'created' and the next job on this
-    # worker downloads and initializes the dataset again.
-    raise GraderError.new("dataset initializer timed out after #{timeout} s", submission_id: @sub&.id) if timed_out
+    envelope = CafeJudge::Envelope.new(EnvelopeBuilder.new(@sub, dataset, testcases: testcases).build)
+    workspace = library_workspace
+    workspace.testcases = paths
+    CafeJudge::InitializerRun.new(envelope: envelope, host: LegacyHost.config, workspace: workspace,
+                                  box_id: @box_id, log: method(:judge_log)).run
+  rescue CafeJudge::Error => e
+    raise GraderError.new(e.message, submission_id: @sub&.id, message_for_user: e.message_for_user,
+                                     end_job: e.end_job, update_submission: e.update_submission)
   end
 
-  # Run argv (no shell) and give up after `timeout` seconds of wall clock.
-  # The command gets its own process group, so on expiry the KILL reaches
-  # whatever it forked too (a shell-script checker, psql under an
-  # initializer). Open3.capture3 and system have no bound: a checker stuck in
-  # a loop held its grader, and the job, forever. Returns
-  # [out, err, status, timed_out]; timed_out is also true when the command
-  # exited but something it forked kept the output pipes open past the bound.
+  # Run argv (no shell) with a wall-clock bound; see CafeJudge::BoundedRun.
+  # Returns [out, err, status, timed_out].
   def run_bounded(cmd, timeout:)
-    Open3.popen3(*cmd, pgroup: true) do |stdin, stdout, stderr, wait_thr|
-      stdin.close
-      readers = [stdout, stderr].map { |io| Thread.new { io.read } }
-      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
-      left = -> { [deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC), 0].max }
-      finished = wait_thr.join(left.call) && readers.all? { |t| t.join(left.call) }
-      unless finished
-        begin
-          Process.kill('KILL', -wait_thr.pid)
-        rescue Errno::ESRCH
-          # the group is already gone
-        end
-        wait_thr.join
-        # a process that left the group (setsid) can still hold a pipe open
-        readers.each { |t| t.join(1) }
-      end
-      out, err = readers.map do |t|
-        next t.value unless t.alive?
-        t.kill
-        ''
-      end
-      [out, err, wait_thr.value, !finished]
-    end
-  end
-
-  def worker_limit(key, default)
-    Rails.configuration.worker.dig(:limits, key) || default
+    CafeJudge::BoundedRun.call(cmd, timeout: timeout)
   end
 
   # True when a rejudge has started a newer job chain for @sub since this
@@ -442,6 +303,34 @@ module JudgeBase
 
   def superseded_result
     EngineResponse::Result.failure(error: Job::SUPERSEDED_RESULT)
+  end
+
+  # The library's view of the directories the prepare_* methods above set up,
+  # every path the one the legacy chain uses: call it after
+  # prepare_submission_directory and prepare_worker_dataset (so manager_dir
+  # is the dataset's source_manager), and with a testcase after
+  # prepare_testcase_directory(sub, testcase) — `testcases` then holds that
+  # one. A path no prepare_* call has set yet is nil.
+  def library_workspace(testcase = nil)
+    testcases = {}
+    if testcase
+      unless @prob_testcase_path && @prob_testcase_path.basename.to_s == testcase.id.to_s
+        raise ArgumentError, "testcase #{testcase.id} is not the one prepare_testcase_directory set up"
+      end
+
+      testcases[testcase.id] = CafeJudge::TestcasePaths.new(
+        input_dir: @input_path, input_file: @input_file, answer_file: @ans_file,
+        case_dir: @sub_testcase_path, output_dir: @output_path, output_file: @output_file,
+        meta_file: @sub_testcase_path && @sub_testcase_path + 'meta.txt',
+        stderr_file: @sub_testcase_path && @sub_testcase_path + StdErrFilename)
+    end
+    CafeJudge::Workspace.new(source_dir: @source_path, manager_dir: @manager_path,
+                             compile_dir: @compile_path, compile_result_dir: @compile_result_path,
+                             run_bin_dir: @mybin_path, data_dir: @prob_data_path,
+                             checker_file: @prob_checker_file, problem_dir: @problem_path,
+                             init_dir: @prob_init_path, init_file: @prob_init_file,
+                             init_config_file: @prob_config_file, init_work_dir: @prob_init_work_path,
+                             testcases: testcases)
   end
 
   # set up directory and path/filename of the testcase directory
@@ -464,10 +353,11 @@ module JudgeBase
       @sub_testcase_path.mkpath
       @output_path.mkpath
       @output_path.chmod(0777)
-      # Create-only: never delete here. This helper is shared, and Checker#process
-      # re-runs it after the evaluator has written stdout.txt (rev 2045 put an
-      # rm_f here and took every deployed grader down on 2026-08-30). Clearing a
-      # stale output is Evaluator#clear_stale_output's job, right before the run.
+      # Create-only: never delete here. This helper is shared, and the checker
+      # used to re-run it after the program had written stdout.txt (rev 2045 put
+      # an rm_f here and took every deployed grader down on 2026-08-30). Clearing
+      # a stale output is CafeJudge::Evaluator#clear_stale_output's job, right
+      # before the run.
     end
   end
 
