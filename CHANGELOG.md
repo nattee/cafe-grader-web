@@ -146,6 +146,15 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ### Changed
 
+- **`log/judge.log` now rotates by itself** (rev 2419). It grew without
+  bound (123 GB in 16 months on one judge host). At 1 GB the file becomes
+  `judge.log.0`, older files move up one number, and the file beyond the
+  20th is deleted: about 20 GB at most. `judge_log:` in `config/worker.yml`
+  changes the two numbers (see the sample file). On the first line written
+  after the upgrade an existing larger file is moved to `judge.log.0` as it
+  is; it is deleted when 20 newer files exist, or by hand earlier. Remove
+  any `logrotate` rule for this file, since two rotations would fight.
+
 - **A dataset with an empty time or memory limit now stops grading at once,
   with a message naming the empty limit** (rev 2403). Its submissions used to
   crash in the grader on every testcase and end, after three retries, as
