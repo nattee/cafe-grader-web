@@ -12,6 +12,20 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ### Security
 
+- **The compile step is held to a number of processes too** (rev 2421).
+  Until now only the run of a submission was (rev 2415); a compile could
+  start any number, for as long as its time limit lasts. Every language's
+  compile box now holds at most 64 processes and threads, Java's 256 and
+  Go's 512: on a 32-core host the compilers needed between 1 and 20, Go 86.
+  A host with far more cores sets its own number under
+  `compile_process_limits:` in `config/worker.yml` (see the sample file).
+  A compiler that hits the number fails with a message such as "Resource
+  temporarily unavailable", which the student sees as a compile error, so
+  run `bin/rails engine:langcheck` after the upgrade: it compiles every
+  language under these numbers. Its two new rows, `limit:compile` and
+  `limit:run`, start processes in each box and pass only when half the
+  number starts and more than the number does not.
+
 - **The sandbox that runs a submission limits the number of processes for
   every language** (rev 2415). Python, Java, Digital, Haskell, Rust, Go and
   PostgreSQL submissions ran with no limit on processes and threads. They

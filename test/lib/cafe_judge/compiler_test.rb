@@ -56,17 +56,18 @@ class CafeJudgeCompilerTest < ActiveSupport::TestCase
   teardown { FileUtils.rm_rf(@dir) }
 
   # compilers: key => file name; each becomes an existing file under @bin
-  def host(compilers: {}, isolate_options: {}, compiler_options: {})
+  def host(compilers: {}, isolate_options: {}, compiler_options: {}, compile_process_limits: nil)
     paths = compilers.to_h do |key, file|
       FileUtils.touch(@bin + file)
       [key, (@bin + file).to_s]
     end
     CafeJudge::HostConfig.from_hash({ compiler: paths, isolate_path: '/usr/local/bin/isolate',
-                                      isolate_options: isolate_options, compiler_options: compiler_options },
+                                      isolate_options: isolate_options, compiler_options: compiler_options,
+                                      compile_process_limits: compile_process_limits },
                                     builtin_checker_dir: '/c')
   end
 
-  def envelope(lang, source: "int main() {}\n", pretty_name: 'Lang')
+  def envelope(lang, source: "int main() {}\n", pretty_name: 'Lang', compile_process_limit: 64)
     exec, cg, options, limit, ext = LANGS.fetch(lang)
     bytes = source.b
     inline = if bytes.dup.force_encoding(Encoding::UTF_8).valid_encoding?
@@ -77,7 +78,7 @@ class CafeJudgeCompilerTest < ActiveSupport::TestCase
     CafeJudge::Envelope.new(
       'protocol' => 1, 'job' => { 'kind' => 'grade', 'requires' => ["lang:#{lang}"] },
       'submission' => { 'id' => 42, 'language' => lang, 'source' => inline.merge('filename' => "main.#{ext}") },
-      'language' => { 'name' => lang, 'pretty_name' => pretty_name, 'exec_filename' => exec, 'need_cg' => cg, 'process_limit' => 1,
+      'language' => { 'name' => lang, 'pretty_name' => pretty_name, 'exec_filename' => exec, 'need_cg' => cg, 'process_limit' => 1, 'compile_process_limit' => compile_process_limit,
                       'isolate_options' => options, 'compile_timeout_s' => limit, 'compile_wall_s' => 2 * limit + 1 },
       'dataset' => { 'id' => 5, 'problem_id' => 7, 'problem_name' => 'demo', 'time_limit' => 1.0, 'cpu_kill_s' => 1.2,
                      'wall_limit_s' => 3.0, 'memory_limit' => 256, 'network_access' => false,
@@ -96,7 +97,7 @@ class CafeJudgeCompilerTest < ActiveSupport::TestCase
     call = @isolate.runs.first
     assert_equal "#{@bin}/g++ -o /mybin/a.out -iquote /source -iquote /source_manager -DEVAL -std=gnu++17 -O2 -pipe -s -static " \
                  '/source/main.cpp', call.prog
-    assert_equal %w[-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp], call.isolate_args
+    assert_equal %w[--processes=64 -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp], call.isolate_args
     assert_equal [10, 10.2, 21, 1024, false], [call.time_limit, call.cpu_kill, call.wall_limit, call.mem_limit, call.cg]
     assert_equal({ '/mybin': @workspace.compile_dir }, call.output)
     assert_equal({ '/source': @workspace.source_dir, '/source_manager': @workspace.manager_dir }, call.input)
@@ -111,7 +112,7 @@ class CafeJudgeCompilerTest < ActiveSupport::TestCase
     c = compiler_for('java', source: 'public class A {}', host: host(compilers: { javac: 'javac' },
                                                                       isolate_options: { java: '-d /etc/java-21-openjdk' }))
     c.compile
-    assert_equal ['-p', '-E', 'PATH', '--dir=/dev=', '--dir=/dev:dev:norec', '--dir=/dev/shm:tmp', '-d /etc/alternatives', '-d /etc/java-21-openjdk'],
+    assert_equal ['--processes=64', '-E', 'PATH', '--dir=/dev=', '--dir=/dev:dev:norec', '--dir=/dev/shm:tmp', '-d /etc/alternatives', '-d /etc/java-21-openjdk'],
                  @isolate.runs.first.isolate_args
     assert_equal "#{@bin}/javac -encoding utf8 /source/A.java -d /mybin", @isolate.runs.first.prog
     assert @isolate.runs.first.cg
@@ -122,7 +123,31 @@ class CafeJudgeCompilerTest < ActiveSupport::TestCase
   test 'pascal: the host compiler option is on the command line' do
     compiler_for('pas', host: host(compilers: { pas: 'fpc' }, compiler_options: { pas: '-Fu/units/*' })).compile
     assert_equal "#{@bin}/fpc -O1 -XS -dCONTEST -Fu/units/* -o/mybin/submission /source/main.pas", @isolate.runs.first.prog
-    assert_equal ['-p', '-E', 'PATH', '--dir=/dev=', '--dir=/dev:dev:norec', '--dir=/dev/shm:tmp', '-d /etc/alternatives'], @isolate.runs.first.isolate_args
+    assert_equal ['--processes=64', '-E', 'PATH', '--dir=/dev=', '--dir=/dev:dev:norec', '--dir=/dev/shm:tmp', '-d /etc/alternatives'], @isolate.runs.first.isolate_args
+  end
+
+  test 'the compile box holds as many processes as the job says, or as the host says for that language' do
+    c = compiler_for('cpp', host: host(compilers: { cpp: 'g++' }), compile_process_limit: 256)
+    c.compile
+    assert_equal '--processes=256', @isolate.runs.first.isolate_args.first
+    refute_includes @isolate.runs.first.isolate_args, '-p'
+
+    c = compiler_for('cpp', host: host(compilers: { cpp: 'g++' }, compile_process_limits: { cpp: 900, java: 2 }))
+    c.compile
+    assert_equal '--processes=900', @isolate.runs.first.isolate_args.first
+
+    c = compiler_for('cpp', host: host(compilers: { cpp: 'g++' }, compile_process_limits: { 'java' => 2 }))
+    c.compile
+    assert_equal '--processes=64', @isolate.runs.first.isolate_args.first, 'another language\'s number is not used'
+  end
+
+  test 'a compile process limit that is not a positive whole number stops the compile before the sandbox' do
+    [0, -1, '64', 2.5].each do |bad|
+      c = compiler_for('cpp', host: host(compilers: { cpp: 'g++' }, compile_process_limits: { cpp: bad }))
+      e = assert_raises(CafeJudge::Error) { c.compile }
+      assert_match(/compile process limit of cpp/, e.message)
+      assert_empty @isolate.runs, bad.inspect
+    end
   end
 
   test 'go compiles with 30 s' do
@@ -250,7 +275,7 @@ class CafeJudgeCompilerTest < ActiveSupport::TestCase
     CafeJudge::Envelope.new(
       'protocol' => 1, 'job' => { 'kind' => 'grade', 'requires' => [] },
       'submission' => { 'id' => 42, 'language' => lang, 'source' => { 'inline' => '', 'filename' => name } },
-      'language' => { 'name' => lang, 'pretty_name' => lang, 'exec_filename' => exec, 'need_cg' => false, 'process_limit' => 1,
+      'language' => { 'name' => lang, 'pretty_name' => lang, 'exec_filename' => exec, 'need_cg' => false, 'process_limit' => 1, 'compile_process_limit' => 64,
                       'isolate_options' => '', 'compile_timeout_s' => 10, 'compile_wall_s' => 21 },
       'dataset' => { 'id' => 5, 'problem_id' => 7, 'problem_name' => 'demo', 'time_limit' => 1.0, 'cpu_kill_s' => 1.2,
                      'wall_limit_s' => 3.0, 'memory_limit' => 256, 'network_access' => false,

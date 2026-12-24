@@ -142,7 +142,8 @@ class LangCheckTest < ActiveSupport::TestCase
   end
 
   test 'the two checker rows come after the languages, each with a script for its interpreter, then the initializer row' do
-    assert_equal CafeJudge::LangCheck::PROGRAMS.keys + %w[checker:ruby checker:python initializer:ruby], CafeJudge::LangCheck.languages
+    assert_equal CafeJudge::LangCheck::PROGRAMS.keys + %w[checker:ruby checker:python initializer:ruby limit:compile limit:run],
+                 CafeJudge::LangCheck.languages
     assert_equal ['ruby', '#!/usr/bin/env ruby'], [CafeJudge::LangCheck::CHECKERS['checker:ruby'].first,
                                                    CafeJudge::LangCheck::CHECKERS['checker:ruby'][1].lines.first.strip]
     assert_equal '#!/usr/bin/env python3', CafeJudge::LangCheck::CHECKERS['checker:python'][1].lines.first.strip
@@ -292,6 +293,56 @@ class LangCheckTest < ActiveSupport::TestCase
       assert_equal :pass, r.verdict, r.detail
       assert_match(/checker_sandbox: false — uploaded initializers run on the host/, r.detail)
       assert_empty @box.calls
+    end
+  end
+
+  # A langcheck whose limit rows get scripted answers from the box:
+  # probes is [[started, all], ...] in the order the row asks (under, over).
+  def limit_langcheck(probes, host: {})
+    conf = Rails.configuration.worker.to_h.merge(host)
+    lc = CafeJudge::LangCheck.new(host: CafeJudge::HostConfig.from_hash(conf, builtin_checker_dir: Rails.root.join('lib/checker')),
+                                  languages: EnvelopeBuilder.method(:langcheck_language))
+    asked = []
+    lc.define_singleton_method(:limit_probe) { |_name, _base, _workspace, _envelope, count| asked << count; probes.shift }
+    [lc, asked]
+  end
+
+  test 'limit rows: half the number must start and more than the number must not; the numbers are the boxes own' do
+    with_judge_dir do
+      lc, asked = limit_langcheck([[32, true], [63, false], [32, true], [63, false]])
+      compile, run = lc.check('limit:compile'), lc.check('limit:run')
+      assert_equal %i[pass pass], [compile.verdict, run.verdict], [compile.detail, run.detail].inspect
+      assert_equal [32, 72, 32, 72], asked
+      assert_match(/32 of 32 started under the limit of 64; 63 of 72 over it/, compile.detail)
+      assert_includes compile.options, '--processes=64'
+      assert_includes run.options, '--processes=64'
+    end
+  end
+
+  test 'limit rows read the number the host gives the box' do
+    with_judge_dir do
+      lc, asked = limit_langcheck([[150, true], [299, false]], host: { compile_process_limits: { c: 300 } })
+      assert_equal :pass, lc.check('limit:compile').verdict
+      assert_equal [150, 308], asked
+    end
+  end
+
+  test 'limit rows: a box that lets every process start does not enforce the limit' do
+    with_judge_dir do
+      lc, = limit_langcheck([[32, true], [72, true]])
+      r = lc.check('limit:compile')
+      assert_equal [:fail, :run], [r.verdict, r.phase]
+      assert_match(/does not enforce --processes/, r.detail)
+    end
+  end
+
+  test 'limit rows: a box that stops processes under its number is tighter than written' do
+    with_judge_dir do
+      lc, asked = limit_langcheck([[10, false]])
+      r = lc.check('limit:run')
+      assert_equal [:fail, :run], [r.verdict, r.phase]
+      assert_match(/only 10 of 32 background processes started/, r.detail)
+      assert_equal [32], asked, 'the second run is not tried'
     end
   end
 

@@ -839,10 +839,21 @@ checker item above.
   staff see a rejected name at once. Small.
 - **Per-language process limits** — DONE rev 2415
   (`CafeJudge::LanguageProfile#process_limit`, `worker.yml`
-  `process_limits:` for a host's own number). Left: the compile box has no
-  number of its own yet; a compiler's need grows with the host's cores, so
-  it wants a measurement per compiler on the largest judge host first.
-  Small.
+  `process_limits:` for a host's own number). The compile box got its own
+  number in rev 2421 (`compile_process_limits:`).
+- **A compile that hits its process limit looks like the student's compile
+  error** ("Resource temporarily unavailable" from the compiler). It means
+  the host's number is too small, so it should be a grader error that names
+  `compile_process_limits:`; each compiler words it differently (g++
+  `vfork`, the JVM "Could not create", go `fork/exec`, ghc "failed to create
+  OS thread"). `engine:langcheck` catches a host whose number is too small
+  for the built-in programs. Small.
+- **`JobReclaimTest` fails now and then in the full run** (2 or 3 of its
+  tests, `abandoned: 2` where 1 is expected, each taking a minute; green
+  alone and in most full runs; seen 2026-12-10 and 2026-12-24). It counts
+  every orphaned job in the table, so a job row left by another test, or
+  one held by a lock, is counted too. Find the leak or scope the test to
+  its own job. Small.
 - **A missing output file after a clean exit** is retried and then an
   internal error; consider a wrong answer instead. Small.
 - **The plain-Ruby guard test** (`test/lib/cafe_judge/plain_ruby_test.rb`)

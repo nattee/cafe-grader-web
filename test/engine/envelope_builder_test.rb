@@ -64,7 +64,7 @@ class EnvelopeBuilderTest < ActiveSupport::TestCase
     section = EnvelopeBuilder.langcheck_language('java')
     assert_equal builder_for_language('java').build['language'].merge('ext' => 'java'), section
     assert_equal({ 'name' => 'cobol', 'pretty_name' => 'cobol', 'exec_filename' => 'submission', 'need_cg' => false,
-                   'isolate_options' => '', 'process_limit' => 1, 'compile_timeout_s' => 10, 'compile_wall_s' => 21, 'ext' => 'cobol' },
+                   'isolate_options' => '', 'process_limit' => 1, 'compile_process_limit' => 64, 'compile_timeout_s' => 10, 'compile_wall_s' => 21, 'ext' => 'cobol' },
                  EnvelopeBuilder.langcheck_language('cobol'), 'no Language row: the name stands in')
   end
 
@@ -72,6 +72,7 @@ class EnvelopeBuilderTest < ActiveSupport::TestCase
     assert_equal 1, builder_for_language('cpp').build.dig('language', 'process_limit')
     assert_equal CafeJudge::LanguageProfile.for('java').process_limit, builder_for_language('java').build.dig('language', 'process_limit')
     assert_operator builder_for_language('java').build.dig('language', 'process_limit'), :>, 1
+    assert_equal [64, 256, 512], %w[cpp java go].map { |l| builder_for_language(l).build.dig('language', 'compile_process_limit') }
   end
 
   test 'compile limits: 10 s CPU and 21 s wall, Go 30 and 61' do

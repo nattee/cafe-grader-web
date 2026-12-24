@@ -16,16 +16,20 @@ module CafeJudge
     DEFAULT_COMPILE_TIME_LIMIT = 10
     # isolate's own default: the program and nothing else.
     DEFAULT_PROCESS_LIMIT = 1
+    DEFAULT_COMPILE_PROCESS_LIMIT = 64
 
     # The values of one language. `compiler_class_name` is a constant of
     # CafeJudge::Compiler, nil for a language with no compiler class.
-    Entry = Data.define(:exec_filename, :need_cg, :isolate_options, :process_limit, :compile_time_limit,
+    Entry = Data.define(:exec_filename, :need_cg, :isolate_options, :process_limit, :compile_process_limit,
+                        :compile_time_limit,
                         :input_redirect, :compiler_keys, :compiler_class_name)
 
     def self.entry(compiler_class_name, keys, exec_filename: DEFAULT_EXEC_FILENAME, need_cg: false, isolate_options: '',
-                   process_limit: DEFAULT_PROCESS_LIMIT, compile_time_limit: DEFAULT_COMPILE_TIME_LIMIT, input_redirect: true)
+                   process_limit: DEFAULT_PROCESS_LIMIT, compile_process_limit: DEFAULT_COMPILE_PROCESS_LIMIT,
+                   compile_time_limit: DEFAULT_COMPILE_TIME_LIMIT, input_redirect: true)
       Entry.new(exec_filename: exec_filename, need_cg: need_cg, isolate_options: isolate_options.freeze,
-                process_limit: process_limit, compile_time_limit: compile_time_limit, input_redirect: input_redirect,
+                process_limit: process_limit, compile_process_limit: compile_process_limit,
+                compile_time_limit: compile_time_limit, input_redirect: input_redirect,
                 compiler_keys: keys.freeze, compiler_class_name: compiler_class_name)
     end
     private_class_method :entry
@@ -35,8 +39,8 @@ module CafeJudge
     # (#isolate_options_with).
     #
     # process_limit: how many processes and threads the run box of a language
-    # may hold at once (isolate --processes; the compile box is not bound by
-    # it). 1 unless the language's runtime starts threads of its own. Measured
+    # may hold at once (isolate --processes; the compile box has its own
+    # number, compile_process_limit). 1 unless the language's runtime starts threads of its own. Measured
     # on a 32-core machine with the langcheck program (2026-12-06): Java needs
     # 20, Go 5 or 6, Haskell 2 (its timer thread), the others 1. The Java
     # runtime and Go start more threads the more cores the host has and the
@@ -45,6 +49,16 @@ module CafeJudge
     # language whose programs may start a helper process or a few threads
     # gets 64. A host with far more cores gives its own number in worker.yml
     # `process_limits:` (HostConfig#process_limit_for).
+    #
+    # compile_process_limit: the same for the compile box. A compiler is a
+    # driver that starts other programs, and some start a worker per core, so
+    # no language gets 1. The smallest number under which the langcheck
+    # program still compiled, on a 32-core machine (2026-12-24): Go 86, Java
+    # 20, Haskell 9, Rust 5, C, C++ and Pascal 3, Python, Ruby and PHP 1.
+    # Every language gets 64 but the two whose need grows with the host's
+    # cores: Java 256 and Go 512. A host with far more cores gives its own
+    # number in worker.yml `compile_process_limits:`
+    # (HostConfig#compile_process_limit_for).
     TABLE = {
       'cpp' => entry('Cpp', %i[cpp], exec_filename: 'a.out'),
       'c' => entry('C', %i[c]),
@@ -60,7 +74,7 @@ module CafeJudge
       # for java and digital, the compilation creates a shell script (run.sh)
       # that runs the program
       'java' => entry('Java', %i[javac], exec_filename: 'run.sh', need_cg: true,
-                      process_limit: 256, isolate_options: '-d /etc/alternatives'),
+                      process_limit: 256, compile_process_limit: 256, isolate_options: '-d /etc/alternatives'),
       # Digital's run script reads /input/input.txt itself, so the run
       # redirects no stdin.
       'digital' => entry('Digital', %i[digital], exec_filename: 'run.sh', need_cg: true,
@@ -86,7 +100,7 @@ module CafeJudge
       # crossed the common 10 and came back as "Time limit exceeded" (4 of the
       # last 6 Go submissions on cp-grader, 2026-10).
       'go' => entry('Go', %i[go], need_cg: true, compile_time_limit: 30,
-                    process_limit: 256, isolate_options: '-d /gocache:tmp --env=GOCACHE=/gocache --open-files=1024'),
+                    process_limit: 256, compile_process_limit: 512, isolate_options: '-d /gocache:tmp --env=GOCACHE=/gocache --open-files=1024'),
       # need_cg: the run is a Ruby script that starts psql and reads it with
       # threads. Without cgroups the memory limit is a limit on address
       # space (isolate -m), and under it Ruby now and then cannot start a
@@ -122,6 +136,7 @@ module CafeJudge
     def need_cg = @entry.need_cg
     def isolate_options = @entry.isolate_options
     def process_limit = @entry.process_limit
+    def compile_process_limit = @entry.compile_process_limit
     def compile_time_limit = @entry.compile_time_limit
     def input_redirect = @entry.input_redirect
     def compiler_keys = @entry.compiler_keys

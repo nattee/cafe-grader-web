@@ -157,6 +157,20 @@ module CafeJudge
 
     INPUT = "20 22\n"
     EXPECTED = '42'
+    # Two rows check that this host's sandbox holds a box to its number of
+    # processes (isolate --processes): `limit:compile` in the compile box
+    # and `limit:run` in the run box, each with the options real grading
+    # gives the box of the language named here, a compiled language whose
+    # options mount nothing a host may lack. A shell script starts
+    # background processes there, twice: half as many as the box may hold,
+    # which must all start (the limit is not tighter than written), and a
+    # few more than it may hold, which must not (the limit is enforced).
+    # The compilers themselves staying under their numbers is what the
+    # language rows show: each compiles in the same box.
+    LIMITS = { 'limit:compile' => 'c', 'limit:run' => 'rust' }.freeze
+    LIMIT_OVER = 8 # how many more than the limit the second run tries to start
+    LIMIT_ALL = 'all-started'.freeze
+
     RUN_TIME_LIMIT = 5     # seconds; a cold JVM needs most of one
     RUN_MEMORY_LIMIT = 512 # MB
     PROTOCOL = 1           # of the envelope (EnvelopeBuilder::PROTOCOL in the app)
@@ -199,7 +213,7 @@ module CafeJudge
       end
     end
 
-    def self.languages = PROGRAMS.keys + CHECKERS.keys + INITIALIZERS.keys
+    def self.languages = PROGRAMS.keys + CHECKERS.keys + INITIALIZERS.keys + LIMITS.keys
 
     def run(languages = self.class.languages)
       languages.map { |name| check(name) }
@@ -208,6 +222,7 @@ module CafeJudge
     def check(name)
       return check_checker(name) if CHECKERS.key?(name)
       return check_initializer(name) if INITIALIZERS.key?(name)
+      return check_limit(name) if LIMITS.key?(name)
 
       key, source = PROGRAMS.fetch(name) { return Result.new(language: name, verdict: :fail, phase: :config, detail: "langcheck has no program for '#{name}' (it knows #{self.class.languages.join(', ')})") }
       path = @host.compiler(key)
@@ -311,6 +326,81 @@ module CafeJudge
                                                options: options, failure: said.empty? ? 'no output' : said.join(' | '))
     rescue => e
       Result.new(language: name, verdict: :fail, phase: :config, detail: "#{e.class}: #{first_line(e.message)}", options: options)
+    end
+
+    # One LIMITS row. Passes when the box let half its number of processes
+    # start and stopped the script that tried LIMIT_OVER more than its number.
+    def check_limit(name)
+      language_name = LIMITS.fetch(name)
+      language = Envelope.stringify(@languages.call(language_name))
+      envelope = envelope_for(language_name, '', language: language)
+      base = directory_for(name.tr(':', '_'))
+      workspace = workspace_at(base)
+      args = limit_box_args(name, envelope, workspace)
+      options = args.join(' ')
+      limit = args.join(' ')[/--processes=(\d+)/, 1]&.to_i
+      box = name.delete_prefix('limit:')
+      if limit.nil?
+        return Result.new(language: name, verdict: :fail, phase: :config, options: options,
+                          detail: "the #{box} box of #{language_name} has no --processes option: it may hold any number of processes")
+      end
+
+      under = limit / 2
+      started, all = limit_probe(name, base, workspace, envelope, under)
+      unless all
+        return Result.new(language: name, verdict: :fail, phase: :run, options: options,
+                          detail: "the #{box} box may hold #{limit} processes, but only #{started} of #{under} background processes started: " \
+                                  'the limit is tighter than written (does something else run as the box user?)')
+      end
+      over = limit + LIMIT_OVER
+      started, all = limit_probe(name, base, workspace, envelope, over)
+      if all || started > limit
+        return Result.new(language: name, verdict: :fail, phase: :run, options: options,
+                          detail: "the #{box} box may hold #{limit} processes, but #{all ? "all #{over}" : started} background processes started: " \
+                                  'this isolate does not enforce --processes')
+      end
+      Result.new(language: name, verdict: :pass, options: options,
+                 detail: "#{under} of #{under} started under the limit of #{limit}; #{started} of #{over} over it")
+    rescue => e
+      Result.new(language: name, verdict: :fail, phase: :config, detail: "#{e.class}: #{first_line(e.message)}", options: options)
+    end
+
+    # The sandbox options real grading gives the box of a LIMITS row.
+    def limit_box_args(name, envelope, workspace)
+      if name == 'limit:compile'
+        Compiler.for(envelope.language.name)
+                .new(envelope: envelope, host: @host, workspace: workspace, box_id: @box_id, log: @log, isolate: new_isolate)
+                .compile_isolate_args
+      else
+        Evaluator.new(envelope: envelope, host: @host, workspace: workspace, box_id: @box_id, log: @log, isolate: new_isolate)
+                 .run_isolate_args
+      end
+    end
+
+    # Runs the script that starts `count` background processes in the box of
+    # a LIMITS row; returns [how many started, whether all did].
+    def limit_probe(name, base, workspace, envelope, count)
+      script = workspace.compile_dir + envelope.language.exec_filename
+      FileUtils.rm_f(script)
+      File.write(script, "#!/bin/sh\ni=0\nwhile [ $i -lt #{count} ]; do sleep 3 & i=$((i+1)); echo \"started $i\"; done\necho #{LIMIT_ALL}\n")
+      script.chmod(0755)
+      out = if name == 'limit:compile'
+        isolate = @isolate ? @isolate.call : new_isolate
+        isolate.setup(false)
+        begin
+          isolate.run("/bin/sh #{Shellwords.escape((BoxPaths::BIN + script.basename).to_s)}",
+                      output: { "#{BoxPaths::BIN}": workspace.compile_dir.cleanpath },
+                      isolate_args: limit_box_args(name, envelope, workspace), meta: base + 'limit_meta.txt',
+                      time_limit: RUN_TIME_LIMIT, cpu_kill: Isolate.kill_point_for(RUN_TIME_LIMIT),
+                      wall_limit: Isolate.wall_limit_for(RUN_TIME_LIMIT), mem_limit: RUN_MEMORY_LIMIT, cg: false).first
+        ensure
+          isolate.cleanup(false)
+        end
+      else
+        run_program(base, workspace, envelope).first
+      end
+      lines = out.to_s.lines.map(&:strip)
+      [lines.grep(/\Astarted \d+\z/).size, lines.include?(LIMIT_ALL)]
     end
 
     # The verdict of a CHECKERS or INITIALIZERS row, run in the box of that
@@ -418,7 +508,7 @@ module CafeJudge
         'job' => { 'kind' => 'grade', 'requires' => [] },
         'submission' => { 'id' => 0, 'language' => 'checker', 'source' => { 'inline' => '', 'filename' => 'none' } },
         'language' => { 'name' => 'checker', 'pretty_name' => 'checker', 'exec_filename' => 'none', 'need_cg' => false,
-                        'isolate_options' => '', 'process_limit' => 1, 'compile_timeout_s' => 1, 'compile_wall_s' => 1 },
+                        'isolate_options' => '', 'process_limit' => 1, 'compile_process_limit' => 64, 'compile_timeout_s' => 1, 'compile_wall_s' => 1 },
         'dataset' => { 'id' => 0, 'problem_id' => 0, 'problem_name' => 'langcheck',
                        'time_limit' => RUN_TIME_LIMIT, 'cpu_kill_s' => Isolate.kill_point_for(RUN_TIME_LIMIT),
                        'wall_limit_s' => Isolate.wall_limit_for(RUN_TIME_LIMIT), 'memory_limit' => RUN_MEMORY_LIMIT,

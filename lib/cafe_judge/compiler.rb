@@ -202,13 +202,29 @@ module CafeJudge
       write_compiled(@workspace.compile_dir + File.basename(src), File.binread(src), File.stat(src).mode & 0o7777)
     end
 
-    # Options of the compile box: processes, PATH and the box's own /dev
+    # Options of the compile box: how many processes and threads it may
+    # hold (#compile_process_limit), PATH and the box's own /dev
     # (Isolate::PRIVATE_DEV), then the language's options and the host's.
     # The order (language, then host) is the same as in
     # LanguageProfile#isolate_options_with and Evaluator#run_isolate_args.
     def compile_isolate_args
       parts = [@envelope.language.isolate_options, @host.isolate_options_for(@envelope.language.name)]
-      %w[-p -E PATH] + Isolate::PRIVATE_DEV + parts.reject { |part| part.nil? || part.match?(WHITESPACE_ONLY) }
+      ["--processes=#{compile_process_limit}", '-E', 'PATH'] + Isolate::PRIVATE_DEV +
+        parts.reject { |part| part.nil? || part.match?(WHITESPACE_ONLY) }
+    end
+
+    # How many processes and threads the compile box may hold: the host's
+    # number for the language (worker.yml `compile_process_limits:`) when it
+    # gives one, else the language's (LanguageProfile, through the job).
+    def compile_process_limit
+      name = @envelope.language.name
+      limit = @host.compile_process_limit_for(name)
+      limit = @envelope.language.compile_process_limit if limit.nil?
+      unless limit.is_a?(Integer) && limit >= 1
+        raise CafeJudge::Error, "the compile process limit of #{name} is not a positive whole number: #{limit.inspect} " \
+                                '(worker.yml `compile_process_limits:`, or the language section of the job)'
+      end
+      limit
     end
 
     def build_compile_command(isolate_source, isolate_bin)
