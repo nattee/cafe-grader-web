@@ -37,6 +37,12 @@ class LanguageProfileTest < ActiveSupport::TestCase
     end
   end
 
+  test 'compile box: 64 processes for every language, more for the two whose compiler grows with the cores' do
+    limits = (EXPECTED.keys + ['checker']).to_h { |name| [name, CafeJudge::LanguageProfile.for(name).compile_process_limit] }
+    assert_equal({ 'java' => 256, 'go' => 512 }, limits.reject { |_, n| n == 64 })
+    assert_operator limits.size, :>=, 14
+  end
+
   test 'no language leaves the number of processes open: a positive whole number each, and no bare -p among the options' do
     (EXPECTED.keys + ['checker']).each do |name|
       profile = CafeJudge::LanguageProfile.for(name)

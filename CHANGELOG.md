@@ -12,6 +12,20 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ### Security
 
+- **The compile step is held to a number of processes too** (rev 2421).
+  Until now only the run of a submission was (rev 2415); a compile could
+  start any number, for as long as its time limit lasts. Every language's
+  compile box now holds at most 64 processes and threads, Java's 256 and
+  Go's 512: on a 32-core host the compilers needed between 1 and 20, Go 86.
+  A host with far more cores sets its own number under
+  `compile_process_limits:` in `config/worker.yml` (see the sample file).
+  A compiler that hits the number fails with a message such as "Resource
+  temporarily unavailable", which the student sees as a compile error, so
+  run `bin/rails engine:langcheck` after the upgrade: it compiles every
+  language under these numbers. Its two new rows, `limit:compile` and
+  `limit:run`, start processes in each box and pass only when half the
+  number starts and more than the number does not.
+
 - **The sandbox that runs a submission limits the number of processes for
   every language** (rev 2415). Python, Java, Digital, Haskell, Rust, Go and
   PostgreSQL submissions ran with no limit on processes and threads. They
@@ -145,6 +159,31 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
   dataset a second time.
 
 ### Changed
+
+- **A compile stopped by a limit says so, and the judge's own failures are
+  no longer the student's compile error** (rev 2422). Until now the
+  student saw a compile error whose whole message was the sandbox's
+  "Time limit exceeded", or the compiler's "Resource temporarily
+  unavailable".
+  - The compiler used up its CPU time (10 s, 30 s for Go) or its memory
+    (1024 MB): still a compile error; the message now starts with a
+    sentence that names the limit and says the program is too heavy to
+    compile.
+  - The compile ran out of wall-clock time: it is compiled once more. If
+    that fails too and the box counted little CPU time (languages whose
+    compile runs with cgroups: Python, Java, Go, PostgreSQL), the judge
+    was busy: the submission becomes a **grader error** that tells the
+    student to submit again. For the other languages the sandbox cannot
+    tell the two causes apart, so it stays a compile error whose message
+    names both.
+  - The compiler could not start a process or thread (the host's compile
+    process limit is too small): a **grader error** that tells the student
+    to tell the staff; the job's result names the number and
+    `compile_process_limits:`.
+
+  A compile error or grader error of these kinds counts as a submission as
+  before. Staff: such grader errors are jobs in error, where a busy host or
+  a wrong limit now shows.
 
 - **`log/judge.log` now rotates by itself** (rev 2419). It grew without
   bound (123 GB in 16 months on one judge host). At 1 GB the file becomes

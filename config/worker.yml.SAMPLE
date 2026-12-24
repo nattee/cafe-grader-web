@@ -90,6 +90,15 @@ shared:
   # process_limits:
   #   java: 512
 
+  # The same for the compile box of a language: 64 for every language, 256
+  # for Java and 512 for Go, whose compilers start more workers the more
+  # cores the host has (Go needed 86 on 32 cores). Write a number only for a
+  # host with far more cores. `bin/rails engine:langcheck` compiles every
+  # language under these numbers, and its two `limit:` rows show that the
+  # sandbox enforces them.
+  # compile_process_limits:
+  #   go: 1024
+
   # log/judge.log rotates by size: at `megabytes` it becomes judge.log.0 and
   # the oldest file beyond `files` is deleted, so the log takes at most about
   # files x megabytes of disk. These are the built-in numbers (about 20 GB);

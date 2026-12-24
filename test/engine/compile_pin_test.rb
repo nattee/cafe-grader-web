@@ -192,7 +192,7 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_compiled(result)
     assert_equal [[:setup, false],
                   "#{ISOLATE} --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 -m 1048576 " \
-                  '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager -p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -- ' \
+                  '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager --processes=64 -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -- ' \
                   'BIN/g++ -o /mybin/a.out -iquote /source -iquote /source_manager -DEVAL -std=gnu++17 -O2 -pipe -s -static /source/submission.cpp',
                   chmod_run, [:cleanup, false]], calls
     assert_equal({'submission.cpp' => "int main() { return 0; }\n"}, tree("#{sub_dir}/source"))
@@ -218,7 +218,7 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_compiled(result)
     assert_equal [[:setup, false],
                   "#{ISOLATE} --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 -m 1048576 " \
-                  '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager -p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -- ' \
+                  '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager --processes=64 -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -- ' \
                   'BIN/gcc -o /mybin/submission -iquote /source -iquote /source_manager -DEVAL -std=gnu17 -O2 -pipe -s -static /source/submission.c',
                   chmod_run, [:cleanup, false]], calls
     assert_equal({'submission.c' => "int main(void) { return 0; }\n"}, tree("#{sub_dir}/source"))
@@ -232,7 +232,7 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_equal [[:setup, true],
                   "#{ISOLATE} --cg --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 --cg-mem 1048576 " \
                   '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager ' \
-                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -d /venv -E HOME -d /etc/alternatives --env=OPENBLAS_NUM_THREADS=1 --env=OMP_NUM_THREADS=1 -- ' \
+                  '--processes=64 -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -d /venv -E HOME -d /etc/alternatives --env=OPENBLAS_NUM_THREADS=1 --env=OMP_NUM_THREADS=1 -- ' \
                   "BIN/python3 -c \"import py_compile; py_compile.compile('/source/submission.py','/mybin/cafe_code.pyc')\"",
                   chmod_run, [:cleanup, true]], calls
     assert_equal({'submission.py' => "print(int(input()) + 1)\n"}, tree("#{sub_dir}/source"))
@@ -336,7 +336,7 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_compiled(result)
     assert_equal [[:setup, false],
                   "#{ISOLATE} --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 -m 1048576 " \
-                  '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager -p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -- ' \
+                  '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager --processes=64 -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -- ' \
                   'BIN/ruby -c "/source/submission.rb"',
                   chmod_run, [:cleanup, false]], calls
     assert_equal({'submission' => "#!BIN/ruby\nputs gets.to_i + 1\n"}, tree("#{sub_dir}/compile"))
@@ -350,7 +350,7 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_equal [[:setup, true],
                   "#{ISOLATE} --cg --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 --cg-mem 1048576 " \
                   '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager ' \
-                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -d /etc/alternatives -d /etc/java-21-openjdk -- ' \
+                  '--processes=256 -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -d /etc/alternatives -d /etc/java-21-openjdk -- ' \
                   'BIN/javac -encoding utf8 /source/Main.java -d /mybin',
                   chmod_run, [:cleanup, true]], calls
     assert_equal({'Main.java' => "public class Main {\n\n  public static void main(String[] args) {}\n\n}\n",
@@ -379,7 +379,7 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_equal [[:setup, true],
                   "#{ISOLATE} --cg --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 --cg-mem 1048576 " \
                   '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager ' \
-                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -d /etc --dir=/tmp:tmp -d /my_lib=BIN -- /usr/bin/echo ',
+                  '--processes=64 -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -d /etc --dir=/tmp:tmp -d /my_lib=BIN -- /usr/bin/echo ',
                   chmod_run, [:cleanup, true]], calls
     assert_equal '/usr/bin/echo ', calls[1].split(' -- ', 2).last
     assert_equal({'run.sh' => "#!/bin/sh\njava -cp /my_lib/Digital.jar CLI test -circ /mybin/submitted.dig -tests /input/input.txt\n",
@@ -403,7 +403,7 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_equal [[:setup, false],
                   "#{ISOLATE} --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 -m 1048576 " \
                   '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager ' \
-                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -d /var/lib/ghc --dir=/tmp:tmp -- ' \
+                  '--processes=64 -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -d /var/lib/ghc --dir=/tmp:tmp -- ' \
                   'BIN/ghc -odir /mybin -outputdir /mybin -o /mybin/submission /source/submission.hs',
                   chmod_run, [:cleanup, false]], calls
     assert_equal [['submission']], @uploads
@@ -416,7 +416,7 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_equal [[:setup, false],
                   "#{ISOLATE} --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 -m 1048576 " \
                   '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager ' \
-                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -d /etc/alternatives -- BIN/php -l /source/submission.php',
+                  '--processes=64 -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -d /etc/alternatives -- BIN/php -l /source/submission.php',
                   chmod_run, [:cleanup, false]], calls
     assert_equal({'submission' => "#!BIN/php\n<?php echo 1;\n"}, tree("#{sub_dir}/compile"))
     assert_equal [['submission']], @uploads
@@ -435,7 +435,7 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_equal [[:setup, false],
                   "#{ISOLATE} --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 -m 1048576 " \
                   '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager ' \
-                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -d /etc/alternatives -- BIN/fpc -O1 -XS -dCONTEST -Fu/units/* -o/mybin/submission /source/submission.pas',
+                  '--processes=64 -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -d /etc/alternatives -- BIN/fpc -O1 -XS -dCONTEST -Fu/units/* -o/mybin/submission /source/submission.pas',
                   chmod_run, [:cleanup, false]], calls
     @conf[:compiler_options] = {}
     compile!(on_run: ok(produces: ['submission']))
@@ -449,7 +449,7 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_equal [[:setup, false],
                   "#{ISOLATE} --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 -m 1048576 " \
                   '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager ' \
-                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -d /etc/alternatives -- BIN/rustc -o /mybin/submission -O /source/submission.rs',
+                  '--processes=64 -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -d /etc/alternatives -- BIN/rustc -o /mybin/submission -O /source/submission.rs',
                   chmod_run, [:cleanup, false]], calls
   end
 
@@ -460,7 +460,7 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_equal [[:setup, true],
                   "#{ISOLATE} --cg --run -b 99 --meta=SUB/compile_result/compile_meta -t 30 -x 30.2 -w 61 --cg-mem 1048576 " \
                   '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager ' \
-                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -d /gocache:tmp --env=GOCACHE=/gocache --open-files=1024 -- ' \
+                  '--processes=512 -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -d /gocache:tmp --env=GOCACHE=/gocache --open-files=1024 -- ' \
                   'BIN/go build -o /mybin/submission /source/submission.go',
                   chmod_run, [:cleanup, true]], calls
   end
@@ -474,7 +474,7 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_equal [[:setup, true],
                   "#{ISOLATE} --cg --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 --cg-mem 1048576 " \
                   '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager ' \
-                  '-p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp --share-net -- /usr/bin/echo ',
+                  '--processes=64 -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp --share-net -- /usr/bin/echo ',
                   chmod_run, [:cleanup, true]], calls
     assert_equal({'explain.sql' => "\\set ON_ERROR_STOP\nEXPLAIN SELECT name FROM emp;", 'submission.sql' => 'SELECT name FROM emp;'},
                  tree("#{sub_dir}/source"))
@@ -497,6 +497,57 @@ class CompilePinTest < ActiveSupport::TestCase
     SCRIPT
     assert_equal({'submission' => script}, tree("#{sub_dir}/compile"))
     assert_equal [['submission']], @uploads
+  end
+
+  # --- a compile ended by a limit of the box (CafeJudge::CompileFault) ---
+
+  def box_says(meta, err)
+    ->(_prog, _kw) { ['', err, nil, meta] }
+  end
+
+  test 'compile CPU time used up: a compilation error whose message starts with what happened' do
+    use('cpp', 'int main() {}')
+    result = compile!(on_run: box_says({ 'status' => 'TO', 'message' => 'Time limit exceeded' }, 'Time limit exceeded'))
+    assert_equal EngineResponse::Result.success(result_description: 'Compilation error'), result
+    @sub.reload
+    assert_equal %w[compilation_error] + ['Compilation error'], [@sub.status, @sub.grader_comment]
+    assert_match(/\AThe compiler was stopped: it worked for more than 10 seconds of CPU time, the limit for compiling a C\+\+ submission\./,
+                 @sub.compiler_message)
+    assert @sub.compiler_message.end_with?('Time limit exceeded')
+    assert_empty @uploads
+  end
+
+  test 'compile wall clock used up twice in a cgroup box with little CPU used: a grader error, "submit again" for the student' do
+    use('java', 'public class A {}')
+    status_before = @sub.status
+    error = assert_raises(GraderError) do
+      compile!(on_run: box_says({ 'status' => 'TO', 'message' => 'Time limit exceeded (wall clock)', 'time' => BigDecimal('2.5') },
+                                'Time limit exceeded (wall clock)'))
+    end
+    assert_match(/ran out of wall-clock time \(21 s\) 2 times/, error.message)
+    assert_match(/please submit again/, error.message_for_user)
+    assert_equal [true, true, @sub.id], [error.end_job, error.update_submission, error.submission_id]
+    assert_empty @uploads
+    assert_equal status_before, @sub.reload.status, 'the grader loop writes grader_error from this error'
+  end
+
+  test 'compile wall clock used up twice without cgroups (C++): a compilation error that names both causes' do
+    use('cpp', 'int main() {}')
+    compile!(on_run: box_says({ 'status' => 'TO', 'message' => 'Time limit exceeded (wall clock)', 'time' => BigDecimal('0.005') },
+                              'Time limit exceeded (wall clock)'))
+    @sub.reload
+    assert_equal 'compilation_error', @sub.status
+    assert_match(/\AThe compiler was stopped: it had not finished after 21 seconds, 2 times\./, @sub.compiler_message)
+  end
+
+  test 'the compiler could not start a process: a grader error that tells the student to tell the staff' do
+    use('cpp', 'int main() {}')
+    error = assert_raises(GraderError) do
+      compile!(on_run: box_says({ 'exitcode' => 1, 'status' => 'RE' },
+                                "g++: fatal error: cannot execute 'as': vfork: Resource temporarily unavailable"))
+    end
+    assert_match(/under --processes=64 \(worker\.yml `compile_process_limits:`/, error.message)
+    assert_match(/please tell the staff/, error.message_for_user)
   end
 
   test 'postgres without the dataset config file: the post_compile error names the submission and the language' do
@@ -522,7 +573,7 @@ class CompilePinTest < ActiveSupport::TestCase
       ext = LANGS[lang][1]
       assert_equal [[:setup, false],
                     "#{ISOLATE} --run -b 99 --meta=SUB/compile_result/compile_meta -t 10 -x 10.2 -w 21 -m 1048576 " \
-                    '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager -p -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -- /usr/bin/echo ',
+                    '-d /mybin=SUB/compile:rw -d /source=SUB/source -d /source_manager=DS/source_manager --processes=64 -E PATH --dir=/dev= --dir=/dev:dev:norec --dir=/dev/shm:tmp -- /usr/bin/echo ',
                     chmod_run, [:cleanup, false]], calls
       assert_equal({"submission.#{ext}" => "some text\n"}, tree("#{sub_dir}/source"))
       assert_equal [[]], @uploads

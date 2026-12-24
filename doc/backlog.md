@@ -839,10 +839,26 @@ checker item above.
   staff see a rejected name at once. Small.
 - **Per-language process limits** — DONE rev 2415
   (`CafeJudge::LanguageProfile#process_limit`, `worker.yml`
-  `process_limits:` for a host's own number). Left: the compile box has no
-  number of its own yet; a compiler's need grows with the host's cores, so
-  it wants a measurement per compiler on the largest judge host first.
-  Small.
+  `process_limits:` for a host's own number). The compile box got its own
+  number in rev 2421 (`compile_process_limits:`).
+- **A compile ended by a limit of its box** — DONE rev 2422
+  (`CafeJudge::CompileFault`): CPU time and memory are a compile error
+  that says so; a process limit that is too small, and a wall-clock end
+  with little CPU used, are a grader error. Left: **a box without cgroups
+  cannot tell a heavy program from a busy host.** There isolate counts the
+  CPU time of the program it started only, and g++, gcc and fpc leave the
+  work to child processes, so the CPU limit of such a compile is never
+  enforced and every long compile ends at the wall clock. Those get a
+  compile error that names both causes. Running every compile with
+  cgroups would enforce the CPU limit and settle the cause, but it also
+  changes how the compile's memory is counted for C and C++ (the cgroup
+  instead of address space), so it wants its own measurement. Medium.
+- **`JobReclaimTest` fails now and then in the full run** (2 or 3 of its
+  tests, `abandoned: 2` where 1 is expected, each taking a minute; green
+  alone and in most full runs; seen 2026-12-10 and 2026-12-24). It counts
+  every orphaned job in the table, so a job row left by another test, or
+  one held by a lock, is counted too. Find the leak or scope the test to
+  its own job. Small.
 - **A missing output file after a clean exit** is retried and then an
   internal error; consider a wrong answer instead. Small.
 - **The plain-Ruby guard test** (`test/lib/cafe_judge/plain_ruby_test.rb`)

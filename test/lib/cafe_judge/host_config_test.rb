@@ -17,6 +17,13 @@ class CafeJudgeHostConfigTest < ActiveSupport::TestCase
     assert_equal({}, c.sandbox_network)
   end
 
+  test('compile_process_limits: the number written for a language, nil for the others') do
+    assert_nil conf.compile_process_limit_for('go')
+    c = conf(compile_process_limits: { go: 1024, 'java' => 300 }, process_limits: { go: 7 })
+    assert_equal [1024, 300, nil], [c.compile_process_limit_for('go'), c.compile_process_limit_for(:java), c.compile_process_limit_for('cpp')]
+    assert_equal 7, c.process_limit_for('go'), 'the run number is its own'
+  end
+
   test('process_limits: the number written for a language, nil for the others; string or symbol keys') do
     assert_nil conf.process_limit_for('java')
     c = conf(process_limits: { java: 512, 'go' => 300 })
