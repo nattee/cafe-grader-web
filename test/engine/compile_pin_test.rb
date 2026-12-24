@@ -499,6 +499,57 @@ class CompilePinTest < ActiveSupport::TestCase
     assert_equal [['submission']], @uploads
   end
 
+  # --- a compile ended by a limit of the box (CafeJudge::CompileFault) ---
+
+  def box_says(meta, err)
+    ->(_prog, _kw) { ['', err, nil, meta] }
+  end
+
+  test 'compile CPU time used up: a compilation error whose message starts with what happened' do
+    use('cpp', 'int main() {}')
+    result = compile!(on_run: box_says({ 'status' => 'TO', 'message' => 'Time limit exceeded' }, 'Time limit exceeded'))
+    assert_equal EngineResponse::Result.success(result_description: 'Compilation error'), result
+    @sub.reload
+    assert_equal %w[compilation_error] + ['Compilation error'], [@sub.status, @sub.grader_comment]
+    assert_match(/\AThe compiler was stopped: it worked for more than 10 seconds of CPU time, the limit for compiling a C\+\+ submission\./,
+                 @sub.compiler_message)
+    assert @sub.compiler_message.end_with?('Time limit exceeded')
+    assert_empty @uploads
+  end
+
+  test 'compile wall clock used up twice in a cgroup box with little CPU used: a grader error, "submit again" for the student' do
+    use('java', 'public class A {}')
+    status_before = @sub.status
+    error = assert_raises(GraderError) do
+      compile!(on_run: box_says({ 'status' => 'TO', 'message' => 'Time limit exceeded (wall clock)', 'time' => BigDecimal('2.5') },
+                                'Time limit exceeded (wall clock)'))
+    end
+    assert_match(/ran out of wall-clock time \(21 s\) 2 times/, error.message)
+    assert_match(/please submit again/, error.message_for_user)
+    assert_equal [true, true, @sub.id], [error.end_job, error.update_submission, error.submission_id]
+    assert_empty @uploads
+    assert_equal status_before, @sub.reload.status, 'the grader loop writes grader_error from this error'
+  end
+
+  test 'compile wall clock used up twice without cgroups (C++): a compilation error that names both causes' do
+    use('cpp', 'int main() {}')
+    compile!(on_run: box_says({ 'status' => 'TO', 'message' => 'Time limit exceeded (wall clock)', 'time' => BigDecimal('0.005') },
+                              'Time limit exceeded (wall clock)'))
+    @sub.reload
+    assert_equal 'compilation_error', @sub.status
+    assert_match(/\AThe compiler was stopped: it had not finished after 21 seconds, 2 times\./, @sub.compiler_message)
+  end
+
+  test 'the compiler could not start a process: a grader error that tells the student to tell the staff' do
+    use('cpp', 'int main() {}')
+    error = assert_raises(GraderError) do
+      compile!(on_run: box_says({ 'exitcode' => 1, 'status' => 'RE' },
+                                "g++: fatal error: cannot execute 'as': vfork: Resource temporarily unavailable"))
+    end
+    assert_match(/under --processes=64 \(worker\.yml `compile_process_limits:`/, error.message)
+    assert_match(/please tell the staff/, error.message_for_user)
+  end
+
   test 'postgres without the dataset config file: the post_compile error names the submission and the language' do
     use('postgres', 'SELECT 1;')
     status_before = @sub.status

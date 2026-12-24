@@ -39,6 +39,21 @@ module CafeJudge
     # before post_compile ever ran, so it still only reports the supersession.
     class PostCompileError < CafeJudge::Error; end
 
+    # A compile the judge host could not carry out (CompileFault::HOST):
+    # the submission becomes a grader error, not a compile error.
+    class HostFault < CafeJudge::Error
+      attr_reader :fault
+
+      def initialize(msg, fault:, message_for_user:)
+        super(msg, message_for_user: message_for_user)
+        @fault = fault
+      end
+    end
+
+    COMPILE_MEMORY_MB = 1024
+    # how many times a compile that ran out of wall-clock time is run
+    WALL_CLOCK_TRIES = 2
+
     COMPILE_RESULT_STDOUT_FILENAME = 'compile_output'
     COMPILE_RESULT_STDERR_FILENAME = 'compile_err'
     COMPILE_RESULT_META_FILENAME = 'compile_meta'
@@ -118,6 +133,23 @@ module CafeJudge
     def compile
       validate
       ensure_configured!
+      result = nil
+      WALL_CLOCK_TRIES.times do |try|
+        result = compile_once
+        break unless CompileFault.retried?(result.fault)
+
+        log "the compile ran out of wall-clock time (#{result.fault}; try #{try + 1} of #{WALL_CLOCK_TRIES})", Logger::WARN
+      end
+      raise host_fault(result) if CompileFault.host?(result.fault)
+
+      result.message = "#{fault_sentence(result.fault)}\n\n#{result.message}".strip if result.fault
+      run_post_compile if result.ok
+      result
+    end
+
+    # One compile in the box; the result carries its fault (CompileFault),
+    # nil for a compile that worked or an ordinary compile error.
+    def compile_once
       need_cg = @envelope.language.need_cg
       @isolate.setup(need_cg)
       begin
@@ -129,8 +161,48 @@ module CafeJudge
 
       result = check_compile_result(out, err, status, meta)
       result.elapsed_ms ||= wall_ms(meta)
-      run_post_compile if result.ok
+      unless result.ok
+        result.fault = CompileFault.of(meta, [err, out].join("\n"), cpu_limit: @envelope.language.compile_timeout_s, cpu_known: need_cg)
+      end
       result
+    end
+
+    # What a student reads in front of the compiler's output when the
+    # program itself was too much for the compile box.
+    def fault_sentence(fault)
+      language = @envelope.language
+      case fault
+      when :cpu_time
+        "The compiler was stopped: it worked for more than #{language.compile_timeout_s} seconds of CPU time, " \
+        "the limit for compiling a #{language.pretty_name} submission. The program is too heavy to compile; " \
+        'this is not an error in one line of it.'
+      when :time
+        "The compiler was stopped: it had not finished after #{language.compile_wall_s} seconds, #{WALL_CLOCK_TRIES} times. " \
+        'Most likely the program is too heavy to compile, which is not an error in one line of it. ' \
+        'If the same program compiled before, the judge was busy: submit again.'
+      when :memory
+        "The compiler ran out of memory: compiling a submission may use #{COMPILE_MEMORY_MB} MB. " \
+        'The program is too heavy to compile; this is not an error in one line of it.'
+      end
+    end
+
+    def host_fault(result)
+      language = @envelope.language
+      said = result.message.to_s.lines.map(&:strip).reject(&:empty?).first.to_s
+      case result.fault
+      when :wall_clock
+        HostFault.new("the compile of #{language.name} ran out of wall-clock time (#{language.compile_wall_s} s) #{WALL_CLOCK_TRIES} times " \
+                      "without using its CPU time (#{language.compile_timeout_s} s): the host is too busy to compile",
+                      fault: :wall_clock,
+                      message_for_user: 'The judge could not finish compiling your submission in time because it was busy. ' \
+                                        'This is not a problem with your program: please submit again.')
+      when :process_limit
+        HostFault.new("the compiler of #{language.name} could not start a process or thread under --processes=#{compile_process_limit} " \
+                      "(worker.yml `compile_process_limits:` gives this host its own number): #{Text.cut(said, 200)}",
+                      fault: :process_limit,
+                      message_for_user: 'The judge could not compile your submission: a limit of the judge is set too low. ' \
+                                        'This is not a problem with your program: please tell the staff.')
+      end
     end
 
     # The stored source, byte for byte, as source_dir/<source filename>.
@@ -167,7 +239,7 @@ module CafeJudge
       out, err, status, meta = @isolate.run(cmd_string,
                                             input: input, output: output,
                                             time_limit: time_limit, cpu_kill: Isolate.kill_point_for(time_limit),
-                                            wall_limit: language.compile_wall_s, mem_limit: 1024,
+                                            wall_limit: language.compile_wall_s, mem_limit: COMPILE_MEMORY_MB,
                                             isolate_args: compile_isolate_args,
                                             meta: compile_meta, cg: need_cg)
 

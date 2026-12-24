@@ -150,6 +150,106 @@ class CafeJudgeCompilerTest < ActiveSupport::TestCase
     end
   end
 
+  # --- a compile ended by a limit of the box (CompileFault) ---
+
+  def failing(meta, err: '', out: '')
+    FakeIsolate.new { |_prog, _output| [out, err, nil, meta] }
+  end
+
+  test 'an ordinary compile error has no fault and its message is the compiler output alone' do
+    r = compiler_for('cpp', host: host(compilers: { cpp: 'g++' }),
+                            isolate: failing({ 'exitcode' => 1, 'status' => 'RE' }, err: "main.cpp:1: error: expected ';'")).compile
+    assert_equal [false, nil, "main.cpp:1: error: expected ';'"], [r.ok, r.fault, r.message]
+    assert_equal 1, @isolate.runs.count { |c| !c.prog.start_with?('/usr/bin/chmod') }
+  end
+
+  test 'CPU time used up: a compile error that says so, with the limit of the language' do
+    r = compiler_for('go', host: host(compilers: { go: 'go' }), pretty_name: 'Go',
+                           isolate: failing({ 'status' => 'TO', 'message' => 'Time limit exceeded' }, err: 'Time limit exceeded')).compile
+    assert_equal [false, :cpu_time], [r.ok, r.fault]
+    assert_match(/\AThe compiler was stopped: it worked for more than 30 seconds of CPU time, the limit for compiling a Go submission\./, r.message)
+    assert_match(/too heavy to compile/, r.message)
+    assert r.message.end_with?("\n\nTime limit exceeded"), 'what the box said follows the sentence'
+    assert_equal 1, @isolate.runs.count { |c| !c.prog.start_with?('/usr/bin/chmod') }, 'not tried again'
+  end
+
+  test 'memory used up: a compile error that says so (the compiler words, or the cgroup)' do
+    r = compiler_for('cpp', host: host(compilers: { cpp: 'g++' }),
+                            isolate: failing({ 'exitcode' => 1, 'status' => 'RE' }, err: 'virtual memory exhausted: Cannot allocate memory')).compile
+    assert_equal :memory, r.fault
+    assert_match(/\AThe compiler ran out of memory: compiling a submission may use 1024 MB\./, r.message)
+    r = compiler_for('java', source: 'public class A {}', host: host(compilers: { javac: 'javac' }),
+                             isolate: failing({ 'status' => 'SG', 'exitsig' => 9, 'cg-oom-killed' => 1 }, err: 'Caught fatal signal 9')).compile
+    assert_equal :memory, r.fault
+  end
+
+  test 'wall clock used up without the CPU time: compiled twice, then a grader error that tells the student to submit again' do
+    c = compiler_for('go', host: host(compilers: { go: 'go' }),
+                           isolate: failing({ 'status' => 'TO', 'message' => 'Time limit exceeded (wall clock)', 'time' => 3.2 },
+                                            err: 'Time limit exceeded (wall clock)'))
+    e = assert_raises(CafeJudge::Compiler::HostFault) { c.compile }
+    assert_equal :wall_clock, e.fault
+    assert_match(/ran out of wall-clock time \(61 s\) 2 times/, e.message)
+    assert_match(/not a problem with your program: please submit again/, e.message_for_user)
+    assert_equal 2, @isolate.runs.count { |call| !call.prog.start_with?('/usr/bin/chmod') }
+    assert_equal [[:setup, true], [:cleanup, true]] * 2, @isolate.events.reject { |ev| ev.first == :run }
+  end
+
+  test 'wall clock reported, but the CPU time was used up: the program, not the host (a compile error, not tried again)' do
+    r = compiler_for('java', source: 'public class A {}', host: host(compilers: { javac: 'javac' }),
+                             isolate: failing({ 'status' => 'TO', 'message' => 'Time limit exceeded (wall clock)', 'time' => 20.1 },
+                                              err: 'Time limit exceeded (wall clock)')).compile
+    assert_equal :cpu_time, r.fault
+    assert_match(/more than 10 seconds of CPU time/, r.message)
+    assert_equal 1, @isolate.runs.count { |c| !c.prog.start_with?('/usr/bin/chmod') }
+    # exactly at the limit counts as used up; just under it is the host
+    at = { 'status' => 'TO', 'message' => 'Time limit exceeded (wall clock)' }
+    assert_equal :cpu_time, CafeJudge::CompileFault.of(at.merge('time' => 10.0), '', cpu_limit: 10, cpu_known: true)
+    assert_equal :wall_clock, CafeJudge::CompileFault.of(at.merge('time' => 9.9), '', cpu_limit: 10, cpu_known: true)
+    assert_equal :wall_clock, CafeJudge::CompileFault.of(at, '', cpu_limit: 10, cpu_known: true), 'no CPU time in the meta file'
+  end
+
+  test 'wall clock in a box without cgroups: the CPU time is not known, so compiled twice and then a compile error that says both causes' do
+    r = compiler_for('cpp', host: host(compilers: { cpp: 'g++' }),
+                            isolate: failing({ 'status' => 'TO', 'message' => 'Time limit exceeded (wall clock)', 'time' => 0.005 },
+                                             err: 'Time limit exceeded (wall clock)')).compile
+    assert_equal [false, :time], [r.ok, r.fault]
+    assert_match(/\AThe compiler was stopped: it had not finished after 21 seconds, 2 times\. Most likely the program is too heavy/, r.message)
+    assert_match(/If the same program compiled before, the judge was busy: submit again\./, r.message)
+    assert_equal 2, @isolate.runs.count { |c| !c.prog.start_with?('/usr/bin/chmod') }
+    assert_equal :time, CafeJudge::CompileFault.of({ 'status' => 'TO', 'message' => 'Time limit exceeded (wall clock)', 'time' => 20.5 }, '',
+                                                   cpu_limit: 10, cpu_known: false), 'whatever the number says'
+  end
+
+  test 'wall clock once, then a compile that works: the second result stands' do
+    answers = [['', 'Time limit exceeded (wall clock)', nil, { 'status' => 'TO', 'message' => 'Time limit exceeded (wall clock)' }],
+               ['compiled', '', nil, { 'exitcode' => 0 }]]
+    r = compiler_for('cpp', host: host(compilers: { cpp: 'g++' }), isolate: FakeIsolate.new { |_p, _o| answers.shift }).compile
+    assert_equal [true, nil, 'compiled'], [r.ok, r.fault, r.message]
+  end
+
+  test 'the compiler could not start a process: a grader error that names the number and the setting' do
+    { 'cpp' => [{ cpp: 'g++' }, "g++: fatal error: cannot execute 'as': vfork: Resource temporarily unavailable"],
+      'go' => [{ go: 'go' }, 'go: error obtaining buildID for go tool compile: fork/exec /usr/lib/go/compile: resource temporarily unavailable'],
+      'java' => [{ javac: 'javac' }, 'Error: Could not create the Java Virtual Machine.'],
+      'ruby' => [{ ruby: 'ruby' }, 'runtime: failed to create new OS thread (have 14 already; errno=11)'] }.each do |lang, (compilers, said)|
+      c = compiler_for(lang, source: 'public class A {}', host: host(compilers: compilers, compile_process_limits: { lang => 7 }),
+                             isolate: failing({ 'exitcode' => 1, 'status' => 'RE' }, err: "#{said}\nExited with error status 1"))
+      e = assert_raises(CafeJudge::Compiler::HostFault, lang) { c.compile }
+      assert_equal :process_limit, e.fault
+      assert_match(/under --processes=7 \(worker\.yml `compile_process_limits:`/, e.message)
+      assert_includes e.message, said
+      assert_match(/a limit of the judge is set too low.*please tell the staff/, e.message_for_user)
+      assert_equal 1, @isolate.runs.count { |call| !call.prog.start_with?('/usr/bin/chmod') }, 'not tried again'
+    end
+  end
+
+  test 'php reports on stdout: the fault is read from both streams' do
+    r = compiler_for('php', host: host(compilers: { php: 'php' }),
+                            isolate: failing({ 'exitcode' => 255, 'status' => 'RE' }, out: 'PHP Fatal error: Out of memory (allocated 1)')).compile
+    assert_equal :memory, r.fault
+  end
+
   test 'go compiles with 30 s' do
     compiler_for('go', host: host(compilers: { go: 'go' })).compile
     call = @isolate.runs.first

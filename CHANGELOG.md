@@ -160,6 +160,31 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ### Changed
 
+- **A compile stopped by a limit says so, and the judge's own failures are
+  no longer the student's compile error** (rev 2422). Until now the
+  student saw a compile error whose whole message was the sandbox's
+  "Time limit exceeded", or the compiler's "Resource temporarily
+  unavailable".
+  - The compiler used up its CPU time (10 s, 30 s for Go) or its memory
+    (1024 MB): still a compile error; the message now starts with a
+    sentence that names the limit and says the program is too heavy to
+    compile.
+  - The compile ran out of wall-clock time: it is compiled once more. If
+    that fails too and the box counted little CPU time (languages whose
+    compile runs with cgroups: Python, Java, Go, PostgreSQL), the judge
+    was busy: the submission becomes a **grader error** that tells the
+    student to submit again. For the other languages the sandbox cannot
+    tell the two causes apart, so it stays a compile error whose message
+    names both.
+  - The compiler could not start a process or thread (the host's compile
+    process limit is too small): a **grader error** that tells the student
+    to tell the staff; the job's result names the number and
+    `compile_process_limits:`.
+
+  A compile error or grader error of these kinds counts as a submission as
+  before. Staff: such grader errors are jobs in error, where a busy host or
+  a wrong limit now shows.
+
 - **`log/judge.log` now rotates by itself** (rev 2419). It grew without
   bound (123 GB in 16 months on one judge host). At 1 GB the file becomes
   `judge.log.0`, older files move up one number, and the file beyond the
