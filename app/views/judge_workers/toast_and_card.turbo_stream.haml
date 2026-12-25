@@ -1,0 +1,2 @@
+= render template: 'application/turbo_toast'
+= turbo_stream.replace 'judge-workers', partial: 'graders/judge_workers', locals: { card: @judge_card }

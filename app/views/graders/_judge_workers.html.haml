@@ -1,5 +1,10 @@
--# Judge workers of the pool (judge pool phase 1): registration, token
--# rotation, revoke, pause. No worker program exists yet.
+-# Judge workers of the pool (judge pool phase 1): registration, token rotation,
+-# revoke, pause, limits, and what each worker reports. `card` is a
+-# JudgePool::Health::Card. This card is NOT inside a turbo frame (the page
+-# refreshes itself with a meta refresh) and the controllers replace it as a
+-# whole after an action. Everything a worker sent is untrusted text: it is only
+-# ever printed with `=` (escaped) or inside `content_tag(:pre, ...)`.
+- now = Time.current
 .card.shadow-sm.mb-4#judge-workers
   .card-body
     .d-flex.align-items-start.mb-3
@@ -9,47 +14,132 @@
       .flex-grow-1
         %h5.fw-bold.text-dark.mb-0 Judge Workers
         .text-secondary.small
-          = pluralize(@judge_workers.size, 'worker')
+          = pluralize(card.workers.size, 'worker')
           registered
 
     #judge-worker-token
     = form_with url: judge_workers_path, method: :post, class: 'd-flex gap-2 mb-3', data: {turbo: true} do |f|
-      = f.text_field :name, class: 'form-control form-control-sm', placeholder: 'Worker name', required: true
-      = f.submit 'Add worker', class: 'btn btn-sm btn-primary'
+      = f.text_field :name, class: 'form-control form-control-sm', placeholder: 'Worker name', required: true, id: 'judge-worker-new-name'
+      = f.submit 'New worker', class: 'btn btn-sm btn-primary', id: 'judge-worker-new-submit'
 
-    - if @judge_workers.any?
+    - if card.workers.any?
       .table-responsive
         %table.table.table-hover.align-middle.mb-0
           %thead
             %tr.text-secondary.small
-              %th Name
-              %th Created by
-              %th Status
+              %th Worker
+              %th Agent
+              %th Runners
+              %th Heartbeat
               %th.text-end
           %tbody
-            - @judge_workers.each do |w|
+            - card.workers.each do |w|
+              - live = !w.revoked? && w.live?(now)
+              - jobs = card.jobs[w.id] || []
               %tr{id: dom_id(w)}
-                %td= w.name
-                %td.small.text-secondary= w.created_by&.login
                 %td
+                  %span.fw-semibold= w.name
                   - if w.revoked?
                     %span.badge.text-bg-danger revoked
                   - elsif w.paused_any?
                     %span.badge.text-bg-warning paused
                   - else
                     %span.badge.text-bg-success active
+                  .small.text-secondary= w.created_by&.login
+                  - if w.paused
+                    - who, = card.paused_by[w.id]
+                    .small.text-warning-emphasis.judge-paused-manual
+                      = "Paused by #{who || 'an admin'}#{": #{w.pause_reason}" if w.pause_reason.present?}"
+                  - if w.auto_paused_at.present?
+                    .small.text-warning-emphasis.judge-paused-auto
+                      = "Paused itself#{": #{w.auto_pause_reason}" if w.auto_pause_reason.present?}"
+                  - failure = w.last_failure
+                  - if failure.is_a?(Hash) && failure['class'].present?
+                    %details.small.mt-1
+                      %summary.text-danger
+                        = "Last failure: #{failure['class']}"
+                        = JudgePool::Health.ago((Time.zone.parse(failure['at'].to_s) rescue nil), now)
+                      .mt-1
+                        - if failure['phase'].present?
+                          .text-secondary= "phase: #{failure['phase']}"
+                        - if failure['job_id'].to_i > 0
+                          = link_to "job ##{failure['job_id'].to_i}", job_grader_process_path_for(failure['job_id']), data: {turbo: 'false'}
+                        - if failure['message'].present?
+                          = content_tag(:pre, failure['message'].to_s, class: 'small mb-1')
+                        - if failure['exception'].present?
+                          = content_tag(:pre, failure['exception'].to_s, class: 'small mb-1')
+                        - if failure['agent_log_tail'].present?
+                          = content_tag(:pre, failure['agent_log_tail'].to_s, class: 'small mb-1')
+                %td
+                  .small
+                    = "agent #{w.agent_version.presence || '?'}"
+                    %span.text-secondary= "protocol #{w.protocol_version || '?'}"
+                  - Array(w.capabilities).each do |cap|
+                    %span.badge.text-bg-light.border.me-1= cap.to_s
+                %td
+                  .small= "#{w.runners_busy || 0} / #{w.runners_total || 0} busy"
+                  - if w.disk_free_mb
+                    .small{class: ('text-danger fw-semibold' if GraderProcess.low_disk?(w.disk_free_mb))}
+                      = "#{number_with_precision(w.disk_free_mb / 1024.0, precision: 1)} GB free"
+                %td
+                  .small{class: (live ? nil : 'text-secondary')}
+                    = w.last_heartbeat ? JudgePool::Health.ago(w.last_heartbeat, now) : 'never'
+                  - if jobs.any?
+                    .small
+                      in process:
+                      - jobs.each do |jid|
+                        = link_to "##{jid}", job_grader_process_path_for(jid), data: {turbo: 'false'}, class: 'me-1'
                 %td
                   - unless w.revoked?
-                    .d-flex.gap-1.justify-content-end
-                      - if w.paused
-                        = button_to resume_judge_worker_path(w), class: 'btn btn-outline-primary border-0 py-1 px-2', form: {class: 'd-inline', data: {turbo: true}} do
-                          %span.mi play_arrow
-                      - else
-                        = button_to pause_judge_worker_path(w), class: 'btn btn-outline-secondary border-0 py-1 px-2', form: {class: 'd-inline', data: {turbo: true}} do
-                          %span.mi pause
-                      .dropdown
-                        %button.btn.btn-outline-secondary.border-0.py-1.px-2{type: 'button', data: {bs_toggle: 'dropdown'}}
-                          %span.mi more_horiz
-                        %ul.dropdown-menu.dropdown-menu-end
-                          %li= button_to 'Rotate token', rotate_judge_worker_path(w), class: 'dropdown-item', form: {class: 'd-inline', data: {turbo: true}}
-                          %li= button_to 'Revoke', revoke_judge_worker_path(w), class: 'dropdown-item text-danger', form: {class: 'd-inline', data: {turbo: true, 'turbo-confirm': "Revoke #{w.name}? Its token stops working at once."}}
+                    .dropdown.d-flex.justify-content-end
+                      %button.btn.btn-outline-secondary.border-0.py-1.px-2{type: 'button', title: 'Actions for this worker', data: {bs_toggle: 'dropdown', bs_popper_config: '{"strategy":"fixed"}'}}
+                        %span.mi more_horiz
+                      %ul.dropdown-menu.dropdown-menu-end
+                        - if w.paused
+                          %li= button_to 'Resume', resume_judge_worker_path(w), class: 'dropdown-item', form: {class: 'd-inline', data: {turbo: true}}
+                        - else
+                          %li
+                            %button.dropdown-item{type: 'button', data: {bs_toggle: 'modal', bs_target: "#judge-pause-modal-#{w.id}"}} Pause...
+                        %li
+                          %button.dropdown-item{type: 'button', data: {bs_toggle: 'modal', bs_target: "#judge-limits-modal-#{w.id}"}} Edit limits...
+                        %li= button_to 'Rotate token', rotate_judge_worker_path(w), class: 'dropdown-item', form: {class: 'd-inline', data: {turbo: true, 'turbo-confirm': "Rotate the token of #{w.name}? The old token works for 10 more minutes."}}
+                        %li= button_to 'Revoke', revoke_judge_worker_path(w), class: 'dropdown-item text-danger', form: {class: 'd-inline', data: {turbo: true, 'turbo-confirm': "Revoke #{w.name}? Its token stops working at once."}}
+
+      -# One pause form and one limits form per worker, in modals outside the table.
+      -# Each form submits as a turbo form and its `modal-form` controller closes the
+      -# modal at once, because the response replaces this whole card.
+      - card.workers.reject(&:revoked?).each do |w|
+        .modal.fade{id: "judge-pause-modal-#{w.id}", tabindex: -1, aria: {hidden: true}}
+          .modal-dialog.modal-dialog-centered
+            .modal-content
+              = form_with url: pause_judge_worker_path(w), method: :post, data: {turbo: true, controller: 'modal-form', action: 'submit->modal-form#close'} do |f|
+                .modal-header
+                  %h5.modal-title= "Pause #{w.name}"
+                  %button.btn-close{type: 'button', data: {bs_dismiss: 'modal'}, aria: {label: 'Close'}}
+                .modal-body
+                  %p.small.text-secondary It takes no new job until resumed; jobs it already holds finish.
+                  = label_tag "judge-pause-reason-#{w.id}", 'Reason', class: 'form-label'
+                  = text_field_tag :reason, nil, id: "judge-pause-reason-#{w.id}", class: 'form-control', maxlength: 255, autocomplete: 'off', placeholder: 'e.g. disk replacement'
+                .modal-footer
+                  %button.btn.btn-secondary{type: 'button', data: {bs_dismiss: 'modal'}} Cancel
+                  = submit_tag 'Pause', id: "judge-pause-submit-#{w.id}", class: 'btn btn-warning'
+        .modal.fade{id: "judge-limits-modal-#{w.id}", tabindex: -1, aria: {hidden: true}}
+          .modal-dialog.modal-dialog-centered
+            .modal-content
+              = form_with url: judge_worker_path(w), method: :patch, data: {turbo: true, controller: 'modal-form', action: 'submit->modal-form#close'} do |f|
+                .modal-header
+                  %h5.modal-title= "Limits of #{w.name}"
+                  %button.btn-close{type: 'button', data: {bs_dismiss: 'modal'}, aria: {label: 'Close'}}
+                .modal-body
+                  .mb-3
+                    = label_tag "judge-max-concurrency-#{w.id}", 'Max concurrency (blank: the worker decides)', class: 'form-label'
+                    = number_field_tag 'judge_worker[max_concurrency]', w.max_concurrency, id: "judge-max-concurrency-#{w.id}", class: 'form-control', min: 1
+                  .mb-3
+                    = label_tag "judge-max-runners-#{w.id}", 'Max runners per job (blank: the worker decides)', class: 'form-label'
+                    = number_field_tag 'judge_worker[max_runners_per_job]', w.max_runners_per_job, id: "judge-max-runners-#{w.id}", class: 'form-control', min: 1
+                  .mb-3
+                    = label_tag "judge-allowed-kinds-#{w.id}", "Allowed kinds (comma separated; blank: all; known: #{JudgeWorker::KINDS.join(', ')})", class: 'form-label'
+                    = text_field_tag 'judge_worker[allowed_kinds]', w.allowed_kinds, id: "judge-allowed-kinds-#{w.id}", class: 'form-control', autocomplete: 'off'
+                .modal-footer
+                  %button.btn.btn-secondary{type: 'button', data: {bs_dismiss: 'modal'}} Cancel
+                  = submit_tag 'Save', id: "judge-limits-submit-#{w.id}", class: 'btn btn-primary'

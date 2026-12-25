@@ -6,10 +6,15 @@ class GradersController < ApplicationController
 
   def index
     @graders = GraderProcess.all
-    @judge_workers = JudgeWorker.order(:name).includes(:created_by)
+    # The judge pool cards need the pool's tables and columns: a database that is
+    # not migrated (code upgraded first, or a legacy-only host) gets the page as
+    # it was before the pool, with no query naming a new table or column.
+    @judge_pool = JudgePool::Health.available?
+    load_judge_pool if @judge_pool
     @wait_count = Job.where(status: :wait).group(:job_type).count
     @error_count = Job.where(status: :error).count
-    @error_jobs = Job.where(status: :error).order(updated_at: :desc).limit(50) if @error_count > 0
+    # a job row without its envelope (a large JSON column the list never shows)
+    @error_jobs = Job.select(Job.column_names - %w[envelope]).where(status: :error).order(updated_at: :desc).limit(50) if @error_count > 0
 
     # "External signals" — surfaced here so admins have a single
     # landing page for "anything broken right now?" The deep-links
@@ -58,6 +63,52 @@ class GradersController < ApplicationController
 
     @wait_compile_job_count = Job.where(job_type: :compile, status: :wait).count
     @wait_eval_job_count = Job.where(job_type: :evaluate, status: :wait).count
+  end
+
+  # The timeline of one job (legacy jobs too). Admin only (the controller's
+  # before_action). The envelope column is never loaded here: `has_envelope`
+  # is computed in SQL.
+  def job
+    @pool = JudgePool::Health.available?
+    scope = Job.select(Job.column_names - %w[envelope])
+    scope = scope.select('(jobs.envelope IS NOT NULL) AS has_envelope') if @pool # no new column on an unmigrated database
+    @job = scope.find(params[:id])
+    return unless @pool
+    @events = JudgeJobEvent.where(job_id: @job.id).order(:id).limit(JOB_EVENT_LIMIT + 1).to_a
+    @events_truncated = @events.size > JOB_EVENT_LIMIT
+    @events = @events.first(JOB_EVENT_LIMIT)
+    @event_workers = JudgeWorker.where(id: @events.filter_map(&:judge_worker_id).uniq + [@job.judge_worker_id].compact).pluck(:id, :name).to_h
+    @dataset = Dataset.find_by(id: @job.dataset_id) if @job.dataset_id
+    @current_generation = @job.arg ? Job.chain_current?(@job.arg, @job.chain_id) : true
+  end
+
+  # The stored envelope as a download. It holds file hashes and the
+  # submission's source reference but no lease (the stored copy has none).
+  def envelope
+    envelope = Job.where(id: params[:id]).pick(:envelope) if JudgePool::Health.available?
+    return head(:not_found) if envelope.nil?
+    send_data JSON.pretty_generate(envelope), type: 'application/json', disposition: 'attachment',
+                                              filename: "job-#{params[:id].to_i}-envelope.json"
+  end
+
+  # Only the jobs JudgeRouting.unclaimable lists right now are converted; any
+  # other id in the request is ignored.
+  def send_to_legacy
+    asked = Array(params[:job_ids]).map(&:to_i)
+    allowed = JudgeRouting.unclaimable.flat_map { |g| g[:job_ids] } & asked
+    count = allowed.empty? ? 0 : JudgeRouting.send_to_legacy!(allowed)
+    @toast = { title: 'Judge pool', body: "#{count} #{'job'.pluralize(count)} sent to the legacy path." }
+    respond_toast
+  end
+
+  def release_dataset
+    dataset = Dataset.find(params[:dataset_id])
+    if JudgePool::Quarantine.release!(dataset)
+      @toast = { title: 'Judge pool', body: "Dataset #{dataset.name.presence || dataset.id} released." }
+    else
+      @toast = { title: 'Judge pool', type: :warning, body: 'That dataset is not held out of the pool.' }
+    end
+    respond_toast
   end
 
   def stuck_viva_turns
@@ -203,7 +254,24 @@ class GradersController < ApplicationController
     @jobs = raw_jobs.map { |job| Llm::RequestJobPresenter.new(job) }
   end
 
+  JOB_EVENT_LIMIT = 1_000
+
   private
+
+    # The cards and the health line: a bounded number of queries, whatever the
+    # number of workers (see JudgePool::Health).
+    def load_judge_pool
+      @judge_card = JudgePool::Health.card
+      @judge_health = JudgePool::Health.lines(workers: @judge_card.workers)
+      @quarantined = JudgePool::Quarantine.list
+    end
+
+    def respond_toast
+      respond_to do |format|
+        format.turbo_stream { render 'turbo_toast' }
+        format.html { redirect_to grader_processes_path, flash: { notice: @toast[:body] } }
+      end
+    end
 
     def set_problem
       @grader = GraderProcess.find(params[:id])

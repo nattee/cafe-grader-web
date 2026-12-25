@@ -16,6 +16,7 @@ class JudgeWorkersController < ApplicationController
       AuditLog.record!(auditable: worker, action: 'create_worker', object_changes: { 'name' => [nil, worker.name] })
     end
     @worker = worker
+    @judge_card = JudgePool::Health.card
     render 'token'
   rescue ActiveRecord::RecordNotUnique
     @toast = { title: 'Judge worker', type: :warning, body: 'Name has already been taken' }
@@ -37,6 +38,7 @@ class JudgeWorkersController < ApplicationController
       AuditLog.paused { @token = @worker.rotate_token! }
       AuditLog.record!(auditable: @worker, action: 'rotate_token')
     end
+    @judge_card = JudgePool::Health.card
     render 'token'
   end
 
@@ -73,9 +75,13 @@ class JudgeWorkersController < ApplicationController
     respond_toast
   end
 
+  # The toast, and the workers card drawn again so it shows the new state.
   def respond_toast
     respond_to do |format|
-      format.turbo_stream { render 'turbo_toast' }
+      format.turbo_stream do
+        @judge_card = JudgePool::Health.card
+        render 'toast_and_card'
+      end
       format.html { redirect_to grader_processes_path, flash: { notice: @toast[:body] } }
     end
   end

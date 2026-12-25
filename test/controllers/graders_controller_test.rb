@@ -1,6 +1,8 @@
 require "test_helper"
+require "support/judge_pool_helpers"
 
 class GradersControllerTest < ActionDispatch::IntegrationTest
+  include JudgePoolHelpers
   # --- Authorization ---
 
   test "unauthenticated user is redirected" do
@@ -349,5 +351,259 @@ class GradersControllerTest < ActionDispatch::IntegrationTest
     get grader_processes_path
     assert_response :success
     assert_select '#disk-tile.bg-success-subtle', text: /GB.*Lowest free disk/m
+  end
+
+  # ---- judge pool (phase 1): health line, judge workers, quarantine, timeline ----
+
+  XSS_TAG = '<script>alert(1)</script>'.freeze
+  XSS_IMG = '<img src=x onerror=1>'.freeze
+
+  def jp_worker(name, **cols)
+    w, = JudgeWorker.issue!(name: name, created_by: users(:admin))
+    w.update_columns(cols) if cols.any?
+    w
+  end
+
+  def jp_job(status: :wait, requires: [], created: 10.minutes.ago, sub: submissions(:add1_by_admin), **cols)
+    Job.create!({ job_type: :grade, status: status, arg: sub.id, dataset_id: sub.problem.live_dataset.id, requires: requires,
+                  attempts: 0, spent_attempts: 0, envelope: { 'job' => { 'requires' => requires } }, created_at: created }.merge(cols))
+  end
+
+  test 'index with no worker: the workers card and New worker, no ok line, no quarantine card' do
+    sign_in_as('admin', 'admin')
+    get grader_processes_path
+    assert_response :success
+    assert_select '#judge-workers input[type=submit][value="New worker"]'
+    assert_select '#judge-health', 0
+    assert_select '#judge-quarantine', 0
+    assert_select '#grade-tile', /Grade/
+  end
+
+  test 'index with a live worker shows the ok line, capabilities, heartbeat age, runners' do
+    jp_worker('alpha', last_heartbeat: 12.seconds.ago, capabilities: %w[lang:cpp net], agent_version: '0.1', protocol_version: 1,
+                       runners_busy: 1, runners_total: 4, disk_free_mb: 1000)
+    JudgeTaskRun.upsert({ name: 'judge_lease_sweep', last_run_at: 10.seconds.ago })
+    sign_in_as('admin', 'admin')
+    get grader_processes_path
+    assert_select '#judge-health.alert-success', /nothing needs attention/
+    assert_select '#judge-workers .badge', text: 'lang:cpp'
+    assert_select '#judge-workers', /1 \/ 4 busy/
+    assert_select '#judge-workers', /1[0-9] s ago/
+    assert_select '#judge-workers .text-danger', /1\.0 GB free/ # 1000 MB is under the low-disk line
+  end
+
+  test 'a worker paused by hand and by itself shows both sentences' do
+    w = jp_worker('alpha', last_heartbeat: 5.seconds.ago, auto_paused_at: 1.minute.ago, auto_pause_reason: 'disk full')
+    sign_in_as('admin', 'admin')
+    post pause_judge_worker_path(w), params: { reason: 'maintenance' }, as: :turbo_stream
+    get grader_processes_path
+    assert_select '.judge-paused-manual', 'Paused by admin: maintenance'
+    assert_select '.judge-paused-auto', 'Paused itself: disk full'
+  end
+
+  test 'a quarantined dataset is listed with its reason, waiting jobs and Release' do
+    ds = datasets(:ds_add)
+    ds.update_columns(judge_quarantined_at: 1.hour.ago, judge_quarantine_reason: 'initializer_failed: boom')
+    2.times { jp_job }
+    sign_in_as('admin', 'admin')
+    get grader_processes_path
+    assert_select "#judge-quarantine-#{ds.id}", /initializer_failed: boom/
+    assert_select "#judge-quarantine-#{ds.id} td.text-end", '2'
+    assert_select "#judge-quarantine form[action='#{release_dataset_grader_processes_path(dataset_id: ds.id)}'] [type=submit]", /Release/
+    assert_select '.judge-health-quarantine', /1 dataset is held out/
+  end
+
+  test 'an unclaimable group shows Send to legacy with its job ids' do
+    jp_worker('alpha', last_heartbeat: 5.seconds.ago, capabilities: %w[lang:cpp])
+    a = jp_job(requires: %w[lang:java])
+    sign_in_as('admin', 'admin')
+    get grader_processes_path
+    assert_select '.judge-health-unclaimable', /1 job needs lang:java/
+    assert_select ".judge-health-unclaimable form[action='#{send_to_legacy_grader_processes_path}'] input[name='job_ids[]'][value='#{a.id}']"
+  end
+
+  test 'worker supplied text is escaped on the index and on the timeline' do
+    jp_worker('alpha', last_heartbeat: 5.seconds.ago, agent_version: XSS_TAG, capabilities: [XSS_TAG], pause_reason: XSS_TAG,
+                       paused: true, auto_paused_at: 1.minute.ago, auto_pause_reason: XSS_TAG,
+                       last_failure: { 'class' => 'x', 'phase' => XSS_TAG, 'message' => XSS_IMG, 'exception' => XSS_TAG,
+                                       'agent_log_tail' => XSS_TAG, 'job_id' => 1, 'at' => Time.current.iso8601 })
+    datasets(:ds_add).update_columns(judge_quarantined_at: 1.hour.ago, judge_quarantine_reason: XSS_TAG)
+    job = jp_job
+    JudgeJobEvent.append!(job, type: 'failed', payload: { 'class' => XSS_TAG, 'phase' => XSS_TAG, 'message' => XSS_IMG, 'exception' => XSS_IMG,
+                                                          'agent_log_tail' => XSS_TAG, 'isolate_meta' => { 'status' => XSS_TAG, 'message' => XSS_TAG } })
+    JudgeJobEvent.append!(job, type: 'testcase', payload: { 'testcase_id' => 1, 'result' => XSS_TAG, 'result_text' => XSS_TAG, 'isolate_message' => XSS_TAG })
+    JudgeJobEvent.append!(job, type: 'note', payload: { 'text' => XSS_TAG })
+    JudgeJobEvent.append!(job, type: 'compiled', payload: { 'compiler_message' => XSS_TAG })
+    sign_in_as('admin', 'admin')
+    [grader_processes_path, job_grader_processes_path(id: job.id)].each do |path|
+      get path
+      assert_response :success
+      assert_no_match(/<script>alert/, response.body)
+      assert_no_match(/<img src=x/, response.body)
+      assert_select 'script', text: 'alert(1)', count: 0
+      assert_select 'img[src=x]', 0
+    end
+    assert_includes response.body, '&lt;script&gt;alert(1)&lt;/script&gt;'
+    assert_includes response.body, '&lt;img src=x onerror=1&gt;'
+    get grader_processes_path
+    assert_includes response.body, '&lt;script&gt;alert(1)&lt;/script&gt;'
+  end
+
+  test 'the judge cards are not inside a turbo frame and every link to a job leaves with turbo off' do
+    w = jp_worker('alpha', last_heartbeat: 5.seconds.ago)
+    job = jp_job(status: :process, judge_worker_id: w.id)
+    datasets(:ds_add).update_columns(judge_quarantined_at: 1.hour.ago, judge_quarantine_reason: 'r')
+    sign_in_as('admin', 'admin')
+    get grader_processes_path
+    assert_select 'turbo-frame #judge-workers', 0
+    assert_select 'turbo-frame #judge-quarantine', 0
+    assert_select '#judge-workers a[href]:not([data-turbo=false]), #judge-quarantine a[href]:not([data-turbo=false])', 0
+    assert_select "#judge-workers a[href='#{job_grader_processes_path(id: job.id)}']"
+  end
+
+  test 'the workers card asks one grouped query for the jobs of all workers' do
+    5.times { |i| w = jp_worker("w#{i}", last_heartbeat: 5.seconds.ago); jp_job(status: :process, judge_worker_id: w.id) }
+    sign_in_as('admin', 'admin')
+    sqls = []
+    cb = ->(*, payload) { sqls << payload[:sql] }
+    ActiveSupport::Notifications.subscribed(cb, 'sql.active_record') { get grader_processes_path }
+    assert_equal 1, sqls.count { |q| q.include?('`jobs`.`judge_worker_id` IN') }
+    assert_empty sqls.grep(/`jobs`\.`envelope`|jobs\.envelope|SELECT `jobs`\.\*.*envelope/)
+  end
+
+  test 'on a database that is not migrated the index is the page it was before the pool' do
+    jp_worker('alpha', last_heartbeat: 5.seconds.ago)
+    sign_in_as('admin', 'admin')
+    Job.stub(:pool_schema?, false) do
+      get grader_processes_path
+    end
+    assert_response :success
+    assert_select '#judge-health, #judge-workers, #judge-quarantine, #grade-tile', 0
+    assert_select '.col-3', 0
+    assert_select '.col-4', 3
+  end
+
+  test 'the job page on a database that is not migrated shows the job and the missing timeline' do
+    job = Job.create!(job_type: :compile, arg: submissions(:add1_by_admin).id, status: :wait)
+    sign_in_as('admin', 'admin')
+    Job.stub(:pool_schema?, false) do
+      get job_grader_processes_path(id: job.id)
+    end
+    assert_response :success
+    assert_select '#job-summary', /compile/
+    assert_match(/This database has no job timeline yet \(run the migrations\)/, response.body)
+  end
+
+  test 'the job page lists events in order, with attempts in plain words, and the failure report' do
+    w = jp_worker('alpha')
+    job = jp_job(attempts: 2, spent_attempts: 1, judge_worker_id: w.id)
+    JudgeJobEvent.append!(job, type: 'claimed', worker: w, payload: {}, at: 3.minutes.ago)
+    JudgeJobEvent.append!(job, type: 'testcase', worker: w, seq: 1, at: 2.minutes.ago,
+                               payload: { 'testcase_id' => 7, 'result' => 'correct', 'time_ms' => 12, 'wall_ms' => 30, 'memory_kb' => 2048 })
+    JudgeJobEvent.append!(job, type: 'failed', worker: w, at: 1.minute.ago,
+                               payload: { 'class' => 'isolate_failed', 'phase' => 'run', 'message' => 'it broke', 'exception' => 'Boom', 'agent_log_tail' => 'tail line' })
+    sign_in_as('admin', 'admin')
+    get job_grader_processes_path(id: job.id)
+    assert_response :success
+    assert_select '#job-summary', /Claimed 2 times; 1 of 3 tries used/
+    assert_select '#job-summary', /current/
+    assert_select '#job-timeline tbody tr', 3
+    types = css_select('#job-timeline tbody tr td:nth-child(4)').map { |n| n.text.strip }
+    assert_equal %w[claimed testcase failed], types
+    assert_select '#job-timeline tbody tr:nth-child(2)', /testcase 7: correct.*cpu 12 ms.*wall 30 ms.*2048 KB/m
+    assert_select '#job-timeline pre', text: 'it broke'
+    assert_select '#job-timeline pre', text: 'tail line'
+    assert_select 'a[href=?]', job_envelope_grader_processes_path(id: job.id), /Envelope/
+  end
+
+  test 'the job page works for a legacy job' do
+    job = Job.create!(job_type: :compile, arg: submissions(:add1_by_admin).id, status: :success)
+    JudgeJobEvent.append!(job, type: 'claimed', payload: { grader_process_id: 1 })
+    JudgeJobEvent.append!(job, type: 'completed', payload: { status: 'success', result: 'ok' })
+    sign_in_as('admin', 'admin')
+    get job_grader_processes_path(id: job.id)
+    assert_response :success
+    assert_select '#job-timeline tbody tr', 2
+    assert_select 'a', text: /Envelope/, count: 0
+  end
+
+  test 'a superseded generation says so' do
+    old = jp_job
+    jp_job # a newer grade job for the same submission
+    sign_in_as('admin', 'admin')
+    get job_grader_processes_path(id: old.id)
+    assert_select '#job-summary', /superseded/
+  end
+
+  test 'envelope is a JSON attachment without a lease; a job without one is 404' do
+    sub, ds = poolable_submission
+    env = JudgePool::EnvelopeStore.build(sub, ds, priority: 0)
+    job = jp_job(envelope: env)
+    sign_in_as('admin', 'admin')
+    get job_envelope_grader_processes_path(id: job.id)
+    assert_response :success
+    assert_match(/attachment/, response.headers['Content-Disposition'])
+    assert_match(/job-#{job.id}-envelope\.json/, response.headers['Content-Disposition'])
+    body = JSON.parse(response.body)
+    assert_nil body['job']['lease']
+    assert_no_match(/"lease"/, response.body)
+    assert_match(/\n  /, response.body) # pretty
+    legacy = Job.create!(job_type: :compile, arg: sub.id, status: :wait)
+    get job_envelope_grader_processes_path(id: legacy.id)
+    assert_response :not_found
+  end
+
+  test 'send_to_legacy converts only what is unclaimable now' do
+    jp_worker('alpha', last_heartbeat: 5.seconds.ago, capabilities: %w[lang:cpp])
+    stuck = jp_job(requires: %w[lang:java], sub: poolable_submission(other: true).first)
+    fine = jp_job(requires: %w[lang:cpp], sub: poolable_submission(other: true).first)
+    young = jp_job(requires: %w[lang:java], created: 1.minute.ago, sub: poolable_submission(other: true).first)
+    sign_in_as('admin', 'admin')
+    post send_to_legacy_grader_processes_path, params: { job_ids: [stuck.id, fine.id, young.id] }, as: :turbo_stream
+    assert_response :success
+    assert_match(/1 job sent to the legacy path/, response.body)
+    assert_equal 'error', stuck.reload.status
+    assert_equal JudgeRouting::CONVERTED_RESULT, stuck.result
+    assert_equal 'wait', fine.reload.status
+    assert_equal 'wait', young.reload.status
+    assert_equal 1, AuditLog.where(action: 'send_to_legacy').count
+  end
+
+  test 'release_dataset releases and says so; a dataset not held gets a warning' do
+    ds = datasets(:ds_add)
+    ds.update_columns(judge_quarantined_at: 1.hour.ago, judge_quarantine_reason: 'r')
+    sign_in_as('admin', 'admin')
+    post release_dataset_grader_processes_path(dataset_id: ds.id), as: :turbo_stream
+    assert_response :success
+    assert_match(/released/, response.body)
+    assert_nil ds.reload.judge_quarantined_at
+    post release_dataset_grader_processes_path(dataset_id: ds.id), as: :turbo_stream
+    assert_match(/warning/, response.body)
+  end
+
+  { 'a normal user' => %w[john hello], 'a group editor' => %w[mary mary] }.each do |who, (login, pw)|
+    test "#{who} is refused the new judge pool actions" do
+      job = jp_job
+      ds = datasets(:ds_add)
+      ds.update_columns(judge_quarantined_at: 1.hour.ago, judge_quarantine_reason: 'r')
+      sign_in_as(login, pw)
+      get job_grader_processes_path(id: job.id)
+      assert_redirected_to list_main_path
+      get job_envelope_grader_processes_path(id: job.id)
+      assert_redirected_to list_main_path
+      post send_to_legacy_grader_processes_path, params: { job_ids: [job.id] }, as: :turbo_stream
+      assert_redirected_to list_main_path
+      post release_dataset_grader_processes_path(dataset_id: ds.id), as: :turbo_stream
+      assert_redirected_to list_main_path
+      assert_not_nil ds.reload.judge_quarantined_at
+      assert_equal 'wait', job.reload.status
+    end
+  end
+
+  test 'an anonymous visitor is sent to the login page by the new actions' do
+    get job_grader_processes_path(id: 1)
+    assert_redirected_to_login
+    post send_to_legacy_grader_processes_path
+    assert_redirected_to_login
   end
 end

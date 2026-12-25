@@ -12,6 +12,18 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ### Added
 
+- **Judge pool on the Graders page** (judge pool phase 1, rev 2449). A health line
+  at the top (the lease sweep and the legacy reclaim last run, waiting jobs with no
+  worker connected, jobs that need a capability no worker has with a *Send to legacy*
+  button, a worker that lost its network gate, datasets held out of the pool); a Judge
+  Workers card per worker with its versions, capabilities, runners, free disk,
+  heartbeat, current jobs and last failure, and a menu to pause (with a reason),
+  resume, edit limits, rotate the token or revoke, which now updates the card without
+  a reload; the quarantined datasets with their reason, waiting jobs and *Release*;
+  a fourth "Grade" tile in Queue Status; and a timeline page for any job (legacy jobs
+  too) with a download of the stored job envelope. On a database that has not been
+  migrated the page is unchanged.
+
 - **One-minute lease sweep for judge worker jobs** (judge pool phase 1, rev 2445). The
   new recurring task `judge_lease_sweep` takes back `grade` jobs whose lease expired or
   whose ceiling passed (returned to the queue, or a grading error on the third try), and

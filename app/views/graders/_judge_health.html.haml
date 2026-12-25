@@ -1,0 +1,19 @@
+-# The judge pool's health line: red lines, or one "nothing needs attention"
+-# line (shown only when a worker exists). `lines` are JudgePool::Health::Line.
+- lines = @judge_health
+- red = lines.select { |l| l.level == :red }
+- if red.any?
+  .mb-4#judge-health
+    - red.each do |l|
+      .alert.alert-danger.d-flex.align-items-center.justify-content-between.gap-3.py-2.mb-2{class: "judge-health-#{l.key}"}
+        %div
+          %span.mi.me-1 error
+          = l.text
+        - if l.key == :unclaimable
+          = button_to 'Send to legacy', send_to_legacy_grader_processes_path, class: 'btn btn-sm btn-outline-danger text-nowrap',
+            params: {job_ids: l.detail[:job_ids]},
+            form: {class: 'd-inline', data: {turbo: true, 'turbo-confirm': "Grade #{l.detail[:count]} #{'job'.pluralize(l.detail[:count])} on the legacy path instead?"}}
+- elsif @judge_card.workers.any?
+  .alert.alert-success.py-2.mb-4#judge-health
+    %span.mi.me-1 check_circle
+    = lines.first.text

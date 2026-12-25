@@ -142,4 +142,51 @@ class JudgeWorkersControllerTest < ActionDispatch::IntegrationTest
     assert_not_includes response.body, w.token_digest
     assert_not_includes response.body, token
   end
+
+  test 'pause stores the reason and writes an audited update row; resume leaves auto_paused_at alone' do
+    sign_in_as('admin', 'admin')
+    w, = JudgeWorker.issue!(name: 'alpha', created_by: users(:admin))
+    w.update_columns(auto_paused_at: 5.minutes.ago, auto_pause_reason: 'disk')
+    assert_difference -> { AuditLog.where(auditable: w, action: 'update').count } => 1 do
+      post pause_judge_worker_path(w), params: { reason: ' maintenance ' }, **ts
+    end
+    assert_equal 'maintenance', w.reload.pause_reason
+    row = AuditLog.where(auditable: w, action: 'update').last
+    assert_equal admin_id, row.user_id
+    assert_equal [false, true], row.object_changes['paused']
+    post resume_judge_worker_path(w), **ts
+    w.reload
+    refute w.paused
+    assert_not_nil w.auto_paused_at
+    assert_equal 'disk', w.auto_pause_reason
+  end
+
+  test 'every action answers with the workers card drawn again, showing the new state' do
+    sign_in_as('admin', 'admin')
+    w, = JudgeWorker.issue!(name: 'alpha', created_by: users(:admin))
+    post pause_judge_worker_path(w), params: { reason: 'why not' }, **ts
+    assert_select "turbo-stream[action=replace][target=judge-workers]"
+    assert_select '#judge-workers .judge-paused-manual', 'Paused by admin: why not'
+    post resume_judge_worker_path(w), **ts
+    assert_select '#judge-workers .judge-paused-manual', 0
+    post judge_workers_path, params: { name: 'beta' }, **ts
+    assert_select "turbo-stream[action=replace][target=judge-workers]"
+    assert_select '#judge-workers', /beta/
+    assert_select 'code', /\Acjw_/
+    patch judge_worker_path(w), params: { judge_worker: { max_concurrency: 3 } }, **ts
+    assert_select "turbo-stream[action=replace][target=judge-workers]"
+    post revoke_judge_worker_path(w), **ts
+    assert_select '#judge-workers tr', /alpha.*revoked/m
+  end
+
+  test 'the per worker forms and fields have unique ids' do
+    sign_in_as('admin', 'admin')
+    2.times { |i| JudgeWorker.issue!(name: "w#{i}", created_by: users(:admin)) }
+    get grader_processes_path
+    ids = css_select('#judge-workers [id]').map { |n| n['id'] }
+    assert_equal ids.uniq.size, ids.size
+    assert_select '#judge-workers .modal', 4
+  end
+
+  def admin_id = users(:admin).id
 end
