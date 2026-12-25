@@ -5,6 +5,7 @@ require 'rails/test_help'
 require "minitest/mock"
 
 require_relative 'support/judge_pool_helpers'
+require_relative 'support/judge_agent_sim'
 #reporter for beautiful result
 require "minitest/reporters"
 Minitest::Reporters.use!

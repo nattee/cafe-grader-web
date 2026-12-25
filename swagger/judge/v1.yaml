@@ -6,6 +6,61 @@ info:
   description: API a remote judge worker uses to report itself and fetch files. Authenticated
     by a per-worker bearer token.
 paths:
+  "/judge/v1/claim":
+    post:
+      summary: A worker takes up to max waiting grade jobs
+      tags:
+      - Claim
+      security:
+      - bearer: []
+      parameters:
+      - "$ref": "#/components/parameters/JudgeProtocol"
+      - "$ref": "#/components/parameters/JudgeAgent"
+      responses:
+        '200':
+          description: values a worker sends are bounded, never an exception
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ClaimReply"
+        '401':
+          description: no, unknown or revoked token
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '426':
+          description: the protocol version is not supported
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/UnsupportedProtocol"
+        '429':
+          description: more than 20 claims in a second
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                max:
+                  type: integer
+                capabilities:
+                  type: array
+                  items:
+                    type: string
+                lanes:
+                  type: object
+                  description: accepted, not used by the server
+                  properties:
+                    compile_idle:
+                      type: integer
+                    run_idle:
+                      type: integer
   "/judge/v1/files/{sha256}":
     get:
       summary: A file by its SHA-256
@@ -171,6 +226,22 @@ components:
       required:
       - error
       - supported
+    ClaimReply:
+      type: object
+      additionalProperties: false
+      properties:
+        jobs:
+          type: array
+          items:
+            type: object
+            description: A job envelope (spec 6.3) with job.id, job.attempt, job.lease
+              and server filled in
+        retry_after_ms:
+          type: integer
+          description: 0 when jobs are returned, else the poll interval
+      required:
+      - jobs
+      - retry_after_ms
     Policy:
       type: object
       additionalProperties: false

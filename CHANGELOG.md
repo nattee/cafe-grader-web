@@ -12,6 +12,12 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ### Added
 
+- **Judge workers can claim `grade` jobs** (judge pool phase 1, rev 2438). The judge API
+  gains `POST /judge/v1/claim`: a worker takes up to 16 waiting `grade` jobs it is able
+  to run, each held under a 120-second lease that a heartbeat renews, with a per-stage
+  ceiling on how long the job may run. Nothing changes at dial 0, where no `grade` job
+  is ever created.
+
 - **Judge API, `/judge/v1`** (judge pool phase 1, rev 2436). The server now answers
   the HTTP API a remote judge worker will use: a heartbeat that returns the
   worker's policy, and a file download by SHA-256, each behind the worker's own

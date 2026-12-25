@@ -1,7 +1,10 @@
 require "swagger_helper"
+require Rails.root.join("test/support/judge_pool_helpers").to_s
 
 RSpec.describe "Judge API heartbeat", type: :request, openapi_spec: "judge/v1.yaml" do
-  fixtures :users, :roles, :grader_configurations, :sites
+  include JudgePoolHelpers
+  include ActiveSupport::Testing::TimeHelpers
+  fixtures(*Dir[Rails.root.join("test/fixtures/*.yml")].map { |f| File.basename(f, ".yml").to_sym })
 
   let(:worker_and_token) { judge_worker_with_token('hb1') }
   let(:worker) { worker_and_token[0] }
@@ -130,6 +133,58 @@ RSpec.describe "Judge API heartbeat", type: :request, openapi_spec: "judge/v1.ya
           run_test! { |response| expect(JSON.parse(response.body)["supported"]).to eq("min" => 1, "max" => 1) }
         end
       end
+    end
+  end
+
+  describe "the leases of the jobs a worker reports" do
+    let(:worker_and_token) { judge_worker_with_token('hb3') }
+    let(:worker) { worker_and_token[0] }
+    let(:token) { worker_and_token[1] }
+
+    def beat!(jobs)
+      post "/judge/v1/heartbeat", params: { jobs: jobs }.to_json, headers: judge_headers(token).merge('Content-Type' => 'application/json')
+      JSON.parse(response.body)
+    end
+
+    def leased_job(holder: worker, lease_token: 'tok-current')
+      sub, ds = poolable_submission
+      job = Job.add_grade_job(sub, ds, 0, envelope: JudgePool::EnvelopeStore.build(sub, ds, priority: 0))
+      sub.update_columns(current_job_id: job.id)
+      job.update_columns(status: Job.statuses[:process], judge_worker_id: holder.id, lease_token: lease_token,
+                         lease_expires_at: 10.seconds.from_now, deadline_at: 10.minutes.from_now)
+      job
+    end
+
+    it "renews a current pair and does not list it as lost" do
+      job = leased_job
+      reply = beat!([{ job_id: job.id, lease: 'tok-current' }])
+      expect(reply["lost"]).to eq([])
+      expect(job.reload.lease_expires_at).to be_within(2.seconds).of(Time.current + 120)
+    end
+
+    it "lists an old token, another worker's job and an unknown id as lost, and renews none of them" do
+      other, _ = judge_worker_with_token('hb4')
+      mine = leased_job
+      theirs = leased_job(holder: other)
+      stamp = [mine, theirs].map { |j| j.reload.lease_expires_at }
+      reply = beat!([{ job_id: mine.id, lease: 'tok-old' }, { job_id: theirs.id, lease: 'tok-current' }, { job_id: 999_999_999, lease: 'x' }])
+      expect(reply["lost"]).to match_array([mine.id, theirs.id, 999_999_999])
+      expect([mine, theirs].map { |j| j.reload.lease_expires_at }).to eq(stamp)
+    end
+
+    it "treats a pair after the ceiling, or of a superseded job, as lost" do
+      late = leased_job
+      late.update_columns(deadline_at: 1.second.ago)
+      old = leased_job
+      old.update_columns(status: Job.statuses[:error])
+      reply = beat!([{ job_id: late.id, lease: 'tok-current' }, { job_id: old.id, lease: 'tok-current' }])
+      expect(reply["lost"]).to match_array([late.id, old.id])
+    end
+
+    it "drops pairs it cannot read and does not fail" do
+      reply = beat!([1, "x", { job_id: "abc" }, { job_id: { a: 1 } }, { lease: 'x' }])
+      expect(response).to have_http_status(:ok)
+      expect(reply["lost"]).to eq([])
     end
   end
 

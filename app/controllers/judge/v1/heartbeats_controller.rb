@@ -1,8 +1,4 @@
 class Judge::V1::HeartbeatsController < Judge::V1::BaseController
-  INT_MAX = 2_147_483_647
-  MAX_CAPABILITIES = 64
-  MAX_TEXT = 64
-
   def create
     attrs = {
       last_heartbeat: Time.current,
@@ -26,21 +22,36 @@ class Judge::V1::HeartbeatsController < Judge::V1::BaseController
     # Values a worker reports about itself are untrusted text — a view that
     # shows them must escape them.
     @judge_worker.update_columns(attrs)
-    render json: @judge_worker.policy(lost: [])
+    render json: @judge_worker.policy(lost: renew_leases)
   end
 
   private
 
-  # A bad value is dropped, never an exception: a worker must be able to keep reporting.
-  def int_param(key)
-    v = params[key]
-    v = v.to_i if v.is_a?(String) && v.match?(/\A\d{1,9}\z/)
-    v.is_a?(Integer) && v.between?(0, INT_MAX) ? v : nil
-  end
+  MAX_PAIRS = 256
 
-  def capabilities_param
-    raw = params[:capabilities]
+  # The reported {job_id, lease} pairs. Each is checked in its own transaction
+  # with the job row locked (spec 6.2 rule 1); a pair that passes renews the
+  # lease, any other is `lost`. A job id that is not an integer cannot be
+  # listed and is dropped; an unknown id is lost.
+  def renew_leases
+    raw = params[:jobs]
     return [] unless raw.is_a?(Array)
-    raw.first(MAX_CAPABILITIES).select { |c| c.is_a?(String) || c.is_a?(Numeric) }.map { |c| c.to_s[0, MAX_TEXT] }
+    lost = []
+    raw.first(MAX_PAIRS).each do |pair|
+      next unless pair.is_a?(ActionController::Parameters)
+      id = pair[:job_id]
+      id = id.to_i if id.is_a?(String) && id.match?(/\A\d{1,18}\z/)
+      next unless id.is_a?(Integer) && id.positive?
+      token = pair[:lease]
+      Job.transaction do
+        job = Job.lock.find_by(id: id, job_type: :grade)
+        if job && JudgePool::Lease.check(job, worker: @judge_worker, token: token.is_a?(String) ? token : nil).nil?
+          JudgePool::Lease.extend!(job)
+        else
+          lost << id
+        end
+      end
+    end
+    lost.uniq
   end
 end

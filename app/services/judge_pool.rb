@@ -2,6 +2,13 @@ module JudgePool
   # Version of the judge API (/judge/v1) a worker and the server must share.
   PROTOCOL = 1
 
+  # Spec 6.4 and 7.8: how long a worker's hold on a job lasts without a renewal,
+  # how many attempts a job gets, and how long a worker that failed a job is
+  # kept off it (so a pool of one worker still retries).
+  LEASE_SECONDS = 120
+  MAX_ATTEMPTS = 3
+  EXCLUSION_SECONDS = 60
+
   # The submission cannot be described to a judge worker (a testcase with no
   # attached file, an unusable file name, ...). It is graded on the legacy path.
   class NotPoolable < StandardError; end

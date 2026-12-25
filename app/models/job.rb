@@ -64,6 +64,17 @@ class Job < ApplicationRecord
                 resnapshot_of_id: resnapshot_of&.id)
   end
 
+  # The stored envelope with what a claim adds (spec 6.3): this job's id and
+  # attempt, its lease, and the server's name and base URL. A copy; the stored
+  # envelope is never changed.
+  def envelope_for_claim(base_url:, server_name:)
+    env = envelope.deep_dup
+    env['job'] = env['job'].merge('id' => id, 'attempt' => attempts,
+                                  'lease' => { 'token' => lease_token, 'expires_at' => lease_expires_at.utc.iso8601 })
+    env['server'] = { 'name' => server_name, 'base_url' => base_url }
+    env
+  end
+
   def self.add_evaluation_jobs(submission, dataset, parent_job_id = nil, priority = 0)
     raise GraderError.new("Sub ##{submission.id} cannot find dataset #{dataset.id}",
                           submission_id: submission.id) unless dataset
