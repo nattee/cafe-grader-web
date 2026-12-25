@@ -48,7 +48,7 @@ RSpec.describe "Judge API heartbeat", type: :request, openapi_spec: "judge/v1.ya
         end
       end
 
-      response "200", "auto pause is set on the first beat that reports it and cleared by the first that does not" do
+      response "200", "the worker's policy" do
         schema "$ref" => "#/components/schemas/Policy"
         let(:body) { beat.merge(auto_paused: { reason: 'disk_full' }) }
 
@@ -74,7 +74,7 @@ RSpec.describe "Judge API heartbeat", type: :request, openapi_spec: "judge/v1.ya
         end
       end
 
-      response "200", "a manually paused worker is told so" do
+      response "200", "the worker's policy" do
         schema "$ref" => "#/components/schemas/Policy"
         before { worker.update_columns(paused: true, pause_reason: 'maintenance') }
 
@@ -111,6 +111,12 @@ RSpec.describe "Judge API heartbeat", type: :request, openapi_spec: "judge/v1.ya
         end
       end
 
+      response "503", "the server's database has no pool schema yet" do
+        schema "$ref" => "#/components/schemas/Error"
+        before { allow(Job).to receive(:pool_schema?).and_return(false) }
+        run_test!
+      end
+
       response "426", "the protocol version is not supported" do
         schema "$ref" => "#/components/schemas/UnsupportedProtocol"
 
@@ -127,11 +133,67 @@ RSpec.describe "Judge API heartbeat", type: :request, openapi_spec: "judge/v1.ya
     end
   end
 
-  describe "on a database without the pool tables" do
-    it "answers 503 instead of raising" do
-      allow(Job).to receive(:pool_schema?).and_return(false)
-      post "/judge/v1/heartbeat", params: "{}", headers: { 'Authorization' => 'Bearer x', 'X-Judge-Protocol' => '1', 'Content-Type' => 'application/json' }
-      expect(response).to have_http_status(:service_unavailable)
+  describe "values a worker reports about itself" do
+    def beat!(body, token)
+      post "/judge/v1/heartbeat", params: body.to_json, headers: judge_headers(token).merge('Content-Type' => 'application/json')
+    end
+
+    let(:worker_and_token) { judge_worker_with_token('hb2') }
+    let(:worker) { worker_and_token[0] }
+    let(:token) { worker_and_token[1] }
+
+    it "drops oversized, negative and non-decimal integers" do
+      beat!({ runners_total: 99_999_999_999, runners_busy: -1, disk_free_mb: "0x10" }, token)
+      expect(response).to have_http_status(:ok)
+      worker.reload
+      expect([worker.runners_total, worker.runners_busy, worker.disk_free_mb]).to eq([nil, nil, nil])
+      beat!({ runners_total: "12", runners_busy: 3 }, token)
+      worker.reload
+      expect([worker.runners_total, worker.runners_busy]).to eq([12, 3])
+    end
+
+    it "bounds capabilities to 64 entries of 64 characters" do
+      beat!({ capabilities: Array.new(200) { "c" * 500 } }, token)
+      expect(response).to have_http_status(:ok)
+      caps = worker.reload.capabilities
+      expect(caps.size).to eq(64)
+      expect(caps.map(&:size).uniq).to eq([64])
+    end
+
+    it "stores [] for capabilities that are not an array and drops non-scalar entries" do
+      beat!({ capabilities: { a: 1 } }, token)
+      expect(worker.reload.capabilities).to eq([])
+      beat!({ capabilities: ["cpp", { x: 1 }, 7, nil] }, token)
+      expect(worker.reload.capabilities).to eq(%w[cpp 7])
+    end
+
+    it "stores nil for a hash where a string is expected" do
+      beat!({ auto_paused: { reason: { x: 1 } } }, token)
+      expect(response).to have_http_status(:ok)
+      expect(worker.reload.auto_pause_reason).to be_nil
+      expect(worker.auto_paused_at).to be_present
+    end
+
+    it "treats a JSON array body as an empty report" do
+      beat!([1, 2, 3], token)
+      expect(response).to have_http_status(:ok)
+      worker.reload
+      expect(worker.capabilities).to eq([])
+      expect(worker.last_heartbeat).to be_present
+    end
+
+    it "accepts the scheme in any case" do
+      post "/judge/v1/heartbeat", params: "{}", headers: judge_headers(token).merge('Authorization' => "bearer #{token}", 'Content-Type' => 'application/json')
+      expect(response).to have_http_status(:ok)
+    end
+
+    it "sets no cookie and leaves updated_at alone" do
+      beat!({}, token)
+      expect(response.headers['Set-Cookie']).to be_nil
+      stamp = worker.reload.updated_at
+      beat!({ runners_total: 2 }, token)
+      expect(response.headers['Set-Cookie']).to be_nil
+      expect(worker.reload.updated_at).to eq(stamp)
     end
   end
 end

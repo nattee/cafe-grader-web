@@ -2,8 +2,6 @@
 # stack and not the JWT user API: no session, no CSRF, no user. The token travels
 # in the Authorization header only (Rails does not log headers).
 class Judge::V1::BaseController < ActionController::API
-  include ActiveStorage::SetCurrent
-
   before_action :require_pool_schema!
   before_action :authenticate_worker!
   before_action :check_protocol!
@@ -17,7 +15,7 @@ class Judge::V1::BaseController < ActionController::API
   end
 
   def authenticate_worker!
-    token = request.authorization.to_s[/\ABearer (\S+)\z/, 1]
+    token = request.authorization.to_s[/\ABearer\s+(\S+)\z/i, 1]
     @judge_worker = JudgeWorker.authenticate(token)
     if @judge_worker.nil?
       render json: { error: 'unknown or revoked token' }, status: :unauthorized

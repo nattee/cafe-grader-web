@@ -14,7 +14,7 @@ class Judge::V1::FilesController < Judge::V1::BaseController
     else
       send_data blob.download, type: 'application/octet-stream', disposition: 'attachment', filename: sha
     end
-  rescue ActiveStorage::FileNotFoundError
+  rescue ActiveStorage::FileNotFoundError, ActionController::MissingFile
     render json: { error: 'gone' }, status: :gone
   end
 end

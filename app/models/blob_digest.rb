@@ -5,6 +5,9 @@ class BlobDigest < ApplicationRecord
 
   SHA256_FORMAT = /\A[0-9a-f]{64}\z/
 
+  # A row here makes the blob fetchable by any authenticated judge worker
+  # (`/judge/v1/files/:sha256`): call this only for dataset and testcase files
+  # and a submission's source.
   def self.sha256_for(blob)
     existing = find_by(blob_id: blob.id)
     return existing.sha256 if existing

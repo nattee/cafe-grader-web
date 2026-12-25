@@ -28,27 +28,24 @@ paths:
         '410':
           description: no file holds this hash any more
           content:
-            application/octet-stream:
+            application/json:
               schema:
                 "$ref": "#/components/schemas/Error"
+        '503':
+          description: the server's database has no pool schema yet
+          content:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Error"
         '404':
           description: not a SHA-256
           content:
-            application/octet-stream:
-              schema:
-                "$ref": "#/components/schemas/Error"
             application/json:
               schema:
                 "$ref": "#/components/schemas/Error"
         '401':
           description: no token
           content:
-            application/octet-stream:
-              schema:
-                "$ref": "#/components/schemas/Error"
             application/json:
               schema:
                 "$ref": "#/components/schemas/Error"
@@ -64,13 +61,19 @@ paths:
       - "$ref": "#/components/parameters/JudgeAgent"
       responses:
         '200':
-          description: a manually paused worker is told so
+          description: the worker's policy
           content:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Policy"
         '401':
           description: no, unknown or revoked token
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '503':
+          description: the server's database has no pool schema yet
           content:
             application/json:
               schema:
