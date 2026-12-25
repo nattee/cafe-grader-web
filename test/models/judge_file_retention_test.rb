@@ -10,8 +10,27 @@ class JudgeFileRetentionTest < ActiveSupport::TestCase
     end
     assert ActiveStorage::Blob.exists?(old.id)
     assert_equal 'old', old.download
-    job = enqueued_jobs.select { |j| j['job_class'] == 'JudgeFilePurgeJob' || j[:job] == JudgeFilePurgeJob }.last
-    assert_in_delta 24.hours.from_now.to_f, (job[:at] || job['scheduled_at'].to_time.to_f), 5
+    job = enqueued_jobs.select { |j| j[:job] == JudgeFilePurgeJob }.last
+    assert_in_delta 24.hours.from_now.to_f, job[:at], 5
+  end
+
+  # ProblemImporter#read_cpp_extras replaces a file of the same name by
+  # destroying its attachment and attaching the new file.
+  test 'a manager, initializer or data file the importer replaces stays readable for 24 hours' do
+    ds = datasets(:ds_add)
+    %i[managers initializers data_files].each do |name|
+      ds.public_send(name).attach(io: StringIO.new("old #{name}"), filename: 'same.h')
+      old = ds.public_send(name).first.blob
+      assert_enqueued_with(job: JudgeFilePurgeJob, args: [old.id]) do
+        ds.public_send(name).each { |f| f.destroy if f.filename == 'same.h' }
+        ds.reload
+        ds.public_send(name).attach(io: StringIO.new("new #{name}"), filename: 'same.h')
+      end
+      assert_equal "old #{name}", ActiveStorage::Blob.find(old.id).download, name
+      assert_equal "new #{name}", ds.reload.public_send(name).first.download, name
+      job = enqueued_jobs.select { |j| j[:job] == JudgeFilePurgeJob && j[:args] == [old.id] }.last
+      assert_in_delta 24.hours.from_now.to_f, job[:at], 5
+    end
   end
 
   test 'deleting a testcase keeps its files for 24 hours' do

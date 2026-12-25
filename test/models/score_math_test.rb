@@ -76,4 +76,9 @@ class ScoreMathTest < ActiveSupport::TestCase
     assert_nil ScoreMath.normalize_point_for_storage(nil, max)
     assert_equal ScoreMath::FALLBACK_POINTS_MAX, ScoreMath.max_points
   end
+
+  test 'RESULT_CODE agrees with Evaluation::RESULT_CODE for every result' do
+    from_model = Evaluation.results.to_h { |key, num| [key, Evaluation::RESULT_CODE[num]] }
+    assert_equal from_model, ScoreMath::RESULT_CODE
+  end
 end

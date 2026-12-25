@@ -159,7 +159,6 @@ class JudgePoolProgressTest < ActiveSupport::TestCase
 
   test 'a double insert that races past the pre-check is a duplicate, not an error' do
     job, token = leased
-    real = JudgeJobEvent.method(:exists?)
     JudgeJobEvent.stub(:exists?, false) do
       assert_equal :ok, progress(job, token, [{ seq: 1, type: 'note', text: 'a' }])
       assert_equal :ok, progress(job, token, [{ seq: 1, type: 'note', text: 'a' }])

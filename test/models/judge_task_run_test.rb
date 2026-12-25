@@ -51,4 +51,13 @@ class JudgeTaskRunTest < ActiveSupport::TestCase
     assert_includes sweep['command'], 'JudgePool::Sweep.run!'
     assert_includes reclaim['command'], 'Job.reclaim_orphaned!(older_than: 30.minutes)'
   end
+
+  test 'the sweep command of config/recurring.yml runs as written and records its run' do
+    command = YAML.load_file(Rails.root.join('config/recurring.yml')).dig('production', 'judge_lease_sweep', 'command')
+    JudgeTaskRun.where(name: 'judge_lease_sweep').delete_all
+    result = eval(command) # rubocop:disable Security/Eval -- the file's own command, as Solid Queue runs it
+    assert_kind_of Hash, result
+    assert_includes result.keys, :unrouted
+    assert_in_delta Time.current.to_f, JudgeTaskRun.last_run('judge_lease_sweep').to_f, 5
+  end
 end

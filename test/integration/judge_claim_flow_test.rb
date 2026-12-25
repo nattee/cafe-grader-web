@@ -70,6 +70,21 @@ class JudgeClaimFlowTest < ActionDispatch::IntegrationTest
     assert_equal 413, @agent.last_status
   end
 
+  test 'a heartbeat pair of the attempt before a Retry is lost and renews nothing' do
+    token = @agent.claim(max: 1, capabilities: [@job.requires].flatten)['jobs'].first['job']['lease']['token']
+    # the attempt ends in error (its third try), then an admin presses Retry
+    @job.reload.update_columns(status: Job.statuses[:error], spent_attempts: 3)
+    @sub.update_columns(status: Submission.statuses[:grader_error])
+    assert @job.retry_from_error!
+    before = @job.reload.lease_expires_at
+    beat = @agent.heartbeat(jobs: [{ job_id: @job.id, lease: token }])
+    assert_equal [@job.id], beat['lost']
+    @job.reload
+    assert @job.wait?
+    assert_equal before, @job.lease_expires_at
+    assert_nil @job.lease_token
+  end
+
   test 'the job is not handed out twice, and the second claim is told to wait' do
     @agent.claim(max: 1, capabilities: @job.requires)
     body = @agent.claim(max: 1, capabilities: @job.requires)

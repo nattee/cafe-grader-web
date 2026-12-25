@@ -142,10 +142,16 @@ class Replay::EngineReplayTest < ActiveSupport::TestCase
   end
 
   # sampling, on the fixtures: add1_by_admin is a done, regular submission
+  # graded_at has whole seconds while the fixtures' datasets.updated_at keeps
+  # microseconds from the moment they were loaded: in a run of this file alone
+  # both fall in the same second and the sampler took the grade for older than
+  # its dataset. The dataset is dated an hour back so the grade is newer.
   def sampled_problem_dataset
     sub = submissions(:add1_by_admin)
     sub.update_columns(status: Submission.statuses[:done], points: 40, graded_at: Time.current)
-    [sub, sub.problem, sub.problem.live_dataset]
+    ds = sub.problem.live_dataset
+    ds.update_columns(updated_at: 1.hour.ago)
+    [sub, sub.problem, ds]
   end
 
   test 'sample is deterministic and finds the fixture submission' do

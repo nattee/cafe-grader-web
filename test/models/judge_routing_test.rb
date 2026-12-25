@@ -170,10 +170,13 @@ class JudgeRoutingTest < ActiveSupport::TestCase
   test 'a file missing from storage sends the submission to the legacy path' do
     set 'judge.pool_share', '100'
     sub, ds = poolable_submission
+    BlobDigest.delete_all # a stored digest would be used without reading the file (and skip the stub)
     job = nil
-    BlobDigest.stub(:sha256_for, ->(_b) { raise ActiveStorage::FileNotFoundError }) do
+    reads = 0
+    BlobDigest.stub(:sha256_for, ->(_b) { reads += 1; raise ActiveStorage::FileNotFoundError }) do
       assert_nothing_raised { job = sub.add_judge_job(ds) }
     end
+    assert_operator reads, :>, 0, 'the build read a file'
     assert job.jt_compile?
     assert_equal 0, Job.where(job_type: :grade).count
   end

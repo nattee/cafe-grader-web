@@ -15,4 +15,16 @@ class CafeJudgeFailureTest < ActiveSupport::TestCase
     assert_equal :server, CafeJudge::Failure.domain('fetch_failed')
     assert_equal :worker, CafeJudge::Failure.domain('disk_full')
   end
+
+  # spec 6.7 / 9.9: every class and its fault domain, whole
+  test 'each class maps to the domain of the spec' do
+    expected = {
+      'agent_exception' => :job, 'isolate_failed' => :job, 'timeout' => :job,
+      'initializer_failed' => :dataset, 'file_gone' => :dataset, 'hash_mismatch' => :dataset, 'bad_envelope' => :dataset,
+      'missing_compiler' => :worker, 'disk_full' => :worker,
+      'net_gate_missing' => :capability,
+      'fetch_failed' => :server
+    }
+    assert_equal expected, CafeJudge::Failure::CLASSES.to_h { |c| [c, CafeJudge::Failure.domain(c)] }
+  end
 end
