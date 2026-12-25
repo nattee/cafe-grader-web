@@ -19,7 +19,10 @@ module JudgePool
       end
       sub = Submission.find_by(id: job.arg)
       return unless sub
-      Evaluation.where(submission_id: sub.id).delete_all
+      # by primary key: a DELETE by submission_id would hold a gap lock on the
+      # evaluations index until the caller's commit (see Submission#add_judge_job)
+      eval_ids = Evaluation.where(submission_id: sub.id).pluck(:id)
+      Evaluation.where(id: eval_ids).delete_all if eval_ids.any?
       sub.update_columns(status: Submission.statuses[:submitted], points: nil, grader_comment: nil, graded_at: nil,
                          compiler_message: nil, updated_at: Time.current)
     end

@@ -215,8 +215,16 @@ class Job < ApplicationRecord
   # Called first by Submission#add_judge_job: the submission's waiting and
   # processing jobs become errors, so a waiting one is never claimed and a
   # processing one stops at its next chain check. Returns the row count.
+  #
+  # Locks by primary key only: the ids come from a plain read (no lock), and
+  # the UPDATE names them, with the status condition applied again. An UPDATE
+  # by `arg` would take next-key locks on index_jobs_on_arg, and inside
+  # add_judge_job's transaction two fresh submissions would each hold the gap
+  # at the end of that index and wait on each other's job insert (a deadlock).
   def self.supersede!(submission)
-    where(arg: submission.id, status: [:wait, :process])
+    ids = where(arg: submission.id, status: [:wait, :process]).pluck(:id)
+    return 0 if ids.empty?
+    where(id: ids, status: [:wait, :process])
       .update_all(status: :error, result: SUPERSEDED_RESULT, updated_at: Time.zone.now)
   end
 

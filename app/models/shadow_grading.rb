@@ -77,10 +77,14 @@ class ShadowGrading < ApplicationRecord
     nil
   end
 
-  # T16: the shadow rows of the generation being replaced are over. ONE update.
-  # A graded row that was never diffed is over with its generation too.
+  # T16: the shadow rows of the generation being replaced are over (one read,
+  # one update). A graded row that was never diffed is over with its generation
+  # too. By primary key (ids from a plain read, the conditions applied again):
+  # an UPDATE by submission_id would take next-key locks on its index.
   def self.supersede_for!(submission_id)
-    where(submission_id: submission_id, diff_verdict: nil, status: %w[pending graded])
+    ids = where(submission_id: submission_id, diff_verdict: nil, status: %w[pending graded]).pluck(:id)
+    return 0 if ids.empty?
+    where(id: ids, diff_verdict: nil, status: %w[pending graded])
       .update_all(status: 'superseded', updated_at: Time.current)
   end
 
