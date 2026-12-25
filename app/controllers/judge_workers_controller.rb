@@ -51,7 +51,13 @@ class JudgeWorkersController < ApplicationController
     respond_toast
   end
 
+  # A worker already paused by hand is left alone: its reason and the audit row
+  # that names who paused it stay those of the first pause.
   def pause
+    if @worker.paused
+      @toast = { title: 'Judge worker', type: :warning, body: "#{@worker.name} is already paused." }
+      return respond_toast
+    end
     @worker.update(paused: true, pause_reason: params[:reason].to_s.strip.presence)
     @toast = { title: 'Judge worker', body: "#{@worker.name} paused." }
     respond_toast

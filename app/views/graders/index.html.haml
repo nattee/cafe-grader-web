@@ -16,7 +16,8 @@
       = link_to mdi(:refresh, 'me-1') + 'Refresh', grader_processes_path(limit: (@submission_limit unless @submission_limit == 20)), class: 'btn btn-primary btn-flex'
 
   - if @judge_pool
-    = render 'judge_health'
+    #judge-health-slot
+      = render 'judge_health'
 
   .row.gx-3
     -# ==========================================
@@ -228,8 +229,9 @@
     .col-md-6
       - if @judge_pool
         = render 'judge_workers', card: @judge_card
-        - if @quarantined.any?
-          = render 'judge_quarantine', quarantined: @quarantined
+        #judge-quarantine-slot
+          - if @quarantined.any?
+            = render 'judge_quarantine', quarantined: @quarantined
 
       -# Recent Submissions Card
       .card.shadow-sm.mb-4

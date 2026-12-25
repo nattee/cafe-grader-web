@@ -4,7 +4,7 @@
 # (32 random bytes, so a slow hash would protect nothing).
 class JudgeWorker < ApplicationRecord
   include Auditable
-  audited only: %i[name paused max_concurrency max_runners_per_job allowed_kinds revoked_at]
+  audited only: %i[name paused pause_reason max_concurrency max_runners_per_job allowed_kinds revoked_at]
 
   LIVE_SECONDS = 60
   ROTATION_GRACE = 10.minutes

@@ -189,4 +189,34 @@ class JudgeWorkersControllerTest < ActionDispatch::IntegrationTest
   end
 
   def admin_id = users(:admin).id
+
+  test 'a second pause leaves the first reason and the first admin' do
+    sign_in_as('admin', 'admin')
+    w, = JudgeWorker.issue!(name: 'alpha', created_by: users(:admin))
+    post pause_judge_worker_path(w), params: { reason: 'first' }, **ts
+    assert_difference -> { AuditLog.where(auditable: w).count } => 0 do
+      post pause_judge_worker_path(w), params: { reason: 'second' }, **ts
+    end
+    assert_match(/already paused/, response.body)
+    assert_match(/warning/, response.body)
+    assert_select "turbo-stream[action=replace][target=judge-workers]"
+    assert_equal 'first', w.reload.pause_reason
+    assert_select '#judge-workers .judge-paused-manual', 'Paused by admin: first'
+  end
+
+  test 'the audit row of a pause carries the reason' do
+    sign_in_as('admin', 'admin')
+    w, = JudgeWorker.issue!(name: 'alpha', created_by: users(:admin))
+    post pause_judge_worker_path(w), params: { reason: 'disk swap' }, **ts
+    row = AuditLog.where(auditable: w, action: 'update').last
+    assert_equal [nil, 'disk swap'], row.object_changes['pause_reason']
+  end
+
+  test 'rotate re-renders the card along with the token' do
+    sign_in_as('admin', 'admin')
+    w, = JudgeWorker.issue!(name: 'alpha', created_by: users(:admin))
+    post rotate_judge_worker_path(w), **ts
+    assert_select 'turbo-stream[action=replace][target=judge-workers]'
+    assert_select 'turbo-stream[action=update][target=judge-worker-token] code'
+  end
 end

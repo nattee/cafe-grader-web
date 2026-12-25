@@ -1,0 +1,5 @@
+= render template: 'application/turbo_toast'
+= turbo_stream.update 'judge-health-slot', partial: 'graders/judge_health'
+= turbo_stream.update 'judge-quarantine-slot' do
+  - if @quarantined.any?
+    = render 'graders/judge_quarantine', quarantined: @quarantined

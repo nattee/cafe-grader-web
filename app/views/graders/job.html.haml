@@ -50,8 +50,6 @@
       - elsif @events.empty?
         .text-secondary No events recorded for this job.
       - else
-        - if @events_truncated
-          .alert.alert-warning.py-2.small= "Only the first #{GradersController::JOB_EVENT_LIMIT} events are shown."
         .table-responsive
           %table.table.table-hover.table-condense.align-middle.mb-0
             %thead
@@ -62,9 +60,18 @@
                 %th Type
                 %th Detail
             %tbody
+              - shown_day = nil
+              - gap_done = false
               - @events.each do |e|
+                - if @events_hidden > 0 && e.id > @events_gap_after && !gap_done
+                  - gap_done = true
+                  %tr#events-gap
+                    %td.text-secondary.small.text-center{colspan: 5}= "#{@events_hidden} events not shown"
                 %tr{id: "event-#{e.id}"}
-                  %td.text-nowrap.small= l(e.at, format: '%H:%M:%S')
+                  %td.text-nowrap.small
+                    - day = e.at.to_date
+                    = l(e.at, format: (day == shown_day ? '%H:%M:%S' : '%Y-%m-%d %H:%M:%S'))
+                    - shown_day = day
                   %td.small= e.attempt
                   %td.small= @event_workers[e.judge_worker_id]
                   %td

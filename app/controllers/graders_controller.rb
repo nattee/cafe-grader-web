@@ -5,6 +5,9 @@ class GradersController < ApplicationController
   before_action :admin_authorization
 
   def index
+    # a token may be on this page after "New worker" / "Rotate token": Back or the
+    # bfcache must not restore it
+    response.headers['Cache-Control'] = 'no-store'
     @graders = GraderProcess.all
     # The judge pool cards need the pool's tables and columns: a database that is
     # not migrated (code upgraded first, or a legacy-only host) gets the page as
@@ -74,9 +77,20 @@ class GradersController < ApplicationController
     scope = scope.select('(jobs.envelope IS NOT NULL) AS has_envelope') if @pool # no new column on an unmigrated database
     @job = scope.find(params[:id])
     return unless @pool
-    @events = JudgeJobEvent.where(job_id: @job.id).order(:id).limit(JOB_EVENT_LIMIT + 1).to_a
-    @events_truncated = @events.size > JOB_EVENT_LIMIT
-    @events = @events.first(JOB_EVENT_LIMIT)
+    # the first EVENTS_HEAD and the last EVENTS_TAIL events: the end of a long job
+    # (its failed / completed / swept row) must not be hidden. Two bounded queries.
+    events = JudgeJobEvent.where(job_id: @job.id)
+    total = events.count
+    if total > JOB_EVENT_LIMIT
+      head = events.order(:id).limit(EVENTS_HEAD).to_a
+      tail = events.order(id: :desc).limit(EVENTS_TAIL).to_a.reverse
+      @events = head + tail
+      @events_hidden = total - JOB_EVENT_LIMIT
+      @events_gap_after = head.last.id
+    else
+      @events = events.order(:id).to_a
+      @events_hidden = 0
+    end
     @event_workers = JudgeWorker.where(id: @events.filter_map(&:judge_worker_id).uniq + [@job.judge_worker_id].compact).pluck(:id, :name).to_h
     @dataset = Dataset.find_by(id: @job.dataset_id) if @job.dataset_id
     @current_generation = @job.arg ? Job.chain_current?(@job.arg, @job.chain_id) : true
@@ -94,11 +108,11 @@ class GradersController < ApplicationController
   # Only the jobs JudgeRouting.unclaimable lists right now are converted; any
   # other id in the request is ignored.
   def send_to_legacy
-    asked = Array(params[:job_ids]).map(&:to_i)
+    asked = Array.wrap(params[:job_ids]).grep(String).first(JudgeRouting::SEND_TO_LEGACY_MAX).map(&:to_i)
     allowed = JudgeRouting.unclaimable.flat_map { |g| g[:job_ids] } & asked
     count = allowed.empty? ? 0 : JudgeRouting.send_to_legacy!(allowed)
     @toast = { title: 'Judge pool', body: "#{count} #{'job'.pluralize(count)} sent to the legacy path." }
-    respond_toast
+    respond_pool_toast
   end
 
   def release_dataset
@@ -108,7 +122,7 @@ class GradersController < ApplicationController
     else
       @toast = { title: 'Judge pool', type: :warning, body: 'That dataset is not held out of the pool.' }
     end
-    respond_toast
+    respond_pool_toast
   end
 
   def stuck_viva_turns
@@ -254,7 +268,9 @@ class GradersController < ApplicationController
     @jobs = raw_jobs.map { |job| Llm::RequestJobPresenter.new(job) }
   end
 
-  JOB_EVENT_LIMIT = 1_000
+  EVENTS_HEAD = 200
+  EVENTS_TAIL = 800
+  JOB_EVENT_LIMIT = EVENTS_HEAD + EVENTS_TAIL
 
   private
 
@@ -264,6 +280,22 @@ class GradersController < ApplicationController
       @judge_card = JudgePool::Health.card
       @judge_health = JudgePool::Health.lines(workers: @judge_card.workers)
       @quarantined = JudgePool::Quarantine.list
+    end
+
+    # The toast, and the health line and the quarantine card drawn again (the
+    # action changed what they list).
+    def respond_pool_toast
+      respond_to do |format|
+        format.turbo_stream do
+          if JudgePool::Health.available?
+            load_judge_pool
+            render 'pool_toast'
+          else
+            render 'turbo_toast'
+          end
+        end
+        format.html { redirect_to grader_processes_path, flash: { notice: @toast[:body] } }
+      end
     end
 
     def respond_toast

@@ -606,4 +606,90 @@ class GradersControllerTest < ActionDispatch::IntegrationTest
     post send_to_legacy_grader_processes_path
     assert_redirected_to_login
   end
+
+  test 'a long timeline shows the first 200 and the last 800 events with a gap row' do
+    job = jp_job
+    now = Time.current
+    rows = (1..1005).map { |i| { job_id: job.id, attempt: 0, seq: i, event_type: 'note', at: now - (2000 - i).seconds, payload: { 'text' => "n#{i}" } } }
+    rows << { job_id: job.id, attempt: 0, seq: nil, event_type: 'failed', at: now, payload: { 'class' => 'last_one', 'phase' => 'run' } }
+    JudgeJobEvent.insert_all(rows) # 1006 events
+    sign_in_as('admin', 'admin')
+    get job_grader_processes_path(id: job.id)
+    assert_select '#job-timeline tbody tr', 1001 # 200 + gap + 800
+    assert_select '#events-gap', /6 events not shown/
+    assert_select '#job-timeline', /last_one/
+    assert_select '#job-timeline pre', text: 'n1'
+  end
+
+  test 'the time column shows the date on the first row and when the day changes' do
+    job = jp_job
+    JudgeJobEvent.append!(job, type: 'claimed', at: Time.zone.local(2026, 12, 24, 23, 59, 0), payload: {})
+    JudgeJobEvent.append!(job, type: 'note', at: Time.zone.local(2026, 12, 24, 23, 59, 30), payload: { 'text' => 'a' })
+    JudgeJobEvent.append!(job, type: 'note', at: Time.zone.local(2026, 12, 25, 0, 0, 30), payload: { 'text' => 'b' })
+    sign_in_as('admin', 'admin')
+    get job_grader_processes_path(id: job.id)
+    times = css_select('#job-timeline tbody tr td:first-child').map { |n| n.text.strip }
+    assert_equal ['2026-12-24 23:59:00', '23:59:30', '2026-12-25 00:00:30'], times
+  end
+
+  test 'send_to_legacy with a hash-shaped job_ids is a toast, not an error' do
+    sign_in_as('admin', 'admin')
+    post send_to_legacy_grader_processes_path, params: { job_ids: { a: '1', b: { c: '2' } } }, as: :turbo_stream
+    assert_response :success
+    assert_match(/0 jobs sent to the legacy path/, response.body)
+  end
+
+  test 'release_dataset and send_to_legacy draw the health line and quarantine card again' do
+    jp_worker('alpha', last_heartbeat: 5.seconds.ago, capabilities: %w[lang:cpp])
+    ds = datasets(:ds_add)
+    ds.update_columns(judge_quarantined_at: 1.hour.ago, judge_quarantine_reason: 'r')
+    stuck = jp_job(requires: %w[lang:java], sub: poolable_submission(other: true).first)
+    sign_in_as('admin', 'admin')
+    post release_dataset_grader_processes_path(dataset_id: ds.id), as: :turbo_stream
+    assert_select 'turbo-stream[action=update][target=judge-health-slot]'
+    assert_select 'turbo-stream[action=update][target=judge-quarantine-slot]'
+    assert_no_match(/held out of the pool/, response.body)
+    assert_select '#judge-quarantine', 0
+    post send_to_legacy_grader_processes_path, params: { job_ids: [stuck.id] }, as: :turbo_stream
+    assert_select 'turbo-stream[action=update][target=judge-health-slot]'
+    assert_no_match(/need lang:java|needs lang:java/, response.body)
+  end
+
+  test 'Paused by for a deleted user says an admin' do
+    gone = User.create!(login: 'gone_admin', full_name: 'Gone', password: 'secret12', password_confirmation: 'secret12', email: 'gone@example.test')
+    w = jp_worker('alpha', last_heartbeat: 5.seconds.ago, paused: true, pause_reason: 'x')
+    AuditLog.create!(user_id: gone.id, auditable_type: 'JudgeWorker', auditable_id: w.id, action: 'update', object_changes: { 'paused' => [false, true] })
+    gone.delete
+    sign_in_as('admin', 'admin')
+    get grader_processes_path
+    assert_select '.judge-paused-manual', 'Paused by an admin: x'
+  end
+
+  test 'with the event table missing the index is the old page and the job page names the missing timeline' do
+    jp_worker('alpha', last_heartbeat: 5.seconds.ago)
+    job = jp_job
+    sign_in_as('admin', 'admin')
+    JudgeJobEvent.stub(:table_present?, false) do
+      get grader_processes_path
+      assert_response :success
+      assert_select '#judge-health, #judge-workers, #grade-tile', 0
+      get job_grader_processes_path(id: job.id)
+      assert_response :success
+      assert_select '#job-summary'
+      assert_match(/This database has no job timeline yet/, response.body)
+    end
+  end
+
+  test 'the index is served no-store' do
+    sign_in_as('admin', 'admin')
+    get grader_processes_path
+    assert_match(/no-store/, response.headers['Cache-Control'])
+  end
+
+  test 'an anonymous visitor is refused the envelope and release_dataset' do
+    get job_envelope_grader_processes_path(id: 1)
+    assert_redirected_to_login
+    post release_dataset_grader_processes_path(dataset_id: 1)
+    assert_redirected_to_login
+  end
 end

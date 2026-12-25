@@ -73,6 +73,8 @@ module JudgePool
         red << line(:sweep, "The lease sweep last ran #{ago(sweep, now)}. Is a Solid Queue worker running on this host?")
       end
 
+      # Red only when a RECORDED run is over 30 minutes old. A run never recorded
+      # is not red in any environment (a host with no Solid Queue worker has none).
       reclaim = JudgeTaskRun.last_run('grader_job_reclaim')
       if reclaim && reclaim < now - RECLAIM_STALE_AFTER
         red << line(:reclaim, "The legacy job reclaim last ran #{ago(reclaim, now)}.")

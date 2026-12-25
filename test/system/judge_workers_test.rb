@@ -23,8 +23,9 @@ class JudgeWorkersSystemTest < ApplicationSystemTestCase
       click_on "Pause..."
     end
     modal = find(".modal.show", text: "Pause sys-worker", wait: 5)
-    sleep 0.5 # fade-in
+    assert_selector ".modal.show", wait: 5
     within(modal) do
+      assert_selector "input[name=reason]", visible: true, wait: 5
       fill_in "Reason", with: "disk replacement"
       click_on "Pause"
     end
