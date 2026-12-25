@@ -3,6 +3,8 @@ require_relative '../config/environment'
 require 'rails/test_help'
 
 require "minitest/mock"
+
+Dir[Rails.root.join('test/support/judge_pool_helpers.rb')].each { |f| require f }
 #reporter for beautiful result
 require "minitest/reporters"
 Minitest::Reporters.use!
@@ -57,6 +59,7 @@ class ActiveSupport::TestCase
   include OutsideLoginHelper
   include SignInHelper
   include GraderConfigHelper
+  include JudgePoolHelpers
 
   # Map fixture filenames to their model classes (needed for join tables with custom table_name)
   set_fixture_class groups_users: GroupUser,

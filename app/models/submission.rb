@@ -204,13 +204,25 @@ class Submission < ApplicationRecord
   # supersede, delete evaluations, reset the submission, create the job, point
   # current_job_id at it (only once the pool columns exist; a legacy host may
   # run this before its web host has migrated). `route:` is nil (ask the dial)
-  # or :legacy; for now the job is always the legacy compile job.
+  # or :legacy (never asks the dial). Returns the new job: a `grade` job when
+  # the dial selects the submission, else the legacy compile job.
   def add_judge_job(dataset = problem.live_dataset, priority = 0, route: nil)
     transaction do
       Job.supersede!(self)
       evaluations.delete_all
       self.update(status: 'submitted', points: nil, grader_comment: nil, graded_at: nil)
-      job = Job.add_grade_submission_job(self, dataset, priority)
+      job = nil
+      if route.nil? && dataset && JudgeRouting.pool?(self, dataset)
+        begin
+          envelope = JudgePool::EnvelopeStore.build(self, dataset, priority: priority)
+          job = Job.add_grade_job(self, dataset, priority, envelope: envelope)
+        rescue JudgePool::NotPoolable => e
+          # ruling 4: whatever the dial says, a submission the envelope cannot
+          # describe is graded (and reported to the student) by the legacy path
+          Rails.logger.warn "Submission##{id}: not poolable, graded on the legacy path: #{e.message}"
+        end
+      end
+      job ||= Job.add_grade_submission_job(self, dataset, priority)
       update_column(:current_job_id, job.id) if Job.pool_schema? && job.persisted?
       job
     end

@@ -18,6 +18,21 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
   read and the seconds; a file missing from storage is counted and skipped, and
   it is safe to run twice. Run it once after deploying.
 
+- **Judge workers and their tokens on the Graders page** (judge pool phase 1, rev 2428).
+  An admin can register a judge worker, rotate its token (the old one keeps
+  working for 10 minutes), revoke it, and pause or resume it. A token is
+  shown once; only its digest is stored. Creating, rotating and revoking are
+  in the audit log. There is no worker program yet, so this changes nothing
+  about grading.
+
+- **Four `judge.*` settings, the dial for judge workers** (judge pool phase 1, rev 2434).
+  `judge.pool_share` and `judge.shadow_share` (0 to 100), `judge.pool_languages`
+  and `judge.pool_problems` (comma-separated lists, empty means no narrowing)
+  say which submissions a judge worker will grade. All are 0 or empty, so
+  nothing changes: leave them at 0 until a judge worker is installed. Do not
+  change them during a contest or on an exam day. Lowering the share hands
+  the submissions still waiting for a worker back to the grader processes.
+
 ### Changed
 
 - **A replaced or deleted dataset or testcase file is removed from storage 24
@@ -25,13 +40,6 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
   dataset's checker, managers, initializers and data files and a testcase's
   input and answer files. The removal is a background job, so a host with no
   Solid Queue worker never removes them.
-
-- **Judge workers and their tokens on the Graders page** (judge pool phase 1, rev 2428).
-  An admin can register a judge worker, rotate its token (the old one keeps
-  working for 10 minutes), revoke it, and pause or resume it. A token is
-  shown once; only its digest is stored. Creating, rotating and revoking are
-  in the audit log. There is no worker program yet, so this changes nothing
-  about grading.
 
 ## [4.11.0] — 2026-12-25
 

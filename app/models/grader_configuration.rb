@@ -7,6 +7,11 @@ class GraderConfiguration < ApplicationRecord
   include Auditable
   audited
 
+  # A change of the judge dial converts the waiting grade jobs it no longer
+  # selects (JudgeRouting.reconcile!). After commit, so the new value is
+  # visible, and it never touches this row, so the audit rows are unaffected.
+  after_commit :reconcile_judge_routing, if: -> { JudgeRouting::KEYS.include?(key) }
+
   SYSTEM_MODE_CONF_KEY = 'system.mode'
   TEST_REQUEST_EARLY_TIMEOUT_KEY = 'contest.test_request.early_timeout'
   MULTICONTESTS_KEY = 'system.multicontests'
@@ -209,8 +214,15 @@ class GraderConfiguration < ApplicationRecord
   # Problems with this setting's saved value, shown under it on the
   # configuration page. Empty for settings that have no check.
   def value_warnings
-    return [] unless key == LOGIN_THROTTLE_EXEMPT_IPS_KEY
-    self.class.login_throttle_exempt_ips_warnings(value)
+    case key
+    when LOGIN_THROTTLE_EXEMPT_IPS_KEY
+      self.class.login_throttle_exempt_ips_warnings(value)
+    when 'judge.pool_share', 'judge.shadow_share'
+      return [] if value.to_s.strip.match?(/\A(100|[0-9]{1,2})\z/)
+      ["'#{value}' is not a whole number from 0 to 100, so it counts as 0."]
+    else
+      []
+    end
   end
 
   def self.contest_time_limit
@@ -256,6 +268,10 @@ class GraderConfiguration < ApplicationRecord
   end
 
   protected
+
+  def reconcile_judge_routing
+    JudgeRouting.reconcile!
+  end
 
   def self.convert_type(val, type)
     case type

@@ -196,3 +196,27 @@ GraderConfiguration_31:
   value_type: integer
   value: '100'
   description: The most points of AI help a student can spend on one problem before further requests are refused (hints are not counted)
+
+GraderConfiguration_32:
+  key: judge.pool_share
+  value_type: integer
+  value: '0'
+  description: The share of submissions graded by a judge worker
+
+GraderConfiguration_33:
+  key: judge.pool_languages
+  value_type: string
+  value: ''
+  description: Language names allowed to go to a judge worker
+
+GraderConfiguration_34:
+  key: judge.pool_problems
+  value_type: string
+  value: ''
+  description: Problem ids allowed to go to a judge worker
+
+GraderConfiguration_35:
+  key: judge.shadow_share
+  value_type: integer
+  value: '0'
+  description: The share of submissions also graded as a silent second copy
