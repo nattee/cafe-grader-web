@@ -68,8 +68,15 @@ production:
   # developer's machine would dead-letter a few hundred rows nobody asked
   # about. Run it by hand in development if you want it.
   grader_job_reclaim:
-    command: "Job.reclaim_orphaned!(older_than: 30.minutes)"
+    command: "JudgeTaskRun.record('grader_job_reclaim') { Job.reclaim_orphaned!(older_than: 30.minutes) }"
     schedule: every 10 minutes
+  # Judge worker pool (spec 7.5): takes back `grade` jobs whose lease expired
+  # or whose ceiling passed. Needs a Solid Queue worker on the web host; a host
+  # without one must keep judge.pool_share at 0. The record of the run feeds the
+  # health line (red when the last run is over 5 minutes old).
+  judge_lease_sweep:
+    command: "JudgeTaskRun.record('judge_lease_sweep') { JudgePool::Sweep.run! }"
+    schedule: every minute
   # Hall of Fame counts (problem_stats). One aggregate query over submissions:
   # 7 s on cp-grader's 977k rows (2026-10-08). Sat unread under `recurring:`
   # in config/queue.yml from rev 1558 (2026-04) until 4.7.3, so the counts

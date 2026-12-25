@@ -12,6 +12,13 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ### Added
 
+- **One-minute lease sweep for judge worker jobs** (judge pool phase 1, rev 2445). The
+  new recurring task `judge_lease_sweep` takes back `grade` jobs whose lease expired or
+  whose ceiling passed (returned to the queue, or a grading error on the third try), and
+  the new table `judge_task_runs` records when each recurring task last finished (it
+  also wraps `grader_job_reclaim`). It needs a Solid Queue worker on the web host; a host
+  without one must keep the dial at 0.
+
 - **Judge workers can claim `grade` jobs** (judge pool phase 1, rev 2438). The judge API
   gains `POST /judge/v1/claim`: a worker takes up to 16 waiting `grade` jobs it is able
   to run, each held under a 120-second lease that a heartbeat renews, with a per-stage

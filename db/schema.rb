@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_25_150000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_25_160000) do
   create_table "active_storage_attachments", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
     t.string "name", null: false
     t.string "record_type", null: false
@@ -324,6 +324,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_25_150000) do
     t.json "payload"
     t.index ["job_id", "attempt", "seq"], name: "index_judge_job_events_on_job_attempt_seq", unique: true
     t.index ["job_id", "id"], name: "index_judge_job_events_on_job_id_and_id"
+  end
+
+  create_table "judge_task_runs", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
+    t.string "name", null: false
+    t.datetime "last_run_at", null: false
+    t.json "last_result"
+    t.index ["name"], name: "index_judge_task_runs_on_name", unique: true
   end
 
   create_table "judge_workers", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
