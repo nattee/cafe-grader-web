@@ -108,13 +108,14 @@ class ScorerPinTest < ActiveSupport::TestCase
     assert_equal '[sPT-]', sub.grader_comment
   end
 
-  test 'every testcase without a group is a grading error for sum, group_min and raw_sum (the legacy scorer failed here)' do
+  test 'every testcase without a group fails as the legacy scorer did: NoGroup propagates out of the Scorer, not a GraderError' do
     %i[sum group_min raw_sum].each do |type|
       @sub.evaluations.delete_all
       ds = build(type, [[nil, 10, 'x', :correct, 1, 1, 1], [nil, 10, 'y', :wrong, 0, 1, 1]])
       sub = Submission.find(@sub.id)
-      err = assert_raises(GraderError, "#{type}") { Scorer.new('pin-worker', 97).process(sub, ds) }
-      assert_equal "no testcase of the dataset has a group (Sub ##{@sub.id})", err.message
+      err = assert_raises(ScoreMath::NoGroup, type.to_s) { Scorer.new('pin-worker', 97).process(sub, ds) }
+      refute_kind_of GraderError, err
+      assert_equal 'the scoring needs a testcase group and found none to use', err.message
     end
   end
 end

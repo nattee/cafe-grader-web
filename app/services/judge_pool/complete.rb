@@ -167,7 +167,7 @@ module JudgePool
 
     # T9, T10, T10a, T11 (and fetch_failed): the failure report.
     def infrastructure_error(job, failure)
-      completed_event(job, 'infrastructure_error') # before the attempt count moves: both events carry this attempt
+      completed_event(job, 'infrastructure_error') # before the failure is applied: both events carry this attempt
       transition = Faults.apply!(job, @worker, failure)
       @settle = { transition: transition, dataset_id: job.dataset_id }
       ok(transition: transition.to_s)

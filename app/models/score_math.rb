@@ -17,11 +17,13 @@ module ScoreMath
   # The weights that count are all zero (the score would divide by zero).
   class ZeroWeight < StandardError; end
 
-  # No testcase of the dataset has a group (or the highest group is not above
-  # 0 and a nil group comes first): the legacy scorer failed here with a
-  # NoMethodError, and the grading ends in an error as before.
+  # The legacy scorer failed with a NoMethodError where this is raised: no
+  # testcase has a group, or the groups are all 0 or below and a testcase with
+  # no group sorts first, so no group number is found to count from. The legacy
+  # grader retried three times and ended in its generic grading error; the pool
+  # ends the job at once (T6b).
   class NoGroup < StandardError
-    def initialize(msg = 'no testcase of the dataset has a group') = super
+    def initialize(msg = 'the scoring needs a testcase group and found none to use') = super
   end
 
   # The text of Evaluation::RESULT_CODE, by result key (kept here so this file

@@ -53,8 +53,9 @@ class Scorer
       grading_text = ScoreMath.grading_text(rows)
     rescue ScoreMath::ZeroWeight
       raise GraderError.new("All testcase weights are zero for Sub ##{@sub.id}", submission_id: @sub.id)
-    rescue ScoreMath::NoGroup => e
-      raise GraderError.new("#{e.message} (Sub ##{@sub.id})", submission_id: @sub.id)
+    # ScoreMath::NoGroup is not rescued: as the NoMethodError it replaces, it
+    # reaches the grader's generic rescue (three tries, then the generic
+    # grading error).
     end
 
     # calculate time

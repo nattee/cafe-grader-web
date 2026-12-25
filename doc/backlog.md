@@ -1525,4 +1525,4 @@ page's second submit button outside the form via `form=`.
 
 ### Scoring: dataset with no testcase group
 
-Scoring: a dataset whose testcases all have no group ends in a grading error (kept from the legacy scorer, pinned 2026-12-25); decide whether to score it as one group.
+Scoring: a dataset whose testcases all have no group, or whose groups are all 0 or below with a no-group testcase sorting first, ends in a grading error (legacy: NoMethodError, three tries, then the generic error; pool: ScoreMath::NoGroup, ends at once; both kept from the legacy scorer, pinned 2026-12-25); decide whether to score it as one group.

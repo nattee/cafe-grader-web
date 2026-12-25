@@ -284,7 +284,7 @@ class JudgePoolCompleteTest < ActiveSupport::TestCase
     assert_equal 200, complete(job, token, outcome: 'done').status
     sub = Submission.find(job.arg)
     assert job.reload.error?
-    assert_equal "no testcase of the dataset has a group (Sub ##{sub.id})", job.result
+    assert_equal "the scoring needs a testcase group and found none to use (Sub ##{sub.id})", job.result
     assert_equal 'grader_error', sub.status
     assert_equal job.result, sub.grader_comment
   end

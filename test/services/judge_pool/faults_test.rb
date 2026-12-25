@@ -44,7 +44,7 @@ class JudgePoolFaultsTest < ActionDispatch::IntegrationTest
     assert_equal 'Internal grading error after 3 retries, please rejudge.', Submission.find(job.arg).grader_comment
   end
 
-  test 'T9: the excluded worker does not get the job back for a minute, and does after it' do
+  test 'T9: the excluded worker does not get the job back for a minute' do
     job, token = leased
     fail_with(job, token, 'agent_exception')
     assert_empty JudgePool::Claim.new(@worker, max: 1, capabilities: %w[lang:cpp]).call

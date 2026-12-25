@@ -8,10 +8,12 @@ class Job < ApplicationRecord
 
   # True once the pool columns exist. A legacy judge host may run this code
   # before its web host has migrated, so every line of the legacy path that
-  # would name a pool column asks here first. Memoised per process.
+  # would name a pool column asks here first. It tests the newest pool column
+  # (change this when a later migration adds one), so a database migrated
+  # half-way counts as not migrated. Memoised per process.
   def self.pool_schema?
     return @pool_schema if defined?(@pool_schema)
-    @pool_schema = column_names.include?('shadow')
+    @pool_schema = column_names.include?('spent_attempts')
   end
 
   scope :oldest_waiting, -> { where(status: :wait) }

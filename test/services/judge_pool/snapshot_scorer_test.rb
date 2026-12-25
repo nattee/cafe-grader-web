@@ -9,7 +9,7 @@ class JudgePoolSnapshotScorerTest < ActiveSupport::TestCase
 
   def res(id, result, score, time = 5, mem = 50) = { testcase_id: id, result: result, score: score, time: time, memory: mem }
 
-  test 'the snapshot weights decide, and the live testcases are never read' do
+  test 'the snapshot weights decide; the live testcases are read only for the order of their code names' do
     env = envelope([tc(1, 1, 90, 'a'), tc(2, 1, 10, 'b')])
     out = JudgePool::SnapshotScorer.new(env, [res(1, 'correct', 1, 7, 70), res(2, 'wrong', 0, 9, 20)]).call
     assert_equal BigDecimal('90'), out[:points]

@@ -49,7 +49,8 @@ module JudgePool
         sub = Submission.find_by(id: job.arg)
         if sub && !sub.set_grading_error(message_for_user.presence || GRADING_ERROR_FOR_USER)
           Rails.logger.warn("[JudgePool::Attempt] job #{job.id}: submission #{sub.id} could not be saved: #{sub.errors.full_messages.to_sentence.truncate(200)}")
-          job.update_columns(result: "#{job.result} (submission could not be saved)"[0, RESULT_LIMIT])
+          note = ' (submission could not be saved)'
+          job.update_columns(result: job.result.to_s[0, RESULT_LIMIT - note.length] + note)
         end
       end
       :error
