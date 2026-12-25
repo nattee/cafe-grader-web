@@ -137,9 +137,13 @@ class GradersController < ApplicationController
   # whose submission was deleted, rejudged or graded since stays an error.
   def retry_error_job
     job = Job.find(params[:job_id])
-    if Job.split_retryable([job]).first.any?
-      job.update(status: :wait, result: nil)
-      reset_grade_job_attempts(Job.where(id: job.id))
+    requeued =
+      if job.jt_grade?
+        job.retry_from_error!
+      elsif Job.split_retryable([job]).first.any?
+        job.update(status: :wait, result: nil)
+      end
+    if requeued
       @toast = { title: "Grader", body: "Job ##{job.id} re-queued." }
     else
       @toast = { title: "Grader", type: :warning,
@@ -153,8 +157,11 @@ class GradersController < ApplicationController
 
   def retry_all_error_jobs
     retryable, skipped = Job.split_retryable(Job.where(status: :error).select(:id, :arg, :job_type, :parent_job_id).to_a)
-    count = Job.where(id: retryable.map(&:id), status: :error).update_all(status: :wait, result: nil)
-    reset_grade_job_attempts(Job.where(id: retryable.map(&:id), status: :wait))
+    grade_rows, legacy_rows = retryable.partition(&:jt_grade?)
+    count = Job.where(id: legacy_rows.map(&:id), status: :error, job_type: Job::LEGACY_TYPES)
+               .update_all(status: :wait, result: nil)
+    # a grade row changes state in its own locked transaction, checks repeated
+    grade_rows.each { |row| row.retry_from_error! ? count += 1 : skipped << row }
     body = "#{count} error #{'job'.pluralize(count)} re-queued."
     body += " #{skipped.size} skipped: their submission was deleted, rejudged or graded since." if skipped.any?
     @toast = { title: "Grader", body: body }
@@ -163,14 +170,6 @@ class GradersController < ApplicationController
       format.html { redirect_to grader_processes_path, flash: { notice: @toast[:body] } }
     end
   end
-
-  # T18: a retried grade row starts its attempts over (and a pool worker that
-  # failed it may take it again); legacy rows have none of these columns' use.
-  def reset_grade_job_attempts(scope)
-    return unless Job.pool_schema?
-    scope.where(job_type: :grade).update_all(attempts: 0, excluded_worker_ids: [], lease_token: nil)
-  end
-  private :reset_grade_job_attempts
 
   def clear_all_error_jobs
     count = Job.where(status: :error).delete_all

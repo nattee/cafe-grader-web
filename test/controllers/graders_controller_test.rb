@@ -130,6 +130,26 @@ class GradersControllerTest < ActionDispatch::IntegrationTest
     assert_equal 3, stale.attempts
   end
 
+  test "retry all counts legacy and current grade rows and skips a stale grade row" do
+    sign_in_as("admin", "admin")
+    Job.where(status: :error).delete_all
+    legacy_sub = submissions(:add1_by_admin)
+    legacy_sub.update!(status: :grader_error)
+    legacy = Job.create!(job_type: :compile, arg: legacy_sub.id, status: :error)
+    other = Submission.where.not(id: legacy_sub.id).first
+    other.update_columns(status: Submission.statuses[:grader_error])
+    current = errored_grade_job(other)
+    stale = Job.add_grade_job(other, datasets(:ds_add), 0, envelope: {'job' => {}})
+    stale.update_columns(status: Job.statuses[:error])
+    post retry_all_error_jobs_grader_processes_path, as: :turbo_stream
+    assert_response :success
+    assert legacy.reload.wait?
+    assert current.reload.wait?
+    assert stale.reload.error?
+    assert_match "2 error jobs re-queued", response.body
+    assert_match "1 skipped", response.body
+  end
+
   test "admin can clear all error jobs" do
     sign_in_as("admin", "admin")
     initial_count = Job.where(status: :error).count

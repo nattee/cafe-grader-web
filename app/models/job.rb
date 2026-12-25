@@ -185,6 +185,10 @@ class Job < ApplicationRecord
 
   SUPERSEDED_RESULT = 'superseded by rejudge'.freeze
 
+  # Intent: errors EVERY waiting or processing row of the submission, legacy,
+  # pool and shadow alike (spec 7.8 T16: a rejudge supersedes the shadow job
+  # together with the live generation).
+  #
   # Called first by Submission#add_judge_job: the submission's waiting and
   # processing jobs become errors, so a waiting one is never claimed and a
   # processing one stops at its next chain check. Returns the row count.
@@ -195,6 +199,17 @@ class Job < ApplicationRecord
 
   def superseded!
     update(status: :error, result: SUPERSEDED_RESULT)
+  end
+
+  # T18: an error grade job back to the queue. One transaction, row locked,
+  # the checks repeated under the lock; one write.
+  def retry_from_error!
+    Job.transaction do
+      job = Job.lock.find(id)
+      next false unless job.error? && Job.split_retryable([job]).first.any?
+      job.update!(status: :wait, result: nil, attempts: 0, excluded_worker_ids: [], lease_token: nil)
+      true
+    end
   end
 
   # A submission in one of these has finished its newest grading, so an error
