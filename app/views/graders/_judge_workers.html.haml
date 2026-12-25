@@ -1,0 +1,55 @@
+-# Judge workers of the pool (judge pool phase 1): registration, token
+-# rotation, revoke, pause. No worker program exists yet.
+.card.shadow-sm.mb-4#judge-workers
+  .card-body
+    .d-flex.align-items-start.mb-3
+      .bg-primary-subtle.text-primary.rounded-3.d-flex.align-items-center.justify-content-center.me-3{ style: "width: 48px; height: 48px; flex-shrink: 0;" }
+        %span.mi.md-36.fill hub
+
+      .flex-grow-1
+        %h5.fw-bold.text-dark.mb-0 Judge Workers
+        .text-secondary.small
+          = pluralize(@judge_workers.size, 'worker')
+          registered
+
+    #judge-worker-token
+    = form_with url: judge_workers_path, method: :post, class: 'd-flex gap-2 mb-3', data: {turbo: true} do |f|
+      = f.text_field :name, class: 'form-control form-control-sm', placeholder: 'Worker name', required: true
+      = f.submit 'Add worker', class: 'btn btn-sm btn-primary'
+
+    - if @judge_workers.any?
+      .table-responsive
+        %table.table.table-hover.align-middle.mb-0
+          %thead
+            %tr.text-secondary.small
+              %th Name
+              %th Created by
+              %th Status
+              %th.text-end
+          %tbody
+            - @judge_workers.each do |w|
+              %tr{id: dom_id(w)}
+                %td= w.name
+                %td.small.text-secondary= w.created_by&.login
+                %td
+                  - if w.revoked?
+                    %span.badge.text-bg-danger revoked
+                  - elsif w.paused_any?
+                    %span.badge.text-bg-warning paused
+                  - else
+                    %span.badge.text-bg-success active
+                %td
+                  - unless w.revoked?
+                    .d-flex.gap-1.justify-content-end
+                      - if w.paused
+                        = button_to resume_judge_worker_path(w), class: 'btn btn-outline-primary border-0 py-1 px-2', form: {class: 'd-inline', data: {turbo: true}} do
+                          %span.mi play_arrow
+                      - else
+                        = button_to pause_judge_worker_path(w), class: 'btn btn-outline-secondary border-0 py-1 px-2', form: {class: 'd-inline', data: {turbo: true}} do
+                          %span.mi pause
+                      .dropdown
+                        %button.btn.btn-outline-secondary.border-0.py-1.px-2{type: 'button', data: {bs_toggle: 'dropdown'}}
+                          %span.mi more_horiz
+                        %ul.dropdown-menu.dropdown-menu-end
+                          %li= button_to 'Rotate token', rotate_judge_worker_path(w), class: 'dropdown-item', form: {class: 'd-inline', data: {turbo: true}}
+                          %li= button_to 'Revoke', revoke_judge_worker_path(w), class: 'dropdown-item text-danger', form: {class: 'd-inline', data: {turbo: true, 'turbo-confirm': "Revoke #{w.name}? Its token stops working at once."}}

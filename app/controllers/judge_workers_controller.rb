@@ -1,0 +1,75 @@
+class JudgeWorkersController < ApplicationController
+  before_action :admin_authorization
+  before_action :set_worker, except: :create
+
+  def create
+    worker = JudgeWorker.new(name: params[:name].to_s.strip)
+    unless worker.valid?
+      @toast = { title: 'Judge worker', type: :warning, body: worker.errors.full_messages.to_sentence }
+      return respond_toast
+    end
+    AuditLog.paused do
+      worker, @token = JudgeWorker.issue!(name: worker.name, created_by: current_user)
+      AuditLog.record!(auditable: worker, action: 'create_worker', object_changes: { 'name' => [nil, worker.name] })
+    end
+    @worker = worker
+    render 'token'
+  rescue ActiveRecord::RecordNotUnique
+    @toast = { title: 'Judge worker', type: :warning, body: 'Name has already been taken' }
+    respond_toast
+  end
+
+  def update
+    @worker.update(params.permit(:max_concurrency, :max_runners_per_job, :allowed_kinds).transform_values(&:presence))
+    @toast = { title: 'Judge worker', body: "#{@worker.name} updated." }
+    respond_toast
+  end
+
+  def rotate
+    return revoked_toast if @worker.revoked?
+    AuditLog.paused do
+      @token = @worker.rotate_token!
+      AuditLog.record!(auditable: @worker, action: 'rotate_token')
+    end
+    render 'token'
+  end
+
+  def revoke
+    AuditLog.paused do
+      @worker.revoke!
+      AuditLog.record!(auditable: @worker, action: 'revoke_token', object_changes: { 'revoked_at' => [nil, @worker.revoked_at] })
+    end
+    @toast = { title: 'Judge worker', body: "#{@worker.name} revoked." }
+    respond_toast
+  end
+
+  def pause
+    @worker.update(paused: true, pause_reason: params[:reason].to_s.strip.presence)
+    @toast = { title: 'Judge worker', body: "#{@worker.name} paused." }
+    respond_toast
+  end
+
+  def resume
+    @worker.update(paused: false, pause_reason: nil)
+    @toast = { title: 'Judge worker', body: "#{@worker.name} resumed." }
+    respond_toast
+  end
+
+  private
+
+  def set_worker
+    @worker = JudgeWorker.find(params[:id])
+  end
+
+  def revoked_toast
+    @toast = { title: 'Judge worker', type: :warning, body: "#{@worker.name} is revoked." }
+    respond_toast
+  end
+
+  def respond_toast
+    respond_to do |format|
+      format.turbo_stream { render 'turbo_toast' }
+      format.html { redirect_to grader_processes_path, flash: { notice: @toast[:body] } }
+    end
+  end
+end

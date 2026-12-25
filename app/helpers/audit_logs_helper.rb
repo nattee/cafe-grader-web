@@ -19,6 +19,8 @@ module AuditLogsHelper
       label_for(log, fallback) { |cp| "#{cp.contest&.name} / #{cp.problem&.name}" }
     when 'ContestUser'
       label_for(log, fallback) { |cu| "#{cu.contest&.name} / #{cu.user&.login}" }
+    when 'JudgeWorker'
+      label_for(log, fallback) { |w| w.name }
     else
       fallback
     end
@@ -82,6 +84,12 @@ module AuditLogsHelper
       icon_badge 'published_with_changes', 'viva grade made current', 'bg-warning-subtle text-warning-emphasis'
     when 'viva_retake_grant'
       icon_badge 'restart_alt', 'viva attempt allowed', 'bg-warning-subtle text-warning-emphasis'
+    when 'create_worker'
+      icon_badge 'add_circle', 'judge worker created', 'bg-success-subtle text-success-emphasis'
+    when 'rotate_token'
+      icon_badge 'key', 'token rotated', 'bg-warning-subtle text-warning-emphasis'
+    when 'revoke_token'
+      icon_badge 'key_off', 'token revoked', 'bg-danger-subtle text-danger-emphasis'
     else
       badge action, 'bg-secondary-subtle text-secondary-emphasis'
     end

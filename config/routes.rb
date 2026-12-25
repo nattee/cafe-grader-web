@@ -421,6 +421,15 @@ Rails.application.routes.draw do
   end
 
 
+  resources :judge_workers, only: %i[create update] do
+    member do
+      post :rotate
+      post :revoke
+      post :pause
+      post :resume
+    end
+  end
+
   # See how all your routes lay out with "rake routes"
 
   # This is a legacy wild controller route that's not recommended for RESTful applications.

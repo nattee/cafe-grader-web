@@ -1,0 +1,5 @@
+= turbo_stream.update 'judge-worker-token' do
+  .alert.alert-warning.mb-3
+    .fw-semibold= @worker.name
+    %code.user-select-all= @token
+    .small.mt-1 Shown once. Put it in the worker's agent.yml now.

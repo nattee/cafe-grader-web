@@ -6,6 +6,7 @@ class GradersController < ApplicationController
 
   def index
     @graders = GraderProcess.all
+    @judge_workers = JudgeWorker.order(:name).includes(:created_by)
     @wait_count = Job.where(status: :wait).group(:job_type).count
     @error_count = Job.where(status: :error).count
     @error_jobs = Job.where(status: :error).order(updated_at: :desc).limit(50) if @error_count > 0

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_02_100000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_25_100000) do
   create_table "active_storage_attachments", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
     t.string "name", null: false
     t.string "record_type", null: false
@@ -285,6 +285,33 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_100000) do
     t.index ["arg"], name: "index_jobs_on_arg"
     t.index ["parent_job_id"], name: "index_jobs_on_parent_job_id"
     t.index ["status", "priority", "id"], name: "index_jobs_on_status_priority_id", order: { priority: :desc }
+  end
+
+  create_table "judge_workers", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
+    t.string "name", null: false
+    t.string "token_digest"
+    t.string "previous_token_digest"
+    t.datetime "previous_valid_until"
+    t.integer "protocol_version"
+    t.string "agent_version"
+    t.json "capabilities"
+    t.integer "runners_total"
+    t.integer "runners_busy"
+    t.integer "disk_free_mb"
+    t.datetime "last_heartbeat"
+    t.boolean "paused", default: false, null: false
+    t.string "pause_reason"
+    t.datetime "auto_paused_at"
+    t.string "auto_pause_reason"
+    t.integer "max_concurrency"
+    t.integer "max_runners_per_job"
+    t.string "allowed_kinds"
+    t.json "last_failure"
+    t.bigint "created_by_id"
+    t.datetime "revoked_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["name"], name: "index_judge_workers_on_name", unique: true
   end
 
   create_table "languages", id: :integer, charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
