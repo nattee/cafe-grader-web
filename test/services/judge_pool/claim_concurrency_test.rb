@@ -12,18 +12,28 @@ class JudgePoolClaimConcurrencyTest < ActiveSupport::TestCase
     @env = { 'job' => { 'requires' => [] }, 'language' => { 'compile_wall_s' => 10 },
              'dataset' => { 'wall_limit_s' => 1.0, 'testcases' => [] } }
     @workers = 2.times.map { |i| JudgeWorker.issue!(name: "race#{i}-#{SecureRandom.hex(3)}", created_by: users(:admin))[0] }
+    # one job per submission (a job must be its submission's current generation)
+    @subs = []
     @jobs = 10.times.map do
-      Job.add_grade_job(@sub, @ds, 0, envelope: @env.deep_dup).tap { |j| j.update_columns(requires: []) }
+      sub = @sub.dup
+      sub.number = (Submission.where(user_id: sub.user_id, problem_id: sub.problem_id).maximum(:number) || 0) + 1
+      sub.save!(validate: false)
+      @subs << sub
+      Job.add_grade_job(sub, @ds, 0, envelope: @env.deep_dup).tap do |j|
+        j.update_columns(requires: [])
+        sub.update_columns(current_job_id: j.id)
+      end
     end
   end
 
   teardown do
     Job.where(id: @jobs.map(&:id)).delete_all
+    Submission.where(id: @subs.map(&:id)).delete_all
     JudgeWorker.where(id: @workers.map(&:id)).delete_all
     AuditLog.where(auditable_type: 'JudgeWorker', auditable_id: @workers.map(&:id)).delete_all
   end
 
-  test 'two claims at once never return the same job' do
+  test 'two claims on real connections, smoke (the proof of the race is the take-after-change test)' do
     start = Queue.new
     threads = @workers.map do |w|
       Thread.new do

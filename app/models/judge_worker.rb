@@ -9,7 +9,6 @@ class JudgeWorker < ApplicationRecord
   LIVE_SECONDS = 60
   ROTATION_GRACE = 10.minutes
   KINDS = %w[grade].freeze
-  LEASE_SECONDS = 120
   POLL_MS = 200
   TOKEN_FORMAT = /\Acjw_(\d+)_[A-Za-z0-9_-]{43}\z/
 
@@ -88,7 +87,7 @@ class JudgeWorker < ApplicationRecord
   def policy(lost: [])
     { paused: paused_any?, pause_reason: (paused ? pause_reason : auto_pause_reason), max_concurrency: max_concurrency,
       max_runners_per_job: max_runners_per_job, allowed_kinds: kinds,
-      lease_seconds: LEASE_SECONDS, poll_ms: POLL_MS, lost: lost }
+      lease_seconds: JudgePool::LEASE_SECONDS, poll_ms: POLL_MS, lost: lost }
   end
 
   private

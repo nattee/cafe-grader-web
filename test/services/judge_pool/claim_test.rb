@@ -17,8 +17,12 @@ class JudgePoolClaimTest < ActiveSupport::TestCase
   def job(requires: ['lang:cpp'], dataset: @ds, priority: 0)
     env = @env.deep_dup
     env['job']['requires'] = requires
-    j = Job.add_grade_job(@sub, dataset, priority, envelope: env)
+    sub = @sub.dup
+    sub.number = (Submission.where(user_id: sub.user_id, problem_id: sub.problem_id).maximum(:number) || 0) + 1
+    sub.save!(validate: false)
+    j = Job.add_grade_job(sub, dataset, priority, envelope: env)
     j.update_columns(requires: requires)
+    sub.update_columns(current_job_id: j.id)
     j
   end
 
@@ -166,5 +170,55 @@ class JudgePoolClaimTest < ActiveSupport::TestCase
     assert_nil c.take(a.id)
     assert a.reload.wait?
     assert_equal 0, a.attempts
+  end
+
+  # ---- the policy is read on the locked worker row (T3) ----
+
+  test 'two claims of one worker at max_concurrency 1: the second take gets nothing and leaves its job alone' do
+    a = job
+    b = job
+    @w.update_columns(max_concurrency: 1)
+    c1 = JudgePool::Claim.new(@w, max: 2, capabilities: %w[lang:cpp])
+    c2 = JudgePool::Claim.new(@w, max: 2, capabilities: %w[lang:cpp])
+    assert_equal [a.id, b.id], c1.candidate_ids(1)
+    assert_equal [a.id, b.id], c2.candidate_ids(1)
+    assert_equal a.id, c1.take(a.id).id
+    before = Job.find(b.id).attributes
+    assert_nil c2.take(b.id)
+    assert_equal before, Job.find(b.id).attributes
+  end
+
+  test 'a pause, a revoke or an automatic pause after step 1 stops the claim' do
+    {
+      'manual pause' => { paused: true },
+      'revoke' => { revoked_at: Time.current },
+      'automatic pause' => { auto_paused_at: Time.current }
+    }.each do |what, change|
+      j = job
+      c = JudgePool::Claim.new(@w, max: 1, capabilities: %w[lang:cpp])
+      assert_includes c.candidate_ids(10), j.id, what
+      @w.update_columns(change)
+      before = Job.find(j.id).attributes
+      assert_nil c.take(j.id), what
+      assert_equal before, Job.find(j.id).attributes, what
+      @w.update_columns(paused: false, revoked_at: nil, auto_paused_at: nil)
+    end
+  end
+
+  test 'step 2 leaves a job that is no longer its submission\'s current generation' do
+    a = job
+    c = JudgePool::Claim.new(@w, max: 1, capabilities: %w[lang:cpp])
+    assert_equal [a.id], c.candidate_ids(1)
+    Submission.find(a.arg).update_columns(current_job_id: a.id + 1)
+    before = Job.find(a.id).attributes
+    assert_nil c.take(a.id)
+    assert_equal before, Job.find(a.id).attributes
+  end
+
+  test 'a shadow job is claimed whatever the current generation is' do
+    a = job
+    a.update_columns(shadow: true)
+    Submission.find(a.arg).update_columns(current_job_id: nil)
+    assert_equal [a.id], claim(@w, max: 1).map(&:id)
   end
 end

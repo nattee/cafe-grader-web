@@ -20,8 +20,9 @@ class JudgePoolCeilingTest < ActiveSupport::TestCase
   test('claim stage with an initializer') { assert_in_delta 60 + 2 + 120 + 21 + 10 + 60, JudgePool::Ceiling.claim_s(env(initializer: 'init.rb')), 0.01 }
   test('run stage') { assert_in_delta 14 * (3.0 + 5) + 60, JudgePool::Ceiling.run_s(env), 0.01 }
   test('run stage with its own checker') { assert_in_delta 14 * (3.0 + 5 + 30) + 60, JudgePool::Ceiling.run_s(env(checker: true)), 0.01 }
-  test('a 0.1 s limit: the run stage is above what isolate allows') do
-    assert_operator JudgePool::Ceiling.run_s(env(wall: 1.2, n: 1)), :>, 1.2 + 5
+  test('a 0.1 s limit (wall 1.2 s) and one testcase') do
+    # isolate may take 1.2 s of wall; the ceiling adds 5 s of box setup and the 60 s stage margin
+    assert_in_delta 1.2 + 5 + 60, JudgePool::Ceiling.run_s(env(wall: 1.2, n: 1)), 0.001
   end
   test('the wait stage is ten minutes') { assert_equal 600, JudgePool::Ceiling::WAIT_S }
 

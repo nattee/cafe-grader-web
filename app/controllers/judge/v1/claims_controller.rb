@@ -8,7 +8,7 @@ class Judge::V1::ClaimsController < Judge::V1::BaseController
              with: -> { render json: { error: 'too many claims' }, status: :too_many_requests }
 
   # Body: {max, capabilities, lanes}. `lanes` is accepted and not used. A
-  # missing or bad `max` is 0 jobs; a large one is cut to the claim's own cap.
+  # missing or bad `max` (negative, not a number, above the integer range) is dropped: 0 jobs; one above 16 is cut to 16 by the claim.
   def create
     jobs = JudgePool::Claim.new(@judge_worker, max: int_param(:max) || 0, capabilities: capabilities_param).call
     base_url = request.base_url + request.script_name

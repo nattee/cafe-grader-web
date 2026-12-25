@@ -30,7 +30,7 @@ RSpec.describe "Judge API heartbeat", type: :request, openapi_spec: "judge/v1.ya
           runners_busy: { type: :integer },
           disk_free_mb: { type: :integer },
           auto_paused: { type: :object, nullable: true, properties: { reason: { type: :string } } },
-          jobs: { type: :array, items: { type: :object, properties: { job_id: { type: :integer }, lease: { type: :string } } } }
+          jobs: { type: :array, description: "The {job_id, lease} pairs the worker holds; pairs beyond the 256th are ignored", items: { type: :object, properties: { job_id: { type: :integer }, lease: { type: :string } } } }
         }
       }
       let(:body) { beat }
@@ -177,8 +177,37 @@ RSpec.describe "Judge API heartbeat", type: :request, openapi_spec: "judge/v1.ya
       late.update_columns(deadline_at: 1.second.ago)
       old = leased_job
       old.update_columns(status: Job.statuses[:error])
+      before = [late, old].map { |j| Job.find(j.id).attributes }
       reply = beat!([{ job_id: late.id, lease: 'tok-current' }, { job_id: old.id, lease: 'tok-current' }])
       expect(reply["lost"]).to match_array([late.id, old.id])
+      expect([late, old].map { |j| Job.find(j.id).attributes }).to eq(before)
+    end
+
+    it "does not list an id as lost when another pair for it was renewed" do
+      job = leased_job
+      reply = beat!([{ job_id: job.id, lease: 'tok-old' }, { job_id: job.id, lease: 'tok-current' }])
+      expect(reply["lost"]).to eq([])
+      reply = beat!([{ job_id: job.id, lease: 'tok-current' }, { job_id: job.id, lease: 'tok-old' }])
+      expect(reply["lost"]).to eq([])
+    end
+
+    it "leaves a pair whose row is locked by someone else right now out of both lists" do
+      busy = leased_job
+      gone = 999_999_999
+      before = Job.find(busy.id).attributes
+      # the SKIP LOCKED lookup finds nothing, as when another connection holds the row
+      allow(Job).to receive(:lock).with('FOR UPDATE SKIP LOCKED').and_return(Job.none)
+      reply = beat!([{ job_id: busy.id, lease: 'tok-current' }, { job_id: gone, lease: 'x' }])
+      expect(reply["lost"]).to eq([gone]) # the unknown id is still lost, the busy row is neither
+      expect(Job.find(busy.id).attributes).to eq(before)
+    end
+
+    it "answers the policy, not a 500, when a row lock times out" do
+      job = leased_job
+      allow(Job).to receive(:lock).with('FOR UPDATE SKIP LOCKED').and_raise(ActiveRecord::LockWaitTimeout)
+      reply = beat!([{ job_id: job.id, lease: 'tok-current' }])
+      expect(response).to have_http_status(:ok)
+      expect(reply["lost"]).to eq([])
     end
 
     it "drops pairs it cannot read and does not fail" do

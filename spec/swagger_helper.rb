@@ -270,7 +270,7 @@ RSpec.configure do |config|
         ClaimReply: {
           type: :object, additionalProperties: false,
           properties: {
-            jobs: { type: :array, items: { type: :object, description: "A job envelope (spec 6.3) with job.id, job.attempt, job.lease and server filled in" } },
+            jobs: { type: :array, items: { type: :object, description: "A job envelope as in lib/cafe_judge/envelope_schema.json (files form, with lease): job.id, job.attempt, job.lease and server are filled in" } },
             retry_after_ms: { type: :integer, description: "0 when jobs are returned, else the poll interval" }
           },
           required: %w[jobs retry_after_ms]

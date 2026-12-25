@@ -18,11 +18,17 @@ paths:
       - "$ref": "#/components/parameters/JudgeAgent"
       responses:
         '200':
-          description: values a worker sends are bounded, never an exception
+          description: the claimed jobs
           content:
             application/json:
               schema:
                 "$ref": "#/components/schemas/ClaimReply"
+        '503':
+          description: the server's database has no pool schema yet
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
         '401':
           description: no, unknown or revoked token
           content:
@@ -163,6 +169,8 @@ paths:
                       type: string
                 jobs:
                   type: array
+                  description: The {job_id, lease} pairs the worker holds; pairs beyond
+                    the 256th are ignored
                   items:
                     type: object
                     properties:
@@ -234,8 +242,9 @@ components:
           type: array
           items:
             type: object
-            description: A job envelope (spec 6.3) with job.id, job.attempt, job.lease
-              and server filled in
+            description: 'A job envelope as in lib/cafe_judge/envelope_schema.json
+              (files form, with lease): job.id, job.attempt, job.lease and server
+              are filled in'
         retry_after_ms:
           type: integer
           description: 0 when jobs are returned, else the poll interval

@@ -44,7 +44,7 @@ RSpec.describe "Judge API claim", type: :request, openapi_spec: "judge/v1.yaml" 
         }
       }
 
-      response "200", "the jobs taken, each as an envelope" do
+      response "200", "the claimed jobs" do
         schema "$ref" => "#/components/schemas/ClaimReply"
 
         it "returns a valid envelope carrying the attempt, the lease and the server" do |example|
@@ -68,7 +68,7 @@ RSpec.describe "Judge API claim", type: :request, openapi_spec: "judge/v1.yaml" 
         end
       end
 
-      response "200", "no job" do
+      response "200", "the claimed jobs" do
         schema "$ref" => "#/components/schemas/ClaimReply"
 
         it "answers an empty list and 200 ms to wait" do |example|
@@ -78,7 +78,7 @@ RSpec.describe "Judge API claim", type: :request, openapi_spec: "judge/v1.yaml" 
         end
       end
 
-      response "200", "values a worker sends are bounded, never an exception" do
+      response "200", "the claimed jobs" do
         schema "$ref" => "#/components/schemas/ClaimReply"
 
         context "a bad max" do
@@ -101,6 +101,12 @@ RSpec.describe "Judge API claim", type: :request, openapi_spec: "judge/v1.yaml" 
             expect(JSON.parse(response.body)["jobs"].size).to eq(1)
           end
         end
+      end
+
+      response "503", "the server's database has no pool schema yet" do
+        schema "$ref" => "#/components/schemas/Error"
+        before { allow(Job).to receive(:pool_schema?).and_return(false) }
+        run_test!
       end
 
       response "401", "no, unknown or revoked token" do

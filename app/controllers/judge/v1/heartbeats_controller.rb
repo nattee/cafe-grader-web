@@ -27,31 +27,52 @@ class Judge::V1::HeartbeatsController < Judge::V1::BaseController
 
   private
 
+  # Pairs beyond the 256th are ignored (neither renewed nor lost).
   MAX_PAIRS = 256
 
   # The reported {job_id, lease} pairs. Each is checked in its own transaction
-  # with the job row locked (spec 6.2 rule 1); a pair that passes renews the
-  # lease, any other is `lost`. A job id that is not an integer cannot be
-  # listed and is dropped; an unknown id is lost.
+  # with the job row locked SKIP LOCKED (spec 6.2 rule 1); a pair that passes
+  # renews the lease, any other is `lost`. A job id that is not an integer
+  # cannot be listed and is dropped; an id with no row is lost. A row that
+  # exists but is locked by someone else right now is left out of both lists:
+  # the next beat settles it. An id renewed by one of its pairs is never lost
+  # (an old attempt's pair beside the current one).
   def renew_leases
     raw = params[:jobs]
     return [] unless raw.is_a?(Array)
     lost = []
+    renewed = []
     raw.first(MAX_PAIRS).each do |pair|
       next unless pair.is_a?(ActionController::Parameters)
       id = pair[:job_id]
       id = id.to_i if id.is_a?(String) && id.match?(/\A\d{1,18}\z/)
       next unless id.is_a?(Integer) && id.positive?
       token = pair[:lease]
-      Job.transaction do
-        job = Job.lock.find_by(id: id, job_type: :grade)
-        if job && JudgePool::Lease.check(job, worker: @judge_worker, token: token.is_a?(String) ? token : nil).nil?
-          JudgePool::Lease.extend!(job)
-        else
-          lost << id
-        end
+      token = nil unless token.is_a?(String)
+      case renew_pair(id, token)
+      when :renewed then renewed << id
+      when :lost then lost << id
       end
     end
-    lost.uniq
+    (lost - renewed).uniq
+  end
+
+  # :renewed, :lost or :busy (locked right now; says nothing).
+  def renew_pair(id, token)
+    Job.transaction do
+      job = Job.lock('FOR UPDATE SKIP LOCKED').find_by(id: id, job_type: :grade)
+      if job.nil?
+        next(Job.where(id: id, job_type: :grade).exists? ? :busy : :lost)
+      end
+      if JudgePool::Lease.check(job, worker: @judge_worker, token: token).nil?
+        JudgePool::Lease.extend!(job)
+        :renewed
+      else
+        :lost
+      end
+    end
+  rescue ActiveRecord::Deadlocked, ActiveRecord::LockWaitTimeout => e
+    Rails.logger.warn("[Judge heartbeat] worker #{@judge_worker.id} job #{id}: #{e.class}")
+    :busy
   end
 end
