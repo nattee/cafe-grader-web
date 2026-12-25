@@ -48,13 +48,15 @@ module JudgePool
     # committed. Quarantines when `failed` or `swept` events of this class exist
     # for at least THRESHOLD different jobs of the dataset within WINDOW (this
     # job included). Returns true when it quarantined.
+    # `job` may be a job (anything with #dataset_id) or the dataset id.
     def self.escalate!(job, failure_class)
-      return false if job.dataset_id.nil?
+      dataset_id = job.respond_to?(:dataset_id) ? job.dataset_id : job
+      return false if dataset_id.nil?
 
-      n = recent_fault_jobs(job.dataset_id, failure_class)
+      n = recent_fault_jobs(dataset_id, failure_class)
       return false if n < THRESHOLD
 
-      dataset = Dataset.find_by(id: job.dataset_id)
+      dataset = Dataset.find_by(id: dataset_id)
       return false unless dataset
 
       set!(dataset, reason: "#{THRESHOLD} jobs failed with #{failure_class} within #{WINDOW.in_minutes.to_i} minutes",

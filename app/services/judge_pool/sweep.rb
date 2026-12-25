@@ -45,7 +45,7 @@ module JudgePool
     # After the job's transaction has committed (no job lock held): three
     # ceiling faults of one dataset quarantine it. Never changes the sweep.
     def self.escalate(fault)
-      Quarantine.escalate!(Struct.new(:id, :dataset_id).new(fault[0], fault[1]), fault[2])
+      Quarantine.escalate!(fault[1], fault[2])
     rescue StandardError => e
       Rails.logger.warn("[JudgePool::Sweep] job #{fault[0]}: escalation failed: #{e.class}: #{e.message.to_s.truncate(200)}")
     end

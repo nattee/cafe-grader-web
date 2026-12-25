@@ -86,15 +86,6 @@ class JudgePoolQuarantineTest < ActiveSupport::TestCase
     assert_equal 1, n
   end
 
-  test 'the escalation count is driven by the (event_type, at) index' do
-    rel = JudgePool::Quarantine.fault_events(@ds.id, 10.minutes.ago, %w[failed swept])
-    plan = ActiveRecord::Base.connection.select_all("EXPLAIN #{rel.to_sql}").to_a
-    events = plan.find { |r| r['table'] == 'judge_job_events' }
-    assert_equal 'index_judge_job_events_on_event_type_and_at', events['key'],
-                 "optimizer chose #{events['key'].inspect} (type #{events['type']}) on this table"
-    assert_equal 'range', events['type']
-  end
-
   test 'set! is guarded: the first reason wins and only one audit row is written' do
     assert JudgePool::Quarantine.set!(@ds, reason: 'a' * 400, note: 'n1')
     refute JudgePool::Quarantine.set!(@ds, reason: 'second', note: 'n2')
@@ -200,5 +191,97 @@ class JudgePoolQuarantineTest < ActiveSupport::TestCase
     assert_equal [nil, 'console'], row.object_changes['actor']
     assert_equal 'Job', row.auditable_type
     assert job.reload.process?
+  end
+
+  test 'unclaimable: the only live worker allows no grade kind' do
+    job = enqueue_poolable
+    travel 6.minutes do
+      @worker.update_columns(last_heartbeat: Time.current)
+      assert_empty JudgeRouting.unclaimable # able
+      @worker.update_columns(allowed_kinds: 'other') # as Claim: its kinds lack grade
+      assert_equal [job.id], JudgeRouting.unclaimable.flat_map { |g| g[:job_ids] }
+    end
+  end
+
+  test 'unclaimable never lists a job of a quarantined dataset, also with no usable worker' do
+    job = enqueue_poolable
+    JudgePool::Quarantine.set!(@ds, reason: 'x', note: 'n')
+    travel 6.minutes do
+      assert_empty JudgeRouting.unclaimable
+    end
+    JudgePool::Quarantine.release!(@ds)
+    travel 6.minutes do
+      assert_equal [job.id], JudgeRouting.unclaimable.flat_map { |g| g[:job_ids] }
+    end
+  end
+
+  test 'send_to_legacy! survives a failing job: the others convert and one audit row counts both' do
+    jobs = Array.new(3) { new_job }
+    real = JudgeRouting.method(:convert_to_legacy!)
+    calls = 0
+    JudgeRouting.stub(:convert_to_legacy!, ->(*a, **k) { (calls += 1) == 2 ? raise('boom') : real.call(*a, **k) }) do
+      assert_equal 2, JudgeRouting.send_to_legacy!(jobs)
+    end
+    assert_equal 2, jobs.count { |j| j.reload.error? }
+    row = AuditLog.where(action: 'send_to_legacy').sole
+    assert_equal [nil, 2], row.object_changes['converted_count']
+    assert_equal [nil, 1], row.object_changes['failed_count']
+  end
+
+  test 'send_to_legacy! skips a shadow job and a nonexistent id' do
+    shadow = new_job
+    shadow.update_columns(shadow: true)
+    assert_equal 0, JudgeRouting.send_to_legacy!([shadow.id, 999_999_999])
+    assert shadow.reload.wait?
+    assert_equal 0, AuditLog.where(action: 'send_to_legacy').count
+  end
+
+  test 'send_to_legacy! takes at most 1000 ids and says it truncated' do
+    job = new_job
+    ids = [job.id] + (1..1_100).map { |i| 900_000_000_000 + i }
+    assert_equal 1, JudgeRouting.send_to_legacy!(ids)
+    assert_equal [nil, 1_101], AuditLog.where(action: 'send_to_legacy').sole.object_changes['truncated_from']
+  end
+
+  test 'a failed and a swept event of one job count once' do
+    job = new_job
+    JudgeJobEvent.append!(job, type: 'failed', payload: { class: 'timeout' })
+    JudgeJobEvent.append!(job, type: 'swept', payload: { class: 'timeout', reason: 'ceiling' })
+    assert_equal 1, JudgePool::Quarantine.recent_fault_jobs(@ds.id, 'timeout')
+  end
+
+  test 'faults of three jobs at minutes 0, 4 and 9 quarantine' do
+    t0 = Time.current
+    jobs = []
+    [0, 4, 9].each do |m|
+      travel_to(t0 + m.minutes) do
+        jobs << new_job
+        fail_job(jobs.last, 'isolate_failed')
+        jobs.last.update_columns(status: Job.statuses[:error])
+      end
+    end
+    assert quarantined?(jobs.first)
+  end
+end
+
+# ANALYZE TABLE commits implicitly, so this one runs outside a transaction and
+# deletes every row it creates.
+class JudgePoolQuarantineIndexTest < ActiveSupport::TestCase
+  self.use_transactional_tests = false
+
+  test 'the escalation count is driven by the (event_type, at) index' do
+    ids = nil
+    rows = Array.new(200) { |i| { job_id: 900_000_000_001, attempt: 0, seq: i + 1, event_type: 'note', at: Time.current, payload: {} } } +
+           Array.new(3) { |i| { job_id: 900_000_000_001, attempt: 1, seq: i + 1, event_type: 'failed', at: Time.current, payload: { class: 'timeout' } } }
+    JudgeJobEvent.insert_all(rows)
+    ActiveRecord::Base.connection.execute('ANALYZE TABLE judge_job_events')
+    rel = JudgePool::Quarantine.fault_events(1, 10.minutes.ago, %w[failed swept])
+    plan = ActiveRecord::Base.connection.select_all("EXPLAIN #{rel.to_sql}").to_a
+    events = plan.find { |r| r['table'] == 'judge_job_events' }
+    assert_equal 'index_judge_job_events_on_event_type_and_at', events['key'],
+                 "optimizer chose #{events['key'].inspect} (type #{events['type']})"
+    assert_equal 'range', events['type']
+  ensure
+    JudgeJobEvent.where(job_id: 900_000_000_001).delete_all
   end
 end

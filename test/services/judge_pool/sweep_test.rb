@@ -144,6 +144,14 @@ class JudgePoolSweepTest < ActiveSupport::TestCase
     assert_equal({ 'reason' => 'ceiling' }, JudgeJobEvent.where(job_id: job.id, event_type: 'converted').last.payload)
   end
 
+  test 'T14 with the dial above 0: no conversion' do
+    job, _ = leased
+    job.update_columns(deadline_at: 1.second.ago)
+    assert_equal counts(ceiling: 1), JudgePool::Sweep.run!
+    assert job.reload.wait?
+    assert_equal 0, JudgeJobEvent.where(job_id: job.id, event_type: 'converted').count
+  end
+
   test 'T14 with the dial at 0: a job that reached its limit is not converted' do
     job, _ = leased
     GraderConfiguration.where(key: 'judge.pool_share').update_all(value: '0')

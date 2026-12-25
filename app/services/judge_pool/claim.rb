@@ -91,6 +91,8 @@ module JudgePool
     end
 
     # The worker-side guards of T3, on the locked worker row.
+    # Mirrored by JudgeWorker#can_take_grade_jobs? (used by JudgeRouting.unclaimable):
+    # keep the revoked / paused / kinds checks of the two in step.
     def policy_allows?(w)
       return false if w.revoked? || w.paused_any? || !w.kinds.include?('grade')
       return true unless w.max_concurrency

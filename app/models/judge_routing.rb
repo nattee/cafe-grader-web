@@ -101,14 +101,15 @@ module JudgeRouting
   def self.unclaimable(now: Time.current)
     return [] unless Job.pool_schema?
 
+    # the 5 minutes run from the job's created_at: a requeued old job counts as old.
+    # A job of a quarantined dataset is never listed (the quarantine list owns it).
     rows = Job.where(status: :wait, job_type: :grade, shadow: false)
-              .where('created_at < ?', now - UNCLAIMABLE_AFTER)
+              .where('jobs.created_at < ?', now - UNCLAIMABLE_AFTER)
+              .where('NOT EXISTS (SELECT 1 FROM datasets WHERE datasets.id = jobs.dataset_id AND datasets.judge_quarantined_at IS NOT NULL)')
               .order(:id).limit(UNCLAIMABLE_SCAN).pluck(:id, :requires)
     return [] if rows.empty?
 
-    usable = JudgeWorker.active.where(paused: false, auto_paused_at: nil)
-                        .where('last_heartbeat > ?', now - JudgeWorker::LIVE_SECONDS)
-                        .pluck(:capabilities).map { |c| Array(c).map(&:to_s) }
+    usable = JudgeWorker.active.select { |w| w.can_take_grade_jobs?(now) }.map { |w| Array(w.capabilities).map(&:to_s) }
     groups = {}
     rows.each do |id, requires|
       req = Array(requires).map(&:to_s).uniq.sort
@@ -123,22 +124,32 @@ module JudgeRouting
   # are ids or records, at most SEND_TO_LEGACY_MAX are taken. One audit row
   # when any job was converted. Returns the number converted.
   def self.send_to_legacy!(jobs)
-    ids = Array(jobs).map { |j| j.respond_to?(:id) ? j.id : j.to_i }.uniq.first(SEND_TO_LEGACY_MAX)
+    all = Array(jobs).map { |j| j.respond_to?(:id) ? j.id : j.to_i }.uniq
+    ids = all.first(SEND_TO_LEGACY_MAX)
     converted = []
     requires = []
-    Job.where(id: ids).order(:id).each do |job|
+    failed = 0
+    # ids and `requires` only: convert_to_legacy! re-locks and re-reads the row
+    Job.where(id: ids).order(:id).select(:id, :requires).each do |job|
       req = Array(job.requires).map(&:to_s)
-      next unless convert_to_legacy!(job)
-      converted << job
-      requires |= req
+      if convert_to_legacy!(job)
+        converted << job
+        requires |= req
+      end
+    rescue StandardError => e
+      failed += 1
+      Rails.logger.warn "judge pool: send_to_legacy could not convert job #{job.id}: #{e.class}: #{e.message.to_s.truncate(200)}"
     end
-    return 0 if converted.empty?
+    return 0 if converted.empty? && failed.zero?
 
+    changes = { 'converted_count' => [nil, converted.size], 'requires' => [nil, requires.sort] }
+    changes['failed_count'] = [nil, failed] if failed > 0
+    changes['truncated_from'] = [nil, all.size] if all.size > ids.size
+    changes['actor'] = [nil, 'console'] unless Current.user
     # `auditable:` must respond to #id; a console call has no Current.user, so
     # the first converted job stands in (AuditLog.record! cannot take nil).
-    changes = { 'converted_count' => [nil, converted.size], 'requires' => [nil, requires.sort] }
-    changes['actor'] = [nil, 'console'] unless Current.user
-    AuditLog.record!(auditable: Current.user || converted.first, action: 'send_to_legacy', object_changes: changes)
+    auditable = Current.user || converted.first || Job.find_by(id: ids.first)
+    AuditLog.record!(auditable: auditable, action: 'send_to_legacy', object_changes: changes) if auditable
     converted.size
   end
 end

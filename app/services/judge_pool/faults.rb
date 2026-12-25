@@ -97,7 +97,7 @@ module JudgePool
         Quarantine.set!(dataset, reason: reason, note: "judge worker #{worker.name}") if dataset
       when :T9
         # three job faults of one class from three jobs: the dataset is the cause
-        Quarantine.escalate!(Struct.new(:id, :dataset_id).new(job_id, dataset_id), failure['class'])
+        Quarantine.escalate!(dataset_id, failure['class'])
       end
     end
   end

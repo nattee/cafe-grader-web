@@ -75,6 +75,13 @@ class JudgeWorker < ApplicationRecord
     last_heartbeat.present? && last_heartbeat > now - LIVE_SECONDS
   end
 
+  # Could this worker take a waiting `grade` job right now (JudgeRouting.unclaimable
+  # reads this)? Mirrors the policy checks of JudgePool::Claim (revoked, paused,
+  # kinds); max_concurrency is a transient limit and is not counted.
+  def can_take_grade_jobs?(now = Time.current)
+    !revoked? && live?(now) && !paused_any? && kinds.include?('grade')
+  end
+
   def paused_any?
     paused || auto_paused_at.present?
   end
