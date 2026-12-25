@@ -12,6 +12,20 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ### Added
 
+- **Judge worker pool operator reference** (judge pool phase 1, rev 2454).
+  `doc/Judge-Worker-Pool.md` explains, for an operator who has not read the design, what
+  phase 1 ships (the server side only: no worker program yet, so the dial stays at 0),
+  the four `judge.*` settings, every card and control of the Graders page, the health
+  lines and what to do for each, the failure classes, quarantine, shadow grading, the
+  two job counters, the deploy order (migrate the web host first, restart every
+  process, run `judge:backfill_digests` once), the rollback (dial to 0), and the table
+  that maps each `worker.yml` key to its future `agent.yml` key.
+
+- **"Judge API v1" at `/api-docs`** (judge pool phase 1, rev 2454). The Swagger page now
+  offers a second document, the contract a judge worker uses against `/judge/v1`
+  (heartbeat, claim, files, progress, complete, release), generated from the specs in
+  `spec/requests/judge/v1/`. The existing student API document is unchanged.
+
 - **Shadow grading** (judge pool phase 1, rev 2451). With the new setting
   `judge.shadow_share` (0 to 100, default 0) that share of the submissions the legacy
   graders grade for real is also graded by the judge worker pool in the background. The

@@ -78,6 +78,14 @@ RSpec.describe "Judge API files", type: :request, openapi_spec: "judge/v1.yaml" 
         run_test!
       end
 
+      response "426", "the protocol version is not supported" do
+        produces "application/json"
+        schema "$ref" => "#/components/schemas/UnsupportedProtocol"
+        let(:'X-Judge-Protocol') { '2' }
+        let(:sha256) { 'f' * 64 }
+        run_test! { |response| expect(JSON.parse(response.body)["supported"]).to eq("min" => 1, "max" => 1) }
+      end
+
       response "401", "no token" do
         produces "application/json"
         schema "$ref" => "#/components/schemas/Error"

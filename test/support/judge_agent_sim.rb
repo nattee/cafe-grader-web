@@ -1,6 +1,6 @@
 # A judge agent for tests: posts to /judge/v1 through an integration session
 # (an ActionDispatch::IntegrationTest) and returns the parsed body. Task 8
-# added #progress; Task 9 added #complete and #release.
+# added #progress; Task 9 added #complete and #release; Task 14 added #fetch.
 class JudgeAgentSim
   attr_reader :last_status
 
@@ -31,14 +31,24 @@ class JudgeAgentSim
     post("/judge/v1/jobs/#{job_id}/release", { lease: lease })
   end
 
+  # GET /judge/v1/files/:sha256 -> the raw body (bytes); last_status is the status.
+  def fetch(sha256)
+    @test.get "/judge/v1/files/#{sha256}", headers: headers
+    @last_status = @test.response.status
+    @test.response.body.b
+  end
+
   private
+
+  def headers
+    { 'Authorization' => "Bearer #{@token}", 'X-Judge-Protocol' => '1', 'X-Judge-Agent' => 'sim/0',
+      'Content-Type' => 'application/json' }
+  end
 
   def capabilities = @worker.reload.capabilities || []
 
   def post(path, body)
-    @test.post path, params: body.to_json,
-                     headers: { 'Authorization' => "Bearer #{@token}", 'X-Judge-Protocol' => '1',
-                                'X-Judge-Agent' => 'sim/0', 'Content-Type' => 'application/json' }
+    @test.post path, params: body.to_json, headers: headers
     @last_status = @test.response.status
     JSON.parse(@test.response.body)
   end

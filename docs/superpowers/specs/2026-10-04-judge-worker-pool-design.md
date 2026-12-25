@@ -5,6 +5,14 @@
 **Status:** Revision 3, written after review round 2; **approved by dae
 2026-12-03**, the three choices marked in §15 included. Next: phase-0
 planning. Approach approved in discussion (dae, 2026-10-03/04).
+**Phase 1 built 2026-12-25** (the server side: the `grade` job kind, the
+judge API, leases, the sweep, fault handling, quarantine, the Graders page,
+shadow grading; no agent). Plan and ledger:
+`docs/superpowers/plans/2026-12-25-judge-pool-phase-1.md` and `…-ledger.md`;
+operator reference: `doc/Judge-Worker-Pool.md`. Where the build differs from
+the text below, the text has been corrected and the decision log (§15,
+2026-12-25 entries) says why; those choices are Claude's, awaiting dae's
+approval. Next: the phase-2 plan (the agent).
 **Revisions:** revision 1 = rev 2229. Revision 2 adds what review round 1
 decided (`doc/judge-worker-handoff-2026-10-04.md` §2), the server-side
 state-transition table (§7.8), the fault domains (§6.7), the interim trust
@@ -80,7 +88,7 @@ the admin pages.
 | **envelope** | the self-contained JSON description of a job: everything the engine reads today, plus file URLs with content hashes. Built once when the job is enqueued and stored on the job row. |
 | **snapshot** | the `dataset` part of a stored envelope: testcase ids, weights, groups, limits, score type and file hashes as they were at enqueue. A generation is run and scored against its snapshot, never against the live dataset. |
 | **claim** | the request by which an agent takes jobs from a server and receives envelopes with leases. |
-| **attempt** | one claim of a job. Each claim increments `jobs.attempts` and issues a new lease token; events are numbered per attempt. A job that goes back to the queue keeps its generation and its envelope and gets a new attempt. |
+| **attempt** | one claim of a job. Each claim increments `jobs.attempts` and issues a new lease token; events are numbered per attempt, so `attempts` only goes up. A job that goes back to the queue keeps its generation and its envelope and gets a new attempt. A second counter, `jobs.spent_attempts`, counts the attempts that count against the limit of three (§7.8); a release, a worker fault and a first `file_gone` spend nothing. |
 | **lease** | the time-bounded ownership of a job by one worker for one attempt, identified by a lease token. Renewed by progress and heartbeat; expired leases are swept back to the queue. |
 | **ceiling** | the longest one attempt may stay in one stage however often its lease is renewed. It is the sum of the agent's own deadlines for that stage (§9.6) plus 60 s, computed by the server from the envelope, and it restarts at each stage: at the claim (fetch, initializer, compile), at `compiled` (waiting for a run-lane runner, a fixed 10 minutes) and at `run_started` (every testcase's wall-clock limit and check). §6.4 has the formulas. Stops a hung runner that the agent keeps renewing. |
 | **capability** | something a worker can do, tested by the agent and reported in every heartbeat and claim (`lang:cpp`, `postgres`, `cg`, `net`, `mem:8192`). `net` and `postgres` are tested again while the agent runs, so they can come and go (§9.6). An envelope lists what it **requires**. |
@@ -90,7 +98,7 @@ the admin pages.
 | **shadow** | a `grade` job flagged `shadow: true`, enqueued by its own path beside a legacy generation: graded by the pool, result stored in `shadow_gradings` and diffed, never written to the submission or its evaluations, never shown to students. |
 | **verdict** | a grading outcome caused by the submission: compile error, wrong answer, crash, timeout, partial. Never an error. |
 | **infrastructure error** | a failure caused by something other than the submission. Each one belongs to one **fault domain** (§6.7), which decides what stops: the job, the dataset, the worker, or the agent's traffic to one server. |
-| **quarantine** | a dataset held out of the pool after a dataset fault (§6.7): its waiting jobs stay waiting, unclaimed, until staff fix the dataset and release it. Jobs keep their attempts. |
+| **quarantine** | a dataset held out of the pool after a dataset fault (§6.7): its waiting jobs stay waiting, unclaimed, until staff fix the dataset and release it. Jobs keep their spent attempts. |
 | **legacy path** | today's in-process boxes and their compile / evaluate / score jobs. Kept until phase 4. |
 
 ## 3. Measured facts the design rests on
@@ -189,7 +197,7 @@ its version, so the fleet never needs lock-step deploys.
 | `GET /judge/v1/files/:sha256` | fetch a file by content hash | `Content-Length` and the hash are verified by the agent; a mismatch is an infrastructure error; a hash the server no longer holds is `410 Gone` (§6.7) |
 | `POST /judge/v1/jobs/:id/progress` | one or more events for a leased job; extends the lease | body: `{lease, events:[…]}`; idempotent per event: `seq` is unique per `(job, attempt)` |
 | `POST /judge/v1/jobs/:id/complete` | final result or failure; releases the lease | idempotent: a repeat with the same lease is a 200 no-op; `done` is refused (422, listing the missing testcase ids) unless every snapshot testcase has a result |
-| `POST /judge/v1/jobs/:id/release` | give the job back unprocessed (drain, policy change) | job returns to `wait`; a release does not use up an attempt |
+| `POST /judge/v1/jobs/:id/release` | give the job back unprocessed (drain, policy change) | job returns to `wait`; a release spends nothing (`spent_attempts` is unchanged, §7.8 T17) |
 
 **Rules every job request obeys** (progress, complete, release; review
 round 1 point 3):
@@ -386,8 +394,8 @@ without the protocol knowing. The compiled binary stays on the worker's disk.
     as the same generation, with the same envelope, if the dial still
     routes its submission to the pool; if the dial no longer does, the
     sweep converts it to a legacy generation through
-    `Submission#add_judge_job`. Three attempts used → `error`, and the
-    submission → `grader_error` as today.
+    `Submission#add_judge_job`. Three attempts spent (`spent_attempts`) →
+    `error`, and the submission → `grader_error` as today.
   - *ceiling passed* (`deadline_at` of the current stage passed, however
     recently renewed): the same, counted as a job fault of class `timeout`; the job id goes into
     that worker's next heartbeat reply as `lost`, so the agent kills the
@@ -468,9 +476,9 @@ domain it belongs to; each domain stops only what is broken.
 
 | Domain | Classes | What stops | How it ends |
 |---|---|---|---|
-| **job** — this submission × dataset fails, others are fine | `agent_exception` (a runner crash counts as one) or `isolate_failed` on one job, `timeout` (ceiling passed), a 422 on complete | the job: back to `wait` with this worker in `excluded_worker_ids` (another worker gets it first; this one may take it again after 60 s, so a pool of one still retries); after its third attempt, `error` and the submission `grader_error`, as today | staff Retry or rejudge (§8.1) |
-| **dataset** — every job of this dataset would fail | `initializer_failed`, `file_gone` (410: the server no longer holds a file of the snapshot), `hash_mismatch` after three fetches, `bad_envelope`; or three job faults of one class from three different jobs of one dataset within 10 minutes | the dataset is **quarantined** for the pool: claims skip its jobs, which stay waiting with their attempts unspent | staff fix the dataset and press *Release* on the Graders page; a `file_gone` job is first re-snapshotted as a new generation (§7.8 T11) |
-| **worker** — this host is broken for every server | `missing_compiler`, `disk_full`; `isolate_failed` twice or `agent_exception` three times within 10 minutes, on any jobs | the agent **pauses itself for every server** (automatic pause), and the job goes back to `wait` without spending an attempt | automatic: the agent's own check (`cafe-judge check`, every minute while paused) passes again |
+| **job** — this submission × dataset fails, others are fine | `agent_exception` (a runner crash counts as one) or `isolate_failed` on one job, `timeout` (ceiling passed), a 422 on complete | the job: back to `wait` with this worker in `excluded_worker_ids` (another worker gets it first; this one may take it again after 60 s, so a pool of one still retries); after its third spent attempt, `error` and the submission `grader_error`, as today | staff Retry or rejudge (§8.1) |
+| **dataset** — every job of this dataset would fail | `initializer_failed`, `file_gone` (410: the server no longer holds a file of the snapshot), `hash_mismatch` after three fetches, `bad_envelope`; or three job faults of one class from three different jobs of one dataset within 10 minutes | the dataset is **quarantined** for the pool: claims skip its jobs, which stay waiting with their `spent_attempts` unchanged | staff fix the dataset and press *Release* on the Graders page; a `file_gone` job is first re-snapshotted as a new generation (§7.8 T11) |
+| **worker** — this host is broken for every server | `missing_compiler`, `disk_full`; `isolate_failed` twice or `agent_exception` three times within 10 minutes, on any jobs | the agent **pauses itself for every server** (automatic pause), and the job goes back to `wait` without spending an attempt (`spent_attempts` unchanged) | automatic: the agent's own check (`cafe-judge check`, every minute while paused) passes again |
 | **capability** — this host lost one thing it reported it could do | `net_gate_missing` (the network gate's self-test no longer passes, §9.6) | nothing pauses: the job goes back to `wait` without spending an attempt, and the agent **stops reporting that capability**, so claims no longer return jobs that need it; every other job keeps flowing | automatic: the agent's self-test passes again and the capability is reported again |
 | **server or network** — one server is unreachable or failing | connection refused, timeouts, 5xx, 429, `fetch_failed` after three tries | the agent **backs off from that server** (1 s doubling to 60 s) and keeps serving the others; running jobs finish and post their results when the server answers, or their leases expire and the sweep takes over | automatic: the next request succeeds |
 
@@ -485,7 +493,11 @@ says who paused it and why.
 ### 7.1 Data model
 
 - `jobs`: new columns `judge_worker_id` (nullable), `lease_token`,
-  `lease_expires_at`, `deadline_at`, `attempts` (default 0), `shadow`
+  `lease_expires_at`, `deadline_at`, `attempts` (default 0: the number of
+  claims, only a claim changes it; it is the envelope's `attempt` and the
+  events' key), `spent_attempts` (default 0: the attempts that count against
+  `JudgePool::MAX_ATTEMPTS` = 3; Retry sets it to 0 and leaves `attempts`),
+  `shadow`
   (boolean), `envelope` (JSON, the stored envelope, §6.3), `requires`
   (JSON array, copied from the envelope) and `dataset_id`, so the claim can
   filter in SQL (§6.2), `excluded_worker_ids` (JSON array),
@@ -513,14 +525,23 @@ says who paused it and why.
   via `Auditable` (`audited only: %i[name paused max_concurrency
   max_runners_per_job allowed_kinds revoked_at]`; the digests are never
   logged — token changes are the manual actions of §7.7).
-- `judge_job_events`: `job_id`, `attempt`, `judge_worker_id`, `seq`, `type`,
-  `at`, `payload` (json); unique index `(job_id, attempt, seq)`. Trimmed
-  with the job by `Job.clean_old_job`.
+- `judge_job_events`: `job_id`, `attempt`, `judge_worker_id`, `seq`,
+  `event_type` (the column for the wire field `type`: `type` is
+  ActiveRecord's inheritance column), `at`, `payload` (json); unique index
+  `(job_id, attempt, seq)`. The events the server writes itself (`claimed`,
+  `completed`, `failed`, `released`, `swept`, `converted`) have a NULL `seq`,
+  so the index applies to the agent's events only, and the timeline orders
+  by `id`. Trimmed with the job by `Job.clean_old_job`.
+- `judge_task_runs`: `name` (unique), `last_run_at`, `last_result` (json),
+  written when a recurring task finishes. Solid Queue's own record says a
+  run was scheduled, not that a worker ran it; the health line reads this
+  table (§7.5).
 - `shadow_gradings`: `submission_id`, `job_id` (the shadow job),
   `live_job_id` (the legacy generation it shadows), `judge_worker_id`,
   `points`, `grader_comment`, `evaluations` (json per testcase), `status`
   (`pending | graded | failed | superseded`), `diff_verdict` (`same |
-  benign | mismatch | structural`, from `Replay::ReplayDiff`), `created_at`.
+  benign | timing | mismatch | structural`, from `Replay::ReplayDiff`;
+  `timing` is a change where one side is a time-limit verdict), `created_at`.
   Kept 90 days.
 - `blob_digests`: `blob_id` (unique), `sha256` (indexed), `byte_size`.
   Active Storage records only an MD5 checksum, so the SHA-256 the protocol
@@ -582,7 +603,7 @@ same dataset, creates a `shadow_gradings` row (`pending`), and never calls
 `add_judge_job` itself, so it never supersedes the live generation or
 deletes its evaluations (review round 1 point 1). Its retries go back to
 `wait` like any job (§7.8 T12) but never touch the submission; after three
-attempts the shadow row is `failed` with the failure report. The diff runs
+spent attempts the shadow row is `failed` with the failure report. The diff runs
 when both the shadow job and the live generation are final, triggered by
 whichever finishes second. A rejudge supersedes the shadow job together
 with the live generation, and its row becomes `superseded`, not diffed.
@@ -686,7 +707,10 @@ fleet-wide; every job id in `lost` is stopped and dropped (§6.2 rule 3).
 ### 7.7 Token page
 
 Under the Judge Workers card: *New worker* asks for a name, shows the token
-**once**, stores a `BCrypt` digest. Rows are created only here; a heartbeat
+**once**, stores a SHA-256 digest (the token is 32 random bytes, so a slow
+hash would protect nothing and would cost a check on every progress
+request; the token is `cjw_<worker id>_<43 url-safe characters>`, so the row
+is found by id and the digest compared in constant time). Rows are created only here; a heartbeat
 with an unknown or revoked token is 401 and creates nothing. *Rotate*
 issues a new token: the old digest moves to `previous_token_digest` with
 `previous_valid_until = now + 10 minutes`, so an agent keeps working until
@@ -714,6 +738,14 @@ re-checks its state (§6.2 rule 1), the sweep's and the dial's included; a
 request that fails the lease check (§6.2 rule 2) is `409 lost` and changes
 nothing (T5).
 
+**Two counters.** `jobs.attempts` counts claims: only a claim changes it,
+never a release, a fault or a Retry, because it numbers the timeline events
+and an event's identity `(job, attempt, seq)` must stay unique over the
+job's life. `jobs.spent_attempts` counts the attempts that count against the
+limit of three; the rows below say which transitions spend one. (Revision 3
+said "`attempts` − 1" for the transitions that spend nothing; that would
+have repeated an event key, found while building Task 9.)
+
 | # | From → to | Trigger | Guard | Effects |
 |---|---|---|---|---|
 | T1 | — → `wait` | `add_judge_job`, dial routes to pool | — | in one transaction: `Job.supersede!` (4.7.2) moves the submission's older `wait` / `process` jobs to `error`; evaluations deleted; submission `submitted`; envelope built and stored; `current_job_id` := this job; `attempts` 0 |
@@ -723,21 +755,21 @@ nothing (T5).
 | T5 | `process` → unchanged | any request that fails the lease check | — | `409 lost`; nothing written; logged; the agent kills the runner |
 | T6 | `process` → `success` | `complete(done)` | lease check; every snapshot testcase has a result; live testcase ids = snapshot ids | score from the snapshot; `set_grading_complete`; lease token kept so a repeated complete is a 200 no-op. Shadow: results into the shadow row, `graded`, diff if the live generation is final |
 | T6b | `process` → `error` | `complete(done)` | lease check; guards of T6 hold; the scorer raises (for example every testcase weight is zero) | `result` = the scorer's message; submission `grader_error` with that message; answered 200, so the agent does not retry a request that can never succeed. A snapshot with no testcases is not this case: it is scored as the legacy path does it, `done`, 0 points, "No testcase" (T6) |
-| T6a | `process` → unchanged | `complete(done)` with results missing | lease check | 422 with the missing ids; the agent reports `agent_exception` (T9) |
-| T7 | `process` → `error` | `complete(done)` | lease check; live testcase ids ≠ snapshot ids | `result` "dataset changed during grading"; `add_judge_job` starts a new generation (T1) |
+| T6a | `process` → unchanged | `complete(done)` with results missing | lease check; the guard of T7 does not hold (T7 is checked first: a testcase deleted mid-job leaves a result the server cannot store) | 422 with the missing ids; the agent reports `agent_exception` (T9) |
+| T7 | `process` → `error` | `complete(done)` | lease check; live testcase ids ≠ snapshot ids (checked before T6a) | `result` "dataset changed during grading"; `add_judge_job` starts a new generation (T1) |
 | T8 | `process` → `success` | `complete(compilation_error)` | lease check | the `compiled` event already set the submission; event `completed` |
-| T9 | `process` → `wait` / `error` | failure report, **job** domain | lease check | worker added to `excluded_worker_ids`; clear the attempt; at the third attempt → `error`, submission `grader_error` (shadow: row `failed`) |
-| T10 | `process` → `wait` | failure report, **worker** domain | lease check | `attempts` − 1 (not this job's fault); clear the attempt; the agent pauses itself, so no exclusion is needed |
-| T10a | `process` → `wait` | failure report, **capability** domain (`net_gate_missing`) | lease check | `attempts` − 1; clear the attempt; no exclusion and no pause: the agent no longer reports `net`, so its claims stop matching the job; the report is the worker's `last_failure` and turns the health line red |
-| T11 | `process` → `wait` / `error` | failure report, **dataset** domain | lease check | dataset quarantined; `attempts` − 1; clear the attempt. Except a first `file_gone` (the job's `resnapshot_of_id` is null): no quarantine; `error` and `add_judge_job` (T1) with `resnapshot_of_id` := this job, so the new generation's snapshot names files the server still holds; a `file_gone` from that new generation quarantines the dataset |
-| T12 | `process` → `wait` / `error` | sweep: lease expired | dial still routes the submission to the pool (shadow: always) | clear the attempt; at the third attempt → `error`, submission `grader_error` (shadow: row `failed`) |
+| T9 | `process` → `wait` / `error` | failure report, **job** domain | lease check | worker added to `excluded_worker_ids`; clear the attempt; `spent_attempts` + 1; at the third spent attempt → `error`, submission `grader_error` (shadow: row `failed`) |
+| T10 | `process` → `wait` | failure report, **worker** domain | lease check | spends nothing (not this job's fault); clear the attempt; the agent pauses itself, so no exclusion is needed |
+| T10a | `process` → `wait` | failure report, **capability** domain (`net_gate_missing`) | lease check | spends nothing; clear the attempt; no exclusion and no pause: the agent no longer reports `net`, so its claims stop matching the job; the report is the worker's `last_failure` and turns the health line red |
+| T11 | `process` → `wait` / `error` | failure report, **dataset** domain | lease check | dataset quarantined; spends nothing; clear the attempt. Except a first `file_gone` (the job's `resnapshot_of_id` is null): no quarantine; `error` and `add_judge_job` (T1) with `resnapshot_of_id` := this job, so the new generation's snapshot names files the server still holds; a `file_gone` from that new generation quarantines the dataset |
+| T12 | `process` → `wait` / `error` | sweep: lease expired | dial still routes the submission to the pool (shadow: always) | clear the attempt; `spent_attempts` + 1; at the third spent attempt → `error`, submission `grader_error` (shadow: row `failed`) |
 | T13 | `process` → `error` | sweep: lease expired | dial no longer routes to the pool | `result` "converted to legacy"; `add_judge_job` starts a legacy generation |
 | T14 | `process` → `wait` / `error` | sweep: ceiling passed | — | as T9 with class `timeout`; job id listed `lost` in that worker's next heartbeat reply |
 | T15 | `wait` → `error` | `JudgeRouting.reconcile!` after a dial change | row locked with `SKIP LOCKED` and still `wait` (a job claimed meanwhile is left to finish); non-shadow; dial no longer routes to the pool | `result` "converted to legacy"; `add_judge_job` starts a legacy generation |
 | T15a | `wait` → `error` | *Send to legacy* on the health line (§7.2) | row locked with `SKIP LOCKED` and still `wait`; non-shadow | `result` "converted to legacy"; `add_judge_job` with the pool route switched off for this call starts a legacy generation; audited |
 | T16 | `wait` / `process` → `error` | rejudge: `add_judge_job` for the same submission | — | `Job.supersede!` (4.7.2) moves every waiting or processing job of the submission — pool, legacy and shadow — to `error`, "superseded by rejudge"; a `process` job's next request fails the lease check (T5); `shadow_gradings` rows of the old generation → `superseded` |
-| T17 | `process` → `wait` | `release` | lease check | `attempts` − 1; clear the attempt |
-| T18 | `error` → `wait` | Retry / Retry All | current generation; submission exists and is not `done` / `compilation_error` (`Job.split_retryable`, 4.7.2) | `attempts` 0; `excluded_worker_ids` cleared |
+| T17 | `process` → `wait` | `release` | lease check | spends nothing; clear the attempt |
+| T18 | `error` → `wait` | Retry / Retry All | current generation; submission exists and is not `done` / `compilation_error` (`Job.split_retryable`, 4.7.2) | `spent_attempts` 0 (`attempts` is left: it numbers the events); `excluded_worker_ids` cleared |
 | T19 | (dataset) quarantined → released | *Release* on the Graders page | — | its waiting jobs become claimable again; audited |
 | T20 | `success` / `error` → deleted | `Job.clean_old_job`; *Clear All* (error rows) | age (1 day / 30 days); none for *Clear All* | events deleted with the job |
 
@@ -1428,3 +1460,140 @@ re-queues them).
   0.3, with a gated-host check and a test of the network run path (§12).
 - **2026-12-03** — **Revision 3 approved** (dae), with the three choices
   above. Phase-0 planning starts.
+- **2026-12-25** — **Phase 1 built (the server side).** Everything below dated
+  2026-12-25 is a choice made while planning or building it; each is
+  *Claude's choice — awaiting dae's approval*, and the text above was
+  corrected where the choice changed it. Plan:
+  `docs/superpowers/plans/2026-12-25-judge-pool-phase-1.md`.
+
+  Choices made while planning (the plan's thirteen rulings):
+  1. **The token digest is SHA-256, not BCrypt** (§7.7). The token is 32
+     random bytes, so a slow hash protects nothing, and it would cost a
+     check on every progress request.
+  2. **`blob_digests` and the 24-hour file retention come before routing**
+     (§7.1, slice 1.3 before 1.2): the stored envelope names files by
+     SHA-256, so the digest table must exist before the first envelope.
+  3. **A source is always inline in protocol 1** (§6.3): a source is a text
+     column capped at 1,000,000 bytes; the schema keeps `source.sha256` for
+     a later version and the server never emits it.
+  4. **A submission whose envelope cannot be built goes to the legacy
+     path**, whatever the dial says (a testcase with no attached file, an
+     unusable file name, a manager problem with no submission filename). The
+     legacy path already reports each to the student. To be revisited before
+     phase 4 retires it.
+  5. **At complete, T7 is checked before T6a** (§7.8): in the other order a
+     testcase deleted mid-job gives three 422s and a grading error instead
+     of a new generation.
+  6. **The server computes `max_runtime` and `peak_memory` from the
+     evaluation rows**, as the legacy scorer does; the two numbers in the
+     complete body stay on the timeline.
+  7. **The ceiling uses the default checker and initializer timeouts** (30 s,
+     120 s), because the server cannot see a worker's `agent.yml`. Phase 2:
+     `cafe-judge check` refuses larger values (§6.4).
+  8. **`judge_job_events.event_type`** is the column of the wire field
+     `type`; events the server writes itself have a NULL `seq` (§7.1).
+  9. **The claim rate limit is per web process** (20 a second), because
+     production has no shared cache store; it only has to stop an agent in
+     a tight loop.
+  10. **`shadow_gradings.diff_verdict` has a fifth value, `timing`**, because
+      `Replay::ReplayDiff` has had it since phase 0 (§7.1).
+  11. **A `fetch_failed` that reaches complete** returns the job unspent,
+      like a worker fault, with no pause (the agent normally backs off).
+  12. **The last run of a recurring task is stored in `judge_task_runs`**,
+      because Solid Queue's own record says a run was scheduled, not that a
+      worker ran it: the 4.7.3 finding (§7.1, §7.5).
+  13. **Slice 1.8 (languages as data, issue #42) is not built**: optional,
+      and it changes nothing on the wire.
+
+  Choices made while building:
+  14. **Two attempt counters (the largest change to this text).**
+      `jobs.attempts` is the number of claims and only goes up (it is the
+      envelope's `attempt` and the events' key); `jobs.spent_attempts` counts
+      against the limit of three; a release, a worker or capability fault,
+      a quarantine and a first `file_gone` spend nothing; Retry resets
+      `spent_attempts` only. *Why:* the spec said "`attempts` − 1", which
+      would give the next claim the same attempt number and so a repeated
+      event key `(job, attempt, seq)`. *Cost:* one more column; operators see
+      two counters (§2, §6.4, §6.7, §7.1, §7.8 T9–T12, T17, T18).
+  15. **The dev database was not migrated during the build**, and the
+      replays ran against an unmigrated database, which exercises the
+      `Job.pool_schema?` guard. Replays and the production-copy measurements
+      were run by the controller, not the implementers. *Cost:* a measurement
+      that would have changed a task is found late.
+  16. **Shared module file:** `app/services/judge_pool.rb` (the bare module,
+      constants, `Invalid`, `writer_for`) is created once and each task adds
+      to it; `JudgePool::` names are used inside callbacks only, so they
+      autoload.
+  17. **The final-status hook guards on the `shadow_gradings` table itself**
+      (cached), not on `Job.pool_schema?`, because that table is a later
+      migration than the pool columns.
+  18. **The 429 spec clears the rate-limit store before each example**, so
+      counts do not leak between examples.
+  19. **`allowed_kinds` NULL means every kind the server knows**
+      (`JudgeWorker::KINDS`, now `grade`); a stored value must be a comma
+      list of known kinds. *Cost:* none until a second kind exists.
+  20. **`reconcile!` stays synchronous**, so a rollback to dial 0 works on a
+      host with no Solid Queue worker. *Cost:* a slow settings save on a
+      queue of thousands of waiting jobs (about 14 queries each).
+  21. **A failure to build an envelope (any StandardError except a
+      transaction rollback) goes to the legacy path** with one warning in the
+      log; the student never sees it. *Cost:* a pool-side bug looks like
+      "legacy" and shows only in the log.
+  22. **A gone dataset falls back to the live dataset; a gone submission, or a
+      job with no dataset, ends the job in `error` with a result text.**
+  23. **A bad heartbeat value is dropped or bounded and the heartbeat still
+      answers 200**, so a worker keeps reporting. *Cost:* a broken agent's
+      bad report is silent (blanks on the Graders page).
+  24. **Lock order is worker row, then job row**, in every transaction that
+      takes both; complete and release never lock a worker row (the worker's
+      `last_failure` and the dataset's quarantine are written after the
+      commit). *Cost if broken:* deadlocks between claim and complete.
+  25. **The lease check does not look at `lease_expires_at`, and a renewal
+      is not capped at the ceiling** (§6.2 rule 2 and §6.4 as written): a
+      request that arrives after the lease ran out but before the sweep took
+      the job back still passes; the ceiling is checked. This is safe
+      because a claim needs status `wait` and a job back in `wait` has a new
+      token.
+  26. **`ScoreMath` does not sort.** The legacy `Scorer` keeps its SQL
+      `ORDER BY`; `SnapshotScorer` orders through MySQL with the same
+      expression, because the collation decides the letter order inside a
+      group.
+  27. **A dataset whose testcase groups are all nil keeps today's behaviour**
+      (a grading error: three tries and the legacy sentence on the legacy
+      path, a named error that ends the job at once on the pool); a backlog
+      entry asks dae whether to score it as one group. The legacy path must
+      not change behaviour in this phase.
+  28. **A submission that cannot be saved ends the job as `error` and answers
+      200** (the legacy path ignored the false), instead of a retry loop.
+  29. **`settle!` never changes the response**; the quarantine is one guarded
+      `update_all` plus an `AuditLog.record!` (no dataset validations).
+  30. **`Job.pool_schema?` tests the newest pool column** (`spent_attempts`),
+      so a database migrated half-way counts as not migrated.
+  31. **A migration adds `judge_job_events(event_type, at)`**: failed and
+      swept events are rare, so the escalation count is a small range scan.
+      *Cost:* a third B-tree insert per event on a write-heavy table. A
+      console *Send to legacy* writes an audit row with the note
+      `actor: console`.
+  32. **Jobs of a quarantined dataset are never listed as unclaimable**:
+      they belong to the quarantine list. *Cost:* with no worker at all,
+      staff release the dataset before sending its jobs to legacy.
+  33. **Pausing an already paused worker is a no-op with a warning**;
+      `pause_reason` joins the audited fields.
+  34. **The `reclaim` health line is never red for a run that was never
+      recorded** (a host with no Solid Queue worker has none). *Cost:* a host
+      whose recurring tasks never started shows no warning, as before.
+  35. **A live `grader_error` is not compared by the shadow diff**: the row
+      stays graded, and the recurring cleanup marks it `structural` after a
+      day if still errored. *Cost:* a legacy outage shows as "not compared"
+      for a day.
+  36. **A shadow job's faults never quarantine a dataset and never count
+      toward the escalation.** *Cost:* a faulty dataset is found only by a
+      live pool job.
+  37. **A shadow job no worker took for an hour is ended by the sweep** (row
+      `failed`, class `not_claimed`).
+  38. **A shadow job's priority stays one below its live job's** (§7.2 as
+      planned). A fresh submission's shadow therefore runs ahead of live pool
+      rejudges (−10) and dataset regrades (−50), and takes worker slots.
+      Advice for phase 3 (written into `doc/Judge-Worker-Pool.md`): keep
+      `judge.shadow_share` low while `judge.pool_share` is above 0, or lower
+      the shadow priority in a later phase. *For dae to decide.*

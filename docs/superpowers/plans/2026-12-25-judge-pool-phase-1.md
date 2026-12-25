@@ -322,7 +322,7 @@ Use the fixture names that exist (`test/fixtures/datasets.yml`, `testcases.yml`)
 
 **Interfaces:**
 - Produces:
-  - `jobs`: `judge_worker_id` (bigint, null), `lease_token` (string), `lease_expires_at`, `deadline_at` (datetime), `attempts` (integer, default 0, not null), `shadow` (boolean, default false, not null), `envelope` (json), `requires` (json), `dataset_id` (bigint), `excluded_worker_ids` (json), `resnapshot_of_id` (bigint). Indexes: `(status, job_type, priority DESC, id)`, `(status, lease_expires_at)`, `(status, deadline_at)`. The three existing indexes stay.
+  - `jobs`: `judge_worker_id` (bigint, null), `lease_token` (string), `lease_expires_at`, `deadline_at` (datetime), `attempts` (integer, default 0, not null), `spent_attempts` (integer, default 0, not null; added in Task 9 by migration `add_spent_attempts_to_jobs`; see the corrections below), `shadow` (boolean, default false, not null), `envelope` (json), `requires` (json), `dataset_id` (bigint), `excluded_worker_ids` (json), `resnapshot_of_id` (bigint). Indexes: `(status, job_type, priority DESC, id)`, `(status, lease_expires_at)`, `(status, deadline_at)`. The three existing indexes stay.
   - `submissions.current_job_id` (bigint, null). `datasets.judge_quarantined_at` (datetime), `judge_quarantine_reason` (string).
   - `Job.job_types` gains `grade: 4`; `Job::LEGACY_TYPES = %w[compile evaluate score].freeze`.
   - `Job.pool_schema? → Boolean` — `column_names.include?('shadow')`, memoised per process.
@@ -331,7 +331,7 @@ Use the fixture names that exist (`test/fixtures/datasets.yml`, `testcases.yml`)
   - `Job.add_grade_job(submission, dataset, priority, envelope:, shadow: false, resnapshot_of: nil) → Job` — `job_type: :grade`, `arg: submission.id`, `param: {dataset_id:}.to_json`, `dataset_id`, `envelope`, `requires` copied from `envelope['job']['requires']`, `excluded_worker_ids: []`, `attempts: 0`.
   - `Submission#add_judge_job(dataset = problem.live_dataset, priority = 0, route: nil) → Job` — runs in one transaction: supersede, delete evaluations, reset the submission, create the job, set `current_job_id` to its id (skipped without `pool_schema?`). In this task it always creates the legacy compile job; Task 5 adds the pool branch. `route:` is `nil` (ask the dial) or `:legacy`.
   - `Job.split_retryable(jobs)` — a `grade` row is retryable when its submission exists, is not settled, and `submissions.current_job_id == job.id`; legacy rows as today.
-  - Retry and Retry All set, for `grade` rows, `attempts: 0`, `excluded_worker_ids: []`, `lease_token: nil` with the status (T18).
+  - Retry and Retry All set, for `grade` rows, `spent_attempts: 0`, `excluded_worker_ids: []`, `lease_token: nil` with the status (T18). (Corrected during the build: this said `attempts: 0`. `attempts` counts claims, only a claim changes it, and it numbers the timeline events; `spent_attempts` counts against `MAX_ATTEMPTS`. See the spec's decision log, 2026-12-25, entry 14.)
 
 - [ ] **Step 1: Tests** (`job_pool_test.rb`; `grade_job(...)` is a local helper that calls `Job.add_grade_job` with a minimal envelope hash)
 
@@ -709,7 +709,7 @@ end
   - `JudgePool::SnapshotScorer.new(envelope, results).call → {points:, grading_text:, max_time:, max_mem:}` — `results` are `{testcase_id:, result:, score:, time:, memory:}`; group, code name, weight and score type come from the envelope. A snapshot with no testcases gives `{points: 0, grading_text: 'No testcase', max_time: nil, max_mem: nil}`. Points are clamped as `Scorer#normalize_point_for_storage` does (make that method public or move it to `ScoreMath`).
   - `JudgePool::Attempt` (all on a locked row, inside the caller's transaction):
     - `.clear!(job)` — non-shadow: delete the submission's evaluations, submission `status: submitted`, `points`, `grader_comment`, `graded_at`, `compiler_message` nil. Shadow: Task 13.
-    - `.requeue!(job, spend:, exclude: nil)` — `clear!`; `status: wait`, `judge_worker_id` kept for the timeline, `attempts − 1` when `spend` is false, the worker id appended to `excluded_worker_ids` when `exclude` is given. When `spend` is true and `attempts >= 3`: `.fail!` instead.
+    - `.requeue!(job, spend:, exclude: nil)` — `clear!`; `status: wait`, `judge_worker_id` kept for the timeline, `spent_attempts + 1` when `spend` is true and unchanged when it is false, the worker id appended to `excluded_worker_ids` when `exclude` is given. When `spend` is true and `spent_attempts` reaches 3: `.fail!` instead. (Corrected during the build: this said `attempts − 1` when `spend` is false and `attempts >= 3`, which would repeat an event key; `attempts` now only goes up. Decision log 2026-12-25, entry 14.)
     - `.fail!(job, result:, message_for_user: nil)` — `status: error`, `result` cut to 255; non-shadow: `submission.set_grading_error(message_for_user || JudgePool::GRADING_ERROR_FOR_USER)`.
     - `JudgePool::GRADING_ERROR_FOR_USER = 'Internal grading error after 3 retries, please rejudge.'` (the legacy path's sentence).
   - `JudgePool::Faults.apply!(job, worker, failure) → Symbol` (the transition applied), by `CafeJudge::Failure.domain(failure['class'])`:

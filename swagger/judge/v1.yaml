@@ -179,6 +179,12 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Error"
+        '426':
+          description: the protocol version is not supported
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/UnsupportedProtocol"
         '401':
           description: no token
           content:

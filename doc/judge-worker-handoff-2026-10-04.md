@@ -47,6 +47,18 @@ cold: one for the pre-phase-0 hardening fixes (§3), one for the spec revision
   host: `engine:namecheck` on the server first, then `engine:detect
   WRITE=1`, a grader restart and `engine:langcheck`; PostgreSQL hosts also
   need the step in `CHANGELOG.md`. Not within 7 days of an exam.
+- **Phase 1 (the server side) is built (2026-12-25), not yet deployed; no
+  agent exists.** Plan: `docs/superpowers/plans/2026-12-25-judge-pool-phase-1.md`;
+  ledger: `…-phase-1-ledger.md` (what was proven, what was not, open points);
+  operator reference: `doc/Judge-Worker-Pool.md`. The commits are
+  `hg log -r 'desc("judge pool phase 1")'` on `master`. What exists now: the
+  `grade` job kind, the judge API under `/judge/v1` (contract in
+  `swagger/judge/v1.yaml`, served at `/api-docs`), leases and the one-minute
+  sweep, fault handling and dataset quarantine, the Judge Workers, health,
+  quarantine and shadow cards on the Graders page, and shadow grading. What
+  still does not: the agent (phase 2). `judge.pool_share` and
+  `judge.shadow_share` stay at 0 until it does, and at 0 no `grade` job is
+  ever created.
 - **Resumed 2026-11-19** after the exam pause (parked 2026-10-10). dae
   weighed a feature bookmark for the pool work and kept the rule that it
   lands on `master` in releasable slices; the spec's decision log (§15,

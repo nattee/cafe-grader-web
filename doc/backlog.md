@@ -22,6 +22,70 @@ Conventions:
 
 ---
 
+## Judge pool phase 1 — open points for phase 2 and later (2026-12-25)
+
+Phase 1 (the server side of the judge worker pool) is built; the design is
+`docs/superpowers/specs/2026-10-04-judge-worker-pool-design.md`, the operator
+reference `doc/Judge-Worker-Pool.md`, the plan and ledger next to the design.
+Nothing below changes what runs while `judge.pool_share` and
+`judge.shadow_share` are 0.
+
+- **A submission whose job description cannot be built goes to the legacy
+  path** (a testcase with no attached file, an unusable file name, a manager
+  problem with no submission filename). Before phase 4 retires the legacy
+  path each case needs its own answer on the pool. `Submission#add_judge_job`,
+  `JudgePool::EnvelopeStore`.
+- **The ceiling assumes the default checker and initializer timeouts** (30 s,
+  120 s), because the server cannot see a worker's `agent.yml`. Phase 2:
+  `cafe-judge check` refuses larger values, or the heartbeat reports them and
+  `JudgePool::Ceiling` uses them.
+- **A source above 256 KB is still inline** (up to the model's 1,000,000
+  bytes). Reopen if claim replies of that size show up in the stress run.
+- **A host with no Solid Queue worker** never runs the lease sweep and never
+  purges detached dataset files; it must keep the dial at 0. The health line
+  says so when the sweep has not run.
+- **Initializer exit status is not judged** on the legacy path. On the pool
+  path a non-zero exit will be `initializer_failed` (a dataset fault) when
+  the agent lands in phase 2, only if the census of `init finished` lines
+  (ledger) explains the non-zero exits it finds.
+- **The library trusts the job description** (`CafeJudge::Envelope`): the
+  server validates it before storing, but the library's own check of names
+  and limits, and using the option list without re-splitting it, wait for
+  phase 2. The rest of the phase-0 points (a whole-job driver, built-in
+  comparisons outside the box, no `checker_sandbox: false` in the agent, the
+  directory layout passed in, one output directory per grading) are listed in
+  "Judge sandboxes — follow-ups" and "Uploaded checkers in the sandbox".
+- **No rate limit on failed bearer tokens.** `/judge/v1` answers 401 as fast as
+  it is asked; the token is 32 random bytes, so guessing is not a risk, but a
+  flood of bad requests costs one indexed lookup each. Add a per-IP limit
+  with the first deployment on an open network.
+  `Judge::V1::BaseController#authenticate_worker!`.
+- **The files endpoint serves any blob that has a digest row to any valid
+  worker**, not only hashes named by a job that worker holds (spec §14).
+  Dataset and testcase files and submission sources are in that set. Reopen
+  when workers are no longer all trusted alike. `Judge::V1::FilesController`,
+  `BlobDigest`.
+- **A lost file-purge job is never reclaimed.** A detached dataset or testcase
+  file is purged by a job scheduled 24 hours ahead (`JudgeFilePurgeJob`); if
+  that job row is lost (queue database reset) the blob stays for good. A
+  nightly sweep of blobs that have a digest row and no attachment would close
+  it. Small.
+- **Repair-assist copies can be shadow-graded.** `Llm::SubmissionRepairAssist`
+  makes a copy of a submission and sends it through `add_judge_job`, so with
+  `judge.shadow_share` above 0 a copy can get a shadow job and a row on the
+  shadow card. Harmless but noise; exclude copies in `ShadowGrading.enqueue`.
+  Small.
+- **`JudgePool::Quarantine.list` runs one query per quarantined dataset** (the
+  last three failure reports), at most 100 datasets. Fine at the sizes seen;
+  fold into one query if the list ever grows.
+- **Shadow priority** is one below its live job's, so a fresh submission's
+  shadow runs ahead of live pool rejudges and dataset regrades and takes worker
+  slots. Keep `judge.shadow_share` low while `judge.pool_share` is above 0, or
+  lower the shadow priority in a later phase. For dae to decide (decision log
+  2026-12-25, entry 38).
+- **The claim rate limit counts per web process** (20 a second), not per
+  deployment. Enough to stop a loop; revisit if a shared cache store arrives.
+
 ## Viva hidden from the problem list when the contest start moves after it began (found 2026-12-04)
 
 **What happened.** In the 2110328 grader final (contest 52, viva problem 2040),
@@ -975,6 +1039,11 @@ constants). Until then, new languages keep arriving as code.
 envelope carries the per-language values (§6.3, §9.4); phase 0 collects
 today's constants into a `LanguageProfile` registry (slice 0.4) and the
 `languages` columns are slice 1.8, optional within phase 1.
+
+**Phase 1 built 2026-12-25 without slice 1.8** (the plan left it out: it
+changes nothing on the wire). Reopen it with phase 2, or after: the envelope
+already carries the per-language values, so the `languages` columns can be
+filled from `CafeJudge::LanguageProfile` without a protocol change.
 
 
 Decided, not deprioritized: each of these stays closed until its **Reopen
