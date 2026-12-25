@@ -8,7 +8,7 @@ class JudgeWorker < ApplicationRecord
 
   LIVE_SECONDS = 60
   ROTATION_GRACE = 10.minutes
-  DEFAULT_KINDS = %w[grade].freeze
+  KINDS = %w[grade].freeze
   LEASE_SECONDS = 120
   POLL_MS = 200
   TOKEN_FORMAT = /\Acjw_(\d+)_[A-Za-z0-9_-]{43}\z/
@@ -16,6 +16,10 @@ class JudgeWorker < ApplicationRecord
   belongs_to :created_by, class_name: 'User', optional: true
 
   validates :name, presence: true, uniqueness: true
+  validates :max_concurrency, :max_runners_per_job, numericality: { only_integer: true, greater_than: 0 }, allow_nil: true
+  validate :allowed_kinds_known
+
+  before_validation { self.allowed_kinds = nil if allowed_kinds.blank? }
 
   scope :active, -> { where(revoked_at: nil) }
 
@@ -51,11 +55,13 @@ class JudgeWorker < ApplicationRecord
   end
 
   def rotate_token!
-    token = mint_token
-    update_columns(previous_token_digest: token_digest,
-                   previous_valid_until: Time.current + ROTATION_GRACE,
-                   token_digest: self.class.digest(token))
-    token
+    with_lock do
+      token = mint_token
+      update_columns(previous_token_digest: token_digest,
+                     previous_valid_until: Time.current + ROTATION_GRACE,
+                     token_digest: self.class.digest(token))
+      token
+    end
   end
 
   def revoke!
@@ -74,17 +80,24 @@ class JudgeWorker < ApplicationRecord
     paused || auto_paused_at.present?
   end
 
+  # allowed_kinds NULL means every kind the server knows.
   def kinds
-    allowed_kinds.present? ? allowed_kinds.split(',').map(&:strip) : DEFAULT_KINDS
+    allowed_kinds.present? ? allowed_kinds.split(',').map(&:strip) : KINDS
   end
 
   def policy(lost: [])
-    { paused: paused_any? ? true : false, pause_reason: (paused ? pause_reason : auto_pause_reason.presence || pause_reason), max_concurrency: max_concurrency,
+    { paused: paused_any?, pause_reason: (paused ? pause_reason : auto_pause_reason), max_concurrency: max_concurrency,
       max_runners_per_job: max_runners_per_job, allowed_kinds: kinds,
       lease_seconds: LEASE_SECONDS, poll_ms: POLL_MS, lost: lost }
   end
 
   private
+
+  def allowed_kinds_known
+    return if allowed_kinds.blank?
+    unknown = allowed_kinds.split(',').map(&:strip) - KINDS
+    errors.add(:allowed_kinds, "has unknown kind: #{unknown.join(', ')}") if unknown.any?
+  end
 
   def mint_token
     "cjw_#{id}_#{SecureRandom.urlsafe_base64(32)}"

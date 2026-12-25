@@ -48,6 +48,17 @@ class JudgeWorkerTest < ActiveSupport::TestCase
     assert w.paused_any?
   end
 
+  test 'validations and the NULL kinds meaning' do
+    w, = JudgeWorker.issue!(name: 'w1', created_by: users(:admin))
+    assert_equal JudgeWorker::KINDS, w.kinds
+    refute w.update(max_concurrency: 0)
+    refute w.update(max_runners_per_job: 1.5)
+    refute w.update(allowed_kinds: 'grade,x')
+    w.reload
+    assert w.update(max_concurrency: 2, allowed_kinds: ' ')
+    assert_nil w.allowed_kinds
+  end
+
   test 'digests are not in the audit log' do
     w, = JudgeWorker.issue!(name: 'w1', created_by: users(:admin))
     w.rotate_token!

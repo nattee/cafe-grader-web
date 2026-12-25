@@ -12,7 +12,7 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ### Added
 
-- **Judge workers and their tokens on the Graders page** (judge pool phase 1).
+- **Judge workers and their tokens on the Graders page** (judge pool phase 1, rev 2428).
   An admin can register a judge worker, rotate its token (the old one keeps
   working for 10 minutes), revoke it, and pause or resume it. A token is
   shown once; only its digest is stored. Creating, rotating and revoking are

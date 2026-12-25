@@ -3,22 +3,81 @@ require 'test_helper'
 class JudgeWorkersControllerTest < ActionDispatch::IntegrationTest
   def ts = { as: :turbo_stream }
 
-  test 'a normal user and a group editor are redirected from every action' do
-    w, = JudgeWorker.issue!(name: 'w1', created_by: users(:admin))
-    [['john', 'hello'], ['mary', 'mary']].each do |login, pw|
+  { 'a normal user' => %w[john hello], 'a group editor' => %w[mary mary] }.each do |who, (login, pw)|
+    test "#{who} is redirected from every action" do
+      w, = JudgeWorker.issue!(name: 'w1', created_by: users(:admin))
       sign_in_as(login, pw)
       post judge_workers_path, params: { name: 'x' }, **ts
       assert_redirected_to list_main_path
-      patch judge_worker_path(w), params: { max_concurrency: 2 }, **ts
+      patch judge_worker_path(w), params: { judge_worker: { max_concurrency: 2 } }, **ts
       assert_redirected_to list_main_path
       %i[rotate revoke pause resume].each do |a|
         post send("#{a}_judge_worker_path", w), **ts
         assert_redirected_to list_main_path
       end
-      get logout_main_path if respond_to?(:logout_main_path)
+      assert_nil JudgeWorker.find_by(name: 'x')
+      assert_nil w.reload.max_concurrency
+      assert_nil w.revoked_at
+      assert_equal 0, AuditLog.where(auditable: w, action: %w[rotate_token revoke_token]).count
     end
-    assert_nil JudgeWorker.find_by(name: 'x')
-    assert_equal 0, AuditLog.where(auditable: w, action: %w[rotate_token revoke_token]).count
+  end
+
+  test 'a valid update changes the row and is audited' do
+    sign_in_as('admin', 'admin')
+    w, = JudgeWorker.issue!(name: 'alpha', created_by: users(:admin))
+    patch judge_worker_path(w), params: { judge_worker: { max_concurrency: 3, max_runners_per_job: 2, allowed_kinds: 'grade' } }, **ts
+    w.reload
+    assert_equal [3, 2, 'grade'], [w.max_concurrency, w.max_runners_per_job, w.allowed_kinds]
+    assert AuditLog.where(auditable: w, action: 'update').any?
+  end
+
+  test 'a negative max_concurrency is refused with a warning and the row is unchanged' do
+    sign_in_as('admin', 'admin')
+    w, = JudgeWorker.issue!(name: 'alpha', created_by: users(:admin))
+    patch judge_worker_path(w), params: { judge_worker: { max_concurrency: -1 } }, **ts
+    assert_nil w.reload.max_concurrency
+    assert_match(/greater than 0/, response.body)
+    assert_match(/warning/, response.body)
+  end
+
+  test 'an unknown kind is refused and a blank allowed_kinds is stored as nil' do
+    sign_in_as('admin', 'admin')
+    w, = JudgeWorker.issue!(name: 'alpha', created_by: users(:admin))
+    patch judge_worker_path(w), params: { judge_worker: { allowed_kinds: 'grade,bogus' } }, **ts
+    assert_nil w.reload.allowed_kinds
+    assert_match(/unknown kind/, response.body)
+    w.update!(allowed_kinds: 'grade')
+    patch judge_worker_path(w), params: { judge_worker: { allowed_kinds: '' } }, **ts
+    assert_nil w.reload.allowed_kinds
+  end
+
+  test 'a failed audit write loses no worker' do
+    sign_in_as('admin', 'admin')
+    AuditLog.stub(:record!, ->(**) { raise 'audit down' }) do
+      assert_no_difference -> { JudgeWorker.count } do
+        assert_raises(RuntimeError) { post judge_workers_path, params: { name: 'alpha' }, **ts }
+      end
+    end
+  end
+
+  test 'a revoked worker refuses every action with a warning and no second audit row' do
+    sign_in_as('admin', 'admin')
+    w, = JudgeWorker.issue!(name: 'alpha', created_by: users(:admin))
+    post revoke_judge_worker_path(w), **ts
+    at = w.reload.revoked_at
+    assert_no_difference -> { AuditLog.count } do
+      post revoke_judge_worker_path(w), **ts
+      assert_match(/is revoked/, response.body)
+      post rotate_judge_worker_path(w), **ts
+      assert_select 'code', 0
+      post pause_judge_worker_path(w), **ts
+      post resume_judge_worker_path(w), **ts
+      patch judge_worker_path(w), params: { judge_worker: { max_concurrency: 2 } }, **ts
+    end
+    w.reload
+    assert_equal at, w.revoked_at
+    refute w.paused
+    assert_nil w.max_concurrency
   end
 
   test 'create shows the token once and writes one create_worker row' do

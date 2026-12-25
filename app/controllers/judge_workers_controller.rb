@@ -1,6 +1,7 @@
 class JudgeWorkersController < ApplicationController
   before_action :admin_authorization
   before_action :set_worker, except: :create
+  before_action :refuse_revoked, only: %i[update rotate revoke pause resume]
 
   def create
     worker = JudgeWorker.new(name: params[:name].to_s.strip)
@@ -8,8 +9,10 @@ class JudgeWorkersController < ApplicationController
       @toast = { title: 'Judge worker', type: :warning, body: worker.errors.full_messages.to_sentence }
       return respond_toast
     end
-    AuditLog.paused do
-      worker, @token = JudgeWorker.issue!(name: worker.name, created_by: current_user)
+    JudgeWorker.transaction do
+      AuditLog.paused do
+        worker, @token = JudgeWorker.issue!(name: worker.name, created_by: current_user)
+      end
       AuditLog.record!(auditable: worker, action: 'create_worker', object_changes: { 'name' => [nil, worker.name] })
     end
     @worker = worker
@@ -20,23 +23,26 @@ class JudgeWorkersController < ApplicationController
   end
 
   def update
-    @worker.update(params.permit(:max_concurrency, :max_runners_per_job, :allowed_kinds).transform_values(&:presence))
-    @toast = { title: 'Judge worker', body: "#{@worker.name} updated." }
+    attrs = params.require(:judge_worker).permit(:max_concurrency, :max_runners_per_job, :allowed_kinds)
+    if @worker.update(attrs)
+      @toast = { title: 'Judge worker', body: "#{@worker.name} updated." }
+    else
+      @toast = { title: 'Judge worker', type: :warning, body: @worker.errors.full_messages.to_sentence }
+    end
     respond_toast
   end
 
   def rotate
-    return revoked_toast if @worker.revoked?
-    AuditLog.paused do
-      @token = @worker.rotate_token!
+    JudgeWorker.transaction do
+      AuditLog.paused { @token = @worker.rotate_token! }
       AuditLog.record!(auditable: @worker, action: 'rotate_token')
     end
     render 'token'
   end
 
   def revoke
-    AuditLog.paused do
-      @worker.revoke!
+    JudgeWorker.transaction do
+      AuditLog.paused { @worker.revoke! }
       AuditLog.record!(auditable: @worker, action: 'revoke_token', object_changes: { 'revoked_at' => [nil, @worker.revoked_at] })
     end
     @toast = { title: 'Judge worker', body: "#{@worker.name} revoked." }
@@ -61,7 +67,8 @@ class JudgeWorkersController < ApplicationController
     @worker = JudgeWorker.find(params[:id])
   end
 
-  def revoked_toast
+  def refuse_revoked
+    return unless @worker.revoked?
     @toast = { title: 'Judge worker', type: :warning, body: "#{@worker.name} is revoked." }
     respond_toast
   end
