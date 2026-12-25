@@ -87,7 +87,7 @@ class JobPoolTest < ActiveSupport::TestCase
 
   def errored_current_grade(sub)
     g = grade_job(sub)
-    g.update_columns(status: Job.statuses[:error], attempts: 3, excluded_worker_ids: [5], lease_token: 'tok')
+    g.update_columns(status: Job.statuses[:error], attempts: 3, spent_attempts: 3, excluded_worker_ids: [5], lease_token: 'tok')
     sub.update_columns(current_job_id: g.id, status: Submission.statuses[:grader_error])
     g
   end
@@ -97,7 +97,8 @@ class JobPoolTest < ActiveSupport::TestCase
     assert g.retry_from_error!
     g.reload
     assert g.wait?
-    assert_equal 0, g.attempts
+    assert_equal 0, g.spent_attempts
+    assert_equal 3, g.attempts # the claims: they number the events and never go back
     assert_equal [], g.excluded_worker_ids
     assert_nil g.lease_token
   end

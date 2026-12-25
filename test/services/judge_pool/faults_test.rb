@@ -17,6 +17,7 @@ class JudgePoolFaultsTest < ActionDispatch::IntegrationTest
     job.reload
     assert job.wait?
     assert_equal 1, job.attempts
+    assert_equal 1, job.spent_attempts
     assert_includes job.excluded_worker_ids, @worker.id
     2.times do
       job.update_columns(updated_at: 2.minutes.ago)
@@ -26,6 +27,7 @@ class JudgePoolFaultsTest < ActionDispatch::IntegrationTest
     end
     assert job.reload.error?
     assert_equal 3, job.attempts
+    assert_equal 3, job.spent_attempts
     sub = Submission.find(job.arg)
     assert_equal 'grader_error', sub.status
     assert_equal 'Tell the staff.', sub.grader_comment
@@ -49,6 +51,14 @@ class JudgePoolFaultsTest < ActionDispatch::IntegrationTest
     assert_equal [job.id], JudgePool::Claim.new(@other, max: 1, capabilities: %w[lang:cpp]).call.map(&:id)
   end
 
+  test 'T9: after the minute the excluded worker may take the job again' do
+    job, token = leased
+    fail_with(job, token, 'agent_exception')
+    travel 61.seconds do
+      assert_equal [job.id], JudgePool::Claim.new(@worker, max: 1, capabilities: %w[lang:cpp]).call.map(&:id)
+    end
+  end
+
   test 'T9: the attempt is cleared, evaluations and compile fields' do
     job, token = leased_and_run(result: 'correct')
     fail_with(job, token, 'agent_exception')
@@ -63,7 +73,8 @@ class JudgePoolFaultsTest < ActionDispatch::IntegrationTest
     complete(job, token, outcome: 'infrastructure_error', failure: { class: 'disk_full', phase: 'fetch', message: 'ENOSPC', agent_log_tail: 'tail' })
     job.reload
     assert job.wait?
-    assert_equal 0, job.attempts
+    assert_equal 1, job.attempts
+    assert_equal 0, job.spent_attempts
     assert_empty job.excluded_worker_ids
     @worker.reload
     assert_equal 'disk_full', @worker.last_failure['class']
@@ -78,7 +89,8 @@ class JudgePoolFaultsTest < ActionDispatch::IntegrationTest
     assert_equal 'T10a', r.body[:transition]
     job.reload
     assert job.wait?
-    assert_equal 0, job.attempts
+    assert_equal 1, job.attempts
+    assert_equal 0, job.spent_attempts
     assert_empty job.excluded_worker_ids
     assert_equal 'net_gate_missing', @worker.reload.last_failure['class']
     refute @worker.paused_any?
@@ -90,7 +102,8 @@ class JudgePoolFaultsTest < ActionDispatch::IntegrationTest
     assert_equal 'server', r.body[:transition]
     job.reload
     assert job.wait?
-    assert_equal 0, job.attempts
+    assert_equal 1, job.attempts
+    assert_equal 0, job.spent_attempts
     assert_empty job.excluded_worker_ids
     assert_nil @worker.reload.last_failure
   end
@@ -105,7 +118,8 @@ class JudgePoolFaultsTest < ActionDispatch::IntegrationTest
     ds = Dataset.find(job.dataset_id)
     assert ds.judge_quarantined_at
     assert_match(/\Ainitializer_failed: exit 1/, ds.judge_quarantine_reason)
-    assert_equal 0, job.reload.attempts
+    assert_equal 1, job.reload.attempts
+    assert_equal 0, job.spent_attempts
     assert job.wait?
     sim = JudgeAgentSim.new(self, sim_worker, plain_token)
     assert_empty sim.claim(max: 5)['jobs']
@@ -121,6 +135,16 @@ class JudgePoolFaultsTest < ActionDispatch::IntegrationTest
     reason = ds.judge_quarantine_reason
     JudgePool::Faults.quarantine!(ds.id, @worker, { 'class' => 'bad_envelope', 'message' => 'later' }) # already quarantined: the first reason stays
     assert_equal reason, ds.reload.judge_quarantine_reason
+    assert_equal 1, AuditLog.where(auditable: ds, action: 'judge_quarantine').count
+  end
+
+  test 'settle! failing after the commit never changes the answer: the job is requeued and the answer is 200' do
+    job, token = leased
+    JudgePool::Faults.stub(:settle!, ->(*_a, **_k) { raise 'boom' }) do
+      r = complete(job, token, outcome: 'infrastructure_error', failure: { class: 'initializer_failed', phase: 'init', message: 'x' })
+      assert_equal 200, r.status
+    end
+    assert job.reload.wait?
   end
 
   test 'T11: a first file_gone renews the snapshot; a second quarantines' do
@@ -139,7 +163,8 @@ class JudgePoolFaultsTest < ActionDispatch::IntegrationTest
     complete(newer, t2, outcome: 'infrastructure_error', failure: { class: 'file_gone', phase: 'fetch', message: '410' })
     assert Dataset.find(job.dataset_id).judge_quarantined_at
     assert newer.reload.wait?
-    assert_equal 0, newer.attempts
+    assert_equal 1, newer.attempts
+    assert_equal 0, newer.spent_attempts
   end
 
   test 'an unknown class or phase is 422 and changes nothing' do

@@ -27,6 +27,7 @@ class JudgePoolClaimConcurrencyTest < ActiveSupport::TestCase
   end
 
   teardown do
+    JudgeJobEvent.where(job_id: @jobs.map(&:id)).delete_all # a claim writes its `claimed` event
     Job.where(id: @jobs.map(&:id)).delete_all
     Submission.where(id: @subs.map(&:id)).delete_all
     JudgeWorker.where(id: @workers.map(&:id)).delete_all

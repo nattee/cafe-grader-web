@@ -9,12 +9,20 @@
 # file in sync when modifying this one.
 #
 # `rows` are hashes {testcase_id:, group:, code_name:, weight:, score:, result:}
-# (result an Evaluation.results key, as a String or Symbol). Any order: they are
-# sorted here as Scorer#sorted_evaluation sorts (group, code name, testcase id;
-# a nil sorts first, as in MySQL).
+# (result an Evaluation.results key, as a String or Symbol), ALREADY IN ORDER:
+# group, code name, testcase id, a nil group first. The order is MySQL's (the
+# column collation decides how code names compare), so the caller gets it from
+# a query; this module never sorts.
 module ScoreMath
   # The weights that count are all zero (the score would divide by zero).
   class ZeroWeight < StandardError; end
+
+  # No testcase of the dataset has a group (or the highest group is not above
+  # 0 and a nil group comes first): the legacy scorer failed here with a
+  # NoMethodError, and the grading ends in an error as before.
+  class NoGroup < StandardError
+    def initialize(msg = 'no testcase of the dataset has a group') = super
+  end
 
   # The text of Evaluation::RESULT_CODE, by result key (kept here so this file
   # needs no model).
@@ -54,10 +62,11 @@ module ScoreMath
   # the minimum weight is used — the importer warns about such packages.
   # The testcases with no group form a group of their own.
   def self.group_min(rows)
-    evs = sorted(rows).map { |r| { group: r[:group], score: r[:score], weight: r[:weight] } }
+    evs = rows.map { |r| { group: r[:group], score: r[:score], weight: r[:weight] } }
     return 0.to_d if evs.empty?
     max_group = evs.max_by { |x| x[:group] || 0 }
-    max_group_no = max_group[:group] || 0 # (the Scorer raised NoMethodError when every group was nil)
+    raise NoGroup if max_group[:group].nil?
+    max_group_no = max_group[:group]
     evs << { group: max_group_no + 1 } # this is sentinel, the after final group
 
     last_group = max_group_no + 2
@@ -104,12 +113,13 @@ module ScoreMath
   # testcases with no group are left out, as the Scorer always did.)
   def self.grading_text(rows)
     result = ''
-    evs = sorted(rows).map { |r| { group: r[:group], result: r[:result] } }
+    evs = rows.map { |r| { group: r[:group], result: r[:result] } }
     return '' if evs.empty?
     max_group = evs.max_by { |x| x[:group] || 0 }
-    evs << { group: (max_group[:group] || 0) + 1, result: '' } # this is sentinel
+    raise NoGroup if max_group[:group].nil?
+    evs << { group: max_group[:group] + 1, result: '' } # this is sentinel
 
-    last_group = (max_group[:group] || 0) + 2 # some group number that is not in the data and not sentinel
+    last_group = max_group[:group] + 2 # some group number that is not in the data and not sentinel
     group_result = ''
     current_group_count = 0
     evs.each do |ev|
@@ -158,14 +168,5 @@ module ScoreMath
     return max_point if numeric_point > max_point
     return -max_point if numeric_point < -max_point
     numeric_point
-  end
-
-  # Group, code name, testcase id; a nil first (MySQL's order), code names
-  # compared without case as the column's collation does.
-  def self.sorted(rows)
-    rows.sort_by do |r|
-      code = r[:code_name]
-      [r[:group].nil? ? 0 : 1, r[:group] || 0, code.nil? ? 0 : 1, code.to_s.downcase, r[:testcase_id].to_i]
-    end
   end
 end

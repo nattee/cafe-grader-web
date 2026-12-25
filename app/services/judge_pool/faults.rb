@@ -97,17 +97,18 @@ module JudgePool
       end
     end
 
+    # One guarded statement (only a dataset not yet quarantined changes, so the
+    # first reason stays) and, when it changed a row, one audit row. No
+    # `update!`: that runs the dataset's validations and callbacks.
     def self.quarantine!(dataset_id, worker, failure)
-      dataset = Dataset.find_by(id: dataset_id)
-      return if dataset.nil? || dataset.judge_quarantined_at # keep the first reason
       reason = "#{failure['class']}: #{failure['message']}"[0, QUARANTINE_REASON_LIMIT]
-      previous = Current.actor_note
-      Current.actor_note = "judge worker #{worker.name}"
-      begin
-        dataset.update!(judge_quarantined_at: Time.current, judge_quarantine_reason: reason)
-      ensure
-        Current.actor_note = previous
-      end
+      now = Time.current
+      changed = Dataset.where(id: dataset_id, judge_quarantined_at: nil)
+                       .update_all(judge_quarantined_at: now, judge_quarantine_reason: reason)
+      return if changed.zero?
+      AuditLog.record!(auditable: Dataset.find(dataset_id), action: 'judge_quarantine',
+                       actor_note: "judge worker #{worker.name}",
+                       object_changes: { 'judge_quarantined_at' => [nil, now.iso8601], 'judge_quarantine_reason' => [nil, reason] })
     end
   end
 end

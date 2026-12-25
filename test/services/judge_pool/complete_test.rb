@@ -22,6 +22,7 @@ class JudgePoolCompleteTest < ActiveSupport::TestCase
     ev = JudgeJobEvent.find_by(job_id: job.id, event_type: 'completed')
     assert_equal({ 'outcome' => 'done', 'max_runtime_ms' => 812, 'peak_memory_kb' => 10_240 }, ev.payload)
     assert_equal 1, job.attempts
+    assert_equal 0, job.spent_attempts
   end
 
   test 'T6: the legacy final write is reproduced: status, points, text, graded_at, max runtime and peak memory' do
@@ -222,7 +223,8 @@ class JudgePoolCompleteTest < ActiveSupport::TestCase
     assert_equal 200, release(job, token)
     job.reload
     assert job.wait?
-    assert_equal 0, job.attempts
+    assert_equal 1, job.attempts # the claims; a release never takes one back
+    assert_equal 0, job.spent_attempts
     assert_empty job.excluded_worker_ids
     assert_empty Evaluation.where(submission_id: job.arg)
     assert_equal 'submitted', Submission.find(job.arg).status
@@ -244,7 +246,7 @@ class JudgePoolCompleteTest < ActiveSupport::TestCase
     release(job, token)
     job2, token2 = leased(job)
     refute_equal token, token2
-    assert_equal 1, job2.attempts
+    assert_equal 2, job2.attempts
   end
 
   test 'a complete that fails at its last write rolls back whole: the score is not left behind' do
@@ -256,5 +258,44 @@ class JudgePoolCompleteTest < ActiveSupport::TestCase
     assert job.reload.process?
     assert_equal attrs, Submission.find(job.arg).attributes
     assert_equal 200, complete(job, token, outcome: 'done').status # the agent's retry lands
+  end
+
+  test 'a submission that cannot be saved ends the job as an error with its reason, answered 200' do
+    job, token = leased_and_run(result: 'correct')
+    Submission.where(id: job.arg).update_all(source: 'x' * 1_000_001) # over the model's length limit: the final update is refused
+    r = complete(job, token, outcome: 'done')
+    assert_equal 200, r.status
+    job.reload
+    assert job.error?
+    assert_match(/\Asubmission could not be saved: /, job.result)
+    assert_operator job.result.length, :<=, 255
+    ev = JudgeJobEvent.find_by(job_id: job.id, event_type: 'completed')
+    assert_equal job.result, ev.payload['result']
+    assert_equal 'compilation_success', Submission.find(job.arg).status # not scored
+    assert_equal 409, complete(job, token, outcome: 'done').status # over: nothing to retry
+  end
+
+  test 'T6b: every testcase without a group ends like zero weights, with the scorer\'s message' do
+    job, token = leased_and_run(result: 'correct')
+    env = job.envelope.deep_dup
+    env['dataset']['testcases'].each { |t| t['group'] = nil }
+    env['dataset']['score_type'] = 'group_min'
+    job.update_columns(envelope: env)
+    assert_equal 200, complete(job, token, outcome: 'done').status
+    sub = Submission.find(job.arg)
+    assert job.reload.error?
+    assert_equal "no testcase of the dataset has a group (Sub ##{sub.id})", job.result
+    assert_equal 'grader_error', sub.status
+    assert_equal job.result, sub.grader_comment
+  end
+
+  test 'T16: release after a rejudge is 409 and writes nothing' do
+    job, token = leased_and_run(result: 'correct', upto: 1)
+    Submission.find(job.arg).add_judge_job(Dataset.find(job.dataset_id))
+    events = JudgeJobEvent.count
+    assert_equal 409, release(job, token)
+    assert_equal events, JudgeJobEvent.count
+    assert job.reload.error?
+    assert_equal 1, job.attempts
   end
 end

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_25_140000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_25_150000) do
   create_table "active_storage_attachments", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
     t.string "name", null: false
     t.string "record_type", null: false
@@ -305,6 +305,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_25_140000) do
     t.bigint "dataset_id"
     t.json "excluded_worker_ids"
     t.bigint "resnapshot_of_id"
+    t.integer "spent_attempts", default: 0, null: false
     t.index ["arg"], name: "index_jobs_on_arg"
     t.index ["parent_job_id"], name: "index_jobs_on_parent_job_id"
     t.index ["status", "deadline_at"], name: "index_jobs_on_status_and_deadline_at"

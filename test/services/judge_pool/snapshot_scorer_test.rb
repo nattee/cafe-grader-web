@@ -52,4 +52,21 @@ class JudgePoolSnapshotScorerTest < ActiveSupport::TestCase
     env = envelope([tc(1, 1, 0, 'a')])
     assert_raises(ScoreMath::ZeroWeight) { JudgePool::SnapshotScorer.new(env, [res(1, 'correct', 1)]).call }
   end
+
+  test 'the letters of a group follow MySQL\'s order of the code names, as the legacy scorer\'s query gave it' do
+    sub, = poolable_submission
+    ds = Dataset.create!(problem: sub.problem, name: 'order', score_type: :sum)
+    names = [['10', 'correct'], ['a1', 'wrong'], ['1_2', 'partial'], ['a_1', 'time_limit']] # out of id order
+    tcs = names.map.with_index do |(code, _), i|
+      ds.testcases.create!(problem: sub.problem, num: i + 1, group: 1, weight: 10, code_name: code, input: 'i', sol: 's')
+    end
+    env = envelope(tcs.map { |t| tc(t.id, 1, 10, t.code_name) })
+    results = tcs.zip(names).map { |t, (_, r)| res(t.id, r, 0) }
+    assert_equal '[sPT-]', JudgePool::SnapshotScorer.new(env, results.each { |r| r[:score] = 0.5 if r[:result] == 'partial' }).call[:grading_text]
+  end
+
+  test 'every testcase without a group raises NoGroup' do
+    env = envelope([tc(1, nil, 10, 'a')], score_type: 'group_min')
+    assert_raises(ScoreMath::NoGroup) { JudgePool::SnapshotScorer.new(env, [res(1, 'correct', 1)]).call }
+  end
 end

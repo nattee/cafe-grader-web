@@ -29,15 +29,18 @@ class ScoreMathTest < ActiveSupport::TestCase
     assert_equal BigDecimal('3.5'), ScoreMath.points(:raw_sum, ROWS)
   end
 
-  test 'the grading text brackets groups of several, drops the nil group, and does not depend on the order of the rows' do
+  test 'the grading text brackets groups of several and drops the nil group' do
     assert_equal '[P-][sP][T!]', ScoreMath.grading_text(ROWS)
-    assert_equal '[P-][sP][T!]', ScoreMath.grading_text(ROWS.reverse)
     assert_equal '', ScoreMath.grading_text([])
   end
 
-  test 'rows sort by group, code name, testcase id, nil first, as the evaluations query did' do
-    rows = [row(3, 2, 1, 'b', 'correct', 1), row(2, 1, 1, 'B', 'wrong', 0), row(1, 1, 1, 'a', 'correct', 1), row(9, 1, 1, 'B', 'partial', 0.5)]
-    assert_equal [1, 2, 9, 3], ScoreMath.sorted(rows).map { |r| r[:testcase_id] }
+  test 'ScoreMath takes its rows in the order given and never sorts' do
+    rows = [row(2, 1, 1, 'b', 'wrong', 0), row(1, 1, 1, 'a', 'correct', 1)]
+    assert_equal '[-P]', ScoreMath.grading_text(rows)
+  end
+
+  test 'the result codes are the Evaluation ones' do
+    assert_equal Evaluation::RESULT_CODE, Evaluation.results.keys.map { |k| ScoreMath::RESULT_CODE[k] }
   end
 
   test 'all weights zero raises ZeroWeight for sum and group_min, not for raw_sum' do
@@ -47,9 +50,18 @@ class ScoreMathTest < ActiveSupport::TestCase
     assert_equal 2, ScoreMath.points('raw_sum', rows)
   end
 
-  test 'group_min with no group at all scores the testcases as one group' do
+  test 'every testcase without a group raises NoGroup in group_min and in the grading text (as the legacy scorer failed)' do
     rows = [row(1, nil, 10, 'a', 'correct', 1), row(2, nil, 10, 'b', 'wrong', 0)]
-    assert_equal 0, ScoreMath.points('group_min', rows)
+    assert_raises(ScoreMath::NoGroup) { ScoreMath.points('group_min', rows) }
+    assert_raises(ScoreMath::NoGroup) { ScoreMath.grading_text(rows) }
+    assert_equal 1, ScoreMath.points('raw_sum', rows)
+    assert_equal 50, ScoreMath.points('sum', rows)
+  end
+
+  test 'a nil group first with no group above 0 is the same failure' do
+    rows = [row(1, nil, 10, 'a', 'correct', 1), row(2, 0, 10, 'b', 'wrong', 0)]
+    assert_raises(ScoreMath::NoGroup) { ScoreMath.grading_text(rows) }
+    assert_raises(ScoreMath::NoGroup) { ScoreMath.points('group_min', rows) }
   end
 
   test 'group_min of no rows is 0' do

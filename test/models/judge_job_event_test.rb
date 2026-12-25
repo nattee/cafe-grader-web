@@ -44,7 +44,7 @@ class JudgeJobEventTest < ActiveSupport::TestCase
       got.update_columns(updated_at: 2.days.ago)
       assert_equal 1, Job.clean_old_job
     end
-    assert_equal 0, JudgeJobEvent.count
+    assert_equal 0, JudgeJobEvent.where(job_id: j.id).count
   end
 
   test 'a timeline write that raises cannot break the legacy claim or report' do
@@ -58,7 +58,7 @@ class JudgeJobEventTest < ActiveSupport::TestCase
       assert got.report(EngineResponse::Result.success)
     end
     assert j.reload.success?
-    assert_equal 0, JudgeJobEvent.count
+    assert_equal 0, JudgeJobEvent.where(job_id: j.id).count
   end
 
   test 'clean_old_job and Clear All take the events with the jobs' do

@@ -63,6 +63,7 @@ class Job < ApplicationRecord
                 requires: envelope.dig('job', 'requires'),
                 excluded_worker_ids: [],
                 attempts: 0,
+                spent_attempts: 0,
                 shadow: shadow,
                 resnapshot_of_id: resnapshot_of&.id)
   end
@@ -221,13 +222,15 @@ class Job < ApplicationRecord
     update(status: :error, result: SUPERSEDED_RESULT)
   end
 
-  # T18: an error grade job back to the queue. One transaction, row locked,
+  # T18: an error grade job back to the queue. `attempts` (the claims) is
+  # left as it is: it numbers the events, so it never goes back; the attempts
+  # that count against MAX_ATTEMPTS start again. One transaction, row locked,
   # the checks repeated under the lock; one write.
   def retry_from_error!
     Job.transaction do
       job = Job.lock.find(id)
       next false unless job.error? && Job.split_retryable([job]).first.any?
-      job.update!(status: :wait, result: nil, attempts: 0, excluded_worker_ids: [], lease_token: nil)
+      job.update!(status: :wait, result: nil, spent_attempts: 0, excluded_worker_ids: [], lease_token: nil)
       true
     end
   end

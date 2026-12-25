@@ -42,7 +42,7 @@ RSpec.describe "Judge API release", type: :request, openapi_spec: "judge/v1.yaml
         run_test! do
           expect(JSON.parse(response.body)).to eq("ok" => true)
           expect(job.reload.status).to eq("wait")
-          expect(job.attempts).to eq(0)
+          expect(job.spent_attempts).to eq(0)
           expect(JudgeJobEvent.where(job_id: id, event_type: "released").count).to eq(1)
         end
       end

@@ -97,7 +97,7 @@ class GradersControllerTest < ActionDispatch::IntegrationTest
   def errored_grade_job(sub, current: true)
     envelope = {'job' => {'requires' => {}}}
     g = Job.add_grade_job(sub, datasets(:ds_add), 0, envelope: envelope)
-    g.update_columns(status: Job.statuses[:error], attempts: 3, excluded_worker_ids: [5], lease_token: 'tok')
+    g.update_columns(status: Job.statuses[:error], attempts: 3, spent_attempts: 3, excluded_worker_ids: [5], lease_token: 'tok')
     sub.update_columns(status: Submission.statuses[:grader_error], current_job_id: current ? g.id : g.id + 1000)
     g
   end
@@ -109,7 +109,8 @@ class GradersControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     g.reload
     assert g.wait?
-    assert_equal 0, g.attempts
+    assert_equal 0, g.spent_attempts
+    assert_equal 3, g.attempts
     assert_equal [], g.excluded_worker_ids
     assert_nil g.lease_token
   end
@@ -119,15 +120,16 @@ class GradersControllerTest < ActionDispatch::IntegrationTest
     Job.where(status: :error).delete_all
     current = errored_grade_job(submissions(:add1_by_admin))
     stale = Job.add_grade_job(submissions(:add1_by_admin), datasets(:ds_add), 0, envelope: {'job' => {}})
-    stale.update_columns(status: Job.statuses[:error], attempts: 3)
+    stale.update_columns(status: Job.statuses[:error], attempts: 3, spent_attempts: 3)
     post retry_all_error_jobs_grader_processes_path, as: :turbo_stream
     assert_response :success
     current.reload
     assert current.wait?
-    assert_equal 0, current.attempts
+    assert_equal 0, current.spent_attempts
+    assert_equal 3, current.attempts
     assert_equal [], current.excluded_worker_ids
     assert stale.reload.error?
-    assert_equal 3, stale.attempts
+    assert_equal 3, stale.spent_attempts
   end
 
   test "retry all counts legacy and current grade rows and skips a stale grade row" do

@@ -4,10 +4,18 @@ class Scorer
   include JudgeBase
   include Rails.application.routes.url_helpers
 
-  # The evaluations of the submission as ScoreMath rows (plain values). Only
-  # evaluations of an existing testcase, as the joins always did.
+  # In MySQL's order (the column collation decides how code names compare);
+  # ScoreMath takes its rows in this order and never sorts.
+  def sorted_evaluation
+    @sub.evaluations.joins(:testcase).includes(:testcase)
+          .order(:group, :code_name, 'testcases.id ASC')
+  end
+
+  # The evaluations of the submission as ScoreMath rows (plain values), in
+  # sorted_evaluation's order. Only evaluations of an existing testcase, as the
+  # joins always did.
   def score_rows
-    @sub.evaluations.joins(:testcase).includes(:testcase).map do |ev|
+    sorted_evaluation.map do |ev|
       tc = ev.testcase
       { testcase_id: tc.id, group: tc.group, code_name: tc.code_name, weight: tc.weight, score: ev.score, result: ev.result }
     end
@@ -42,11 +50,12 @@ class Scorer
     rows = score_rows
     begin
       point = ScoreMath.points(@working_dataset.score_type, rows)
+      grading_text = ScoreMath.grading_text(rows)
     rescue ScoreMath::ZeroWeight
       raise GraderError.new("All testcase weights are zero for Sub ##{@sub.id}", submission_id: @sub.id)
+    rescue ScoreMath::NoGroup => e
+      raise GraderError.new("#{e.message} (Sub ##{@sub.id})", submission_id: @sub.id)
     end
-
-    grading_text = ScoreMath.grading_text(rows)
 
     # calculate time
     max_time = @sub.evaluations.pluck(:time).map { |x| x || 0 }.max

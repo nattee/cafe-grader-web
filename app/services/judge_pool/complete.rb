@@ -45,11 +45,20 @@ module JudgePool
         end
       end
       # after the commit, no lock held
-      Faults.settle!(@settle[:transition], worker: @worker, dataset_id: @settle[:dataset_id], failure: failure, job_id: @job_id) if @settle
+      settle(failure)
       result
     end
 
     private
+
+    # The job transaction has committed: whatever goes wrong here never changes
+    # the answer (the job was decided; a retry would only be a 409).
+    def settle(failure)
+      return unless @settle
+      Faults.settle!(@settle[:transition], worker: @worker, dataset_id: @settle[:dataset_id], failure: failure, job_id: @job_id)
+    rescue StandardError => e
+      Rails.logger.warn("[JudgePool::Complete] job #{@job_id}: settle failed: #{e.class}: #{e.message.to_s.truncate(200)}")
+    end
 
     def ok(extra = {}) = Result.new(200, { ok: true }.merge(extra))
 
@@ -98,14 +107,35 @@ module JudgePool
       begin
         s = SnapshotScorer.new(job.envelope, results).call
       rescue ScoreMath::ZeroWeight
-        message = "All testcase weights are zero for Sub ##{sub.id}" # T6b: the scorer's message of today
-        job.update!(status: :error, result: message.truncate(Attempt::RESULT_LIMIT), lease_expires_at: nil, deadline_at: nil)
-        raise "submission #{sub.id} could not be saved" unless sub.set_grading_error(message)
-        completed_event(job, 'done')
-        return ok
+        return scorer_error(job, sub, "All testcase weights are zero for Sub ##{sub.id}") # T6b: the scorer's message of today
+      rescue ScoreMath::NoGroup => e
+        return scorer_error(job, sub, "#{e.message} (Sub ##{sub.id})")
       end
-      raise "submission #{sub.id} could not be saved" unless sub.set_grading_complete(s[:points], s[:grading_text], s[:max_time], s[:max_mem])
+      return unsaved(job, sub) unless sub.set_grading_complete(s[:points], s[:grading_text], s[:max_time], s[:max_mem])
       finish(job, 'done')
+    end
+
+    # T6b: the job ends with the scorer's message, which the student sees.
+    def scorer_error(job, sub, message)
+      job.update!(status: :error, result: message.truncate(Attempt::RESULT_LIMIT), lease_expires_at: nil, deadline_at: nil)
+      return unsaved(job, sub) unless sub.set_grading_error(message)
+      completed_event(job, 'done')
+      ok
+    end
+
+    # The final write of the submission was refused (a validation): the job is
+    # over, a retry could not succeed, so it ends as an error and the answer is
+    # 200. The rows written by this request before it are rolled back by the
+    # caller's transaction only on an exception, so none is left half-done: this
+    # is the first write of the submission.
+    def unsaved(job, sub)
+      note = "submission could not be saved: #{sub.errors.full_messages.to_sentence.truncate(200)}"
+      Rails.logger.warn("[JudgePool::Complete] job #{job.id}: #{note}")
+      job.update!(status: :error, result: note.truncate(Attempt::RESULT_LIMIT), lease_expires_at: nil, deadline_at: nil)
+      JudgeJobEvent.append!(job, type: 'completed', worker: @worker,
+                                 payload: { outcome: @body['outcome'], max_runtime_ms: int(@body['max_runtime_ms']),
+                                            peak_memory_kb: int(@body['peak_memory_kb']), result: job.result })
+      ok
     end
 
     # T7. The old generation ends; a new one starts from the dataset as it is

@@ -72,7 +72,7 @@ RSpec.describe "Judge API complete", type: :request, openapi_spec: "judge/v1.yam
           assert_response_matches_metadata(example.metadata)
           expect(JSON.parse(response.body)).to eq("ok" => true, "transition" => "T10")
           expect(job.reload.status).to eq("wait")
-          expect(job.attempts).to eq(0)
+          expect(job.spent_attempts).to eq(0)
         end
       end
 
@@ -86,24 +86,30 @@ RSpec.describe "Judge API complete", type: :request, openapi_spec: "judge/v1.yam
         end
       end
 
-      response "422", "the body is malformed, or its failure class or phase is unknown" do
-        schema "$ref" => "#/components/schemas/Invalid"
-        let(:body) { { lease: lease, outcome: 'infrastructure_error', failure: { class: 'nope', phase: 'run' } } }
-        before { job }
-        run_test! do
-          expect(JSON.parse(response.body)["details"]).not_to be_empty
-          expect(job.reload.status).to eq("process")
-        end
-      end
+      response "422", "the body is malformed or its failure class or phase is unknown (Invalid), or done with a snapshot testcase that has no result (ResultsMissing: the missing ids, at most 100, nothing changed)" do
+        schema oneOf: [{ "$ref" => "#/components/schemas/Invalid" }, { "$ref" => "#/components/schemas/ResultsMissing" }]
 
-      response "422", "done with a testcase of the snapshot that has no result: the missing ids, nothing changed" do
-        schema "$ref" => "#/components/schemas/ResultsMissing"
-        before { run_job(upto: 1) }
-        run_test! do
-          reply = JSON.parse(response.body)
-          expect(reply["error"]).to eq("results missing")
-          expect(reply["missing"]).to eq(job.envelope.dig("dataset", "testcases").map { |t| t["id"] }.drop(1))
-          expect(job.reload.status).to eq("process")
+        context "an unknown failure class" do
+          let(:body) { { lease: lease, outcome: 'infrastructure_error', failure: { class: 'nope', phase: 'run' } } }
+          before { job }
+          it "is a validation error and changes nothing" do |example|
+            submit_request(example.metadata)
+            assert_response_matches_metadata(example.metadata)
+            expect(JSON.parse(response.body)["details"]).not_to be_empty
+            expect(job.reload.status).to eq("process")
+          end
+        end
+
+        context "a testcase without a result" do
+          before { run_job(upto: 1) }
+          it "lists the missing ids and changes nothing" do |example|
+            submit_request(example.metadata)
+            assert_response_matches_metadata(example.metadata)
+            reply = JSON.parse(response.body)
+            expect(reply["error"]).to eq("results missing")
+            expect(reply["missing"]).to eq(job.envelope.dig("dataset", "testcases").map { |t| t["id"] }.drop(1))
+            expect(job.reload.status).to eq("process")
+          end
         end
       end
 

@@ -1522,3 +1522,7 @@ submissions "Go" button replaced by the select2 chooser; users-page drift
 Two tests skipped on hunches were both wrong diagnoses and are un-skipped. All
 lessons live in CLAUDE.md "Testing Notes". Leftover UI question: the user-edit
 page's second submit button outside the form via `form=`.
+
+### Scoring: dataset with no testcase group
+
+Scoring: a dataset whose testcases all have no group ends in a grading error (kept from the legacy scorer, pinned 2026-12-25); decide whether to score it as one group.

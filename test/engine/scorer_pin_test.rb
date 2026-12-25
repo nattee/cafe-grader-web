@@ -93,4 +93,28 @@ class ScorerPinTest < ActiveSupport::TestCase
     assert_equal 'grader_error', @sub.status
     assert_equal 'Evaluations are missing, please rejudge.', @sub.grader_comment
   end
+
+  # Code names inside a group are ordered by MySQL (utf8mb4_0900_ai_ci), not by
+  # Ruby: `a_1` before `a1`, `1_2` before `10`. Created out of id order.
+  CODE_ORDER_ROWS = [
+    [1, 10, '10',  :correct,    1, 1, 1],
+    [1, 10, 'a1',  :wrong,      0, 1, 1],
+    [1, 10, '1_2', :partial,    0.5, 1, 1],
+    [1, 10, 'a_1', :time_limit, 0, 1, 1]
+  ].freeze
+
+  test 'the letters of a group follow MySQL\'s order of the code names' do
+    sub = score(build(:sum, CODE_ORDER_ROWS))
+    assert_equal '[sPT-]', sub.grader_comment
+  end
+
+  test 'every testcase without a group is a grading error for sum, group_min and raw_sum (the legacy scorer failed here)' do
+    %i[sum group_min raw_sum].each do |type|
+      @sub.evaluations.delete_all
+      ds = build(type, [[nil, 10, 'x', :correct, 1, 1, 1], [nil, 10, 'y', :wrong, 0, 1, 1]])
+      sub = Submission.find(@sub.id)
+      err = assert_raises(GraderError, "#{type}") { Scorer.new('pin-worker', 97).process(sub, ds) }
+      assert_equal "no testcase of the dataset has a group (Sub ##{@sub.id})", err.message
+    end
+  end
 end

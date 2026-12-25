@@ -54,6 +54,8 @@ module AuditLogsHelper
       bulk_badge 'person_remove', 'remove user'
     when 'remove_problem'
       bulk_badge 'library_books', 'remove problem'
+    when 'judge_quarantine'
+      bulk_badge 'block', 'judge quarantine'
     when 'move_up'
       bulk_badge 'arrow_upward', 'move up'
     when 'move_down'
