@@ -235,5 +235,55 @@ RSpec.configure do |config|
     }
   }
 
+  config.openapi_specs["judge/v1.yaml"] = {
+    openapi: "3.0.1",
+    info: {
+      title: "Cafe Grader Judge API",
+      version: "v1",
+      description: "API a remote judge worker uses to report itself and fetch files. Authenticated by a per-worker bearer token."
+    },
+    paths: {},
+    servers: [
+      { url: "{server}", variables: { server: { default: "https://your-server.example.com", description: "Server URL" } } }
+    ],
+    components: {
+      securitySchemes: { bearer: { type: :http, scheme: :bearer } },
+      parameters: {
+        JudgeProtocol: { name: "X-Judge-Protocol", in: :header, required: true, schema: { type: :string, enum: %w[1] },
+                         description: "Protocol version the worker speaks" },
+        JudgeAgent: { name: "X-Judge-Agent", in: :header, required: false, schema: { type: :string },
+                      description: "Version of the worker program" }
+      },
+      schemas: {
+        Error: {
+          type: :object, additionalProperties: false,
+          properties: { error: { type: :string } }, required: %w[error]
+        },
+        UnsupportedProtocol: {
+          type: :object, additionalProperties: false,
+          properties: {
+            error: { type: :string },
+            supported: { type: :object, properties: { min: { type: :integer }, max: { type: :integer } }, required: %w[min max] }
+          },
+          required: %w[error supported]
+        },
+        Policy: {
+          type: :object, additionalProperties: false,
+          properties: {
+            paused: { type: :boolean },
+            pause_reason: { type: :string, nullable: true },
+            max_concurrency: { type: :integer, nullable: true },
+            max_runners_per_job: { type: :integer, nullable: true },
+            allowed_kinds: { type: :array, items: { type: :string } },
+            lease_seconds: { type: :integer },
+            poll_ms: { type: :integer },
+            lost: { type: :array, items: { type: :integer }, description: "Jobs whose lease the worker no longer holds" }
+          },
+          required: %w[paused pause_reason max_concurrency max_runners_per_job allowed_kinds lease_seconds poll_ms lost]
+        }
+      }
+    }
+  }
+
   config.openapi_format = :yaml
 end

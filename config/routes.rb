@@ -421,6 +421,14 @@ Rails.application.routes.draw do
   end
 
 
+  # ---- Judge API (remote judge workers; its own bearer token, not the JWT user API) ----
+  namespace :judge do
+    namespace :v1 do
+      post 'heartbeat', to: 'heartbeats#create'
+      get 'files/:sha256', to: 'files#show', as: :file, constraints: { sha256: /[^\/]+/ }
+    end
+  end
+
   resources :judge_workers, only: %i[create update] do
     member do
       post :rotate

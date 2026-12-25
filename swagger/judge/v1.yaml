@@ -1,0 +1,207 @@
+---
+openapi: 3.0.1
+info:
+  title: Cafe Grader Judge API
+  version: v1
+  description: API a remote judge worker uses to report itself and fetch files. Authenticated
+    by a per-worker bearer token.
+paths:
+  "/judge/v1/files/{sha256}":
+    get:
+      summary: A file by its SHA-256
+      tags:
+      - Files
+      security:
+      - bearer: []
+      parameters:
+      - "$ref": "#/components/parameters/JudgeProtocol"
+      - "$ref": "#/components/parameters/JudgeAgent"
+      - name: sha256
+        in: path
+        description: 64 lowercase hex characters
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: the bytes
+        '410':
+          description: no file holds this hash any more
+          content:
+            application/octet-stream:
+              schema:
+                "$ref": "#/components/schemas/Error"
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '404':
+          description: not a SHA-256
+          content:
+            application/octet-stream:
+              schema:
+                "$ref": "#/components/schemas/Error"
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: no token
+          content:
+            application/octet-stream:
+              schema:
+                "$ref": "#/components/schemas/Error"
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+  "/judge/v1/heartbeat":
+    post:
+      summary: A worker reports itself and receives its policy
+      tags:
+      - Heartbeat
+      security:
+      - bearer: []
+      parameters:
+      - "$ref": "#/components/parameters/JudgeProtocol"
+      - "$ref": "#/components/parameters/JudgeAgent"
+      responses:
+        '200':
+          description: a manually paused worker is told so
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Policy"
+        '401':
+          description: no, unknown or revoked token
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '426':
+          description: the protocol version is not supported
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/UnsupportedProtocol"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                capabilities:
+                  type: array
+                  items:
+                    type: string
+                runners_total:
+                  type: integer
+                runners_busy:
+                  type: integer
+                disk_free_mb:
+                  type: integer
+                auto_paused:
+                  type: object
+                  nullable: true
+                  properties:
+                    reason:
+                      type: string
+                jobs:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      job_id:
+                        type: integer
+                      lease:
+                        type: string
+servers:
+- url: "{server}"
+  variables:
+    server:
+      default: https://your-server.example.com
+      description: Server URL
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+  parameters:
+    JudgeProtocol:
+      name: X-Judge-Protocol
+      in: header
+      required: true
+      schema:
+        type: string
+        enum:
+        - '1'
+      description: Protocol version the worker speaks
+    JudgeAgent:
+      name: X-Judge-Agent
+      in: header
+      required: false
+      schema:
+        type: string
+      description: Version of the worker program
+  schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      properties:
+        error:
+          type: string
+      required:
+      - error
+    UnsupportedProtocol:
+      type: object
+      additionalProperties: false
+      properties:
+        error:
+          type: string
+        supported:
+          type: object
+          properties:
+            min:
+              type: integer
+            max:
+              type: integer
+          required:
+          - min
+          - max
+      required:
+      - error
+      - supported
+    Policy:
+      type: object
+      additionalProperties: false
+      properties:
+        paused:
+          type: boolean
+        pause_reason:
+          type: string
+          nullable: true
+        max_concurrency:
+          type: integer
+          nullable: true
+        max_runners_per_job:
+          type: integer
+          nullable: true
+        allowed_kinds:
+          type: array
+          items:
+            type: string
+        lease_seconds:
+          type: integer
+        poll_ms:
+          type: integer
+        lost:
+          type: array
+          items:
+            type: integer
+          description: Jobs whose lease the worker no longer holds
+      required:
+      - paused
+      - pause_reason
+      - max_concurrency
+      - max_runners_per_job
+      - allowed_kinds
+      - lease_seconds
+      - poll_ms
+      - lost

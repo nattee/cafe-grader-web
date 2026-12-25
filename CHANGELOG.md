@@ -12,6 +12,13 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ### Added
 
+- **Judge API, `/judge/v1`** (judge pool phase 1, rev 2436). The server now answers
+  the HTTP API a remote judge worker will use: a heartbeat that returns the
+  worker's policy, and a file download by SHA-256, each behind the worker's own
+  bearer token and a protocol-version check. Its Swagger document is at
+  `/api-docs`, "Judge API V1 Docs". No worker program uses it yet, and nothing
+  changes for a deployment that issues no token.
+
 - **`bin/rails judge:backfill_digests`** (judge pool phase 1, rev 2431). Stores the
   SHA-256 of every dataset and testcase file in a new `blob_digests` table, so a
   later job description can name files by hash. It prints the count, the bytes
