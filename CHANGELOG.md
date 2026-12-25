@@ -19,7 +19,7 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
   the live result when both are final, and never touches the submission, its
   evaluations or its jobs; a rejudge drops the old shadow. The Graders page gets a
   Shadow Grading card (counts per comparison and state for 7 days, and the mismatches
-  with links to the submission and the job timeline). At 0 nothing changes.
+  with links to the submission and to the shadow result page, live against shadow per testcase; rev 2452). At 0 nothing changes.
 
 - **Judge pool on the Graders page** (judge pool phase 1, rev 2449). A health line
   at the top (the lease sweep and the legacy reclaim last run, waiting jobs with no

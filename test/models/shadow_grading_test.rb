@@ -326,7 +326,11 @@ class ShadowGradingTest < ActiveSupport::TestCase
     row2, job2, token2, = shadow_run(result: 'correct')
     complete(job2, token2, outcome: 'done')
     @sub.reload.set_grading_error('Internal grading error')
-    row2.update_columns(updated_at: 2.days.ago)
+    row2.update_columns(updated_at: 3.days.ago)   # graded long ago ...
+    Submission.where(id: @sub.id).update_all(graded_at: 2.hours.ago) # ... but the live error is recent
+    ShadowGrading.cleanup!
+    assert_nil row2.reload.diff_verdict
+    Submission.where(id: @sub.id).update_all(graded_at: 2.days.ago)
     ShadowGrading.cleanup!
     assert_equal 'structural', row2.reload.diff_verdict
   end
@@ -511,29 +515,39 @@ class ShadowGradingTest < ActiveSupport::TestCase
 
   # ---- fix round 1 ----
 
-  test 'a partial score is stored as the live row would hold it: same verdict, equal points' do
+  # scores: one per snapshot testcase (the fixture has 2); expected: what both sides must store
+  def assert_scores_match_live(scores, expected)
     row, job, token, = shadow_run(result: 'correct')
     ids = snapshot_ids(job)
-    # rerun with partial scores on both sides
-    scores = [0.6666666666666666, 0.5, 1.7]
+    assert_equal scores.size, ids.size
     events = ids.each_with_index.map do |id, i|
-      { seq: 100 + i, type: 'testcase', testcase_id: id, result: 'partial', score: scores[i % 3], time_ms: 1, memory_kb: 1 }
+      { seq: 100 + i, type: 'testcase', testcase_id: id, result: 'partial', score: scores[i], time_ms: 1, memory_kb: 1 }
     end
     assert_equal :ok, progress(job, token, events)
-    stored = row.reload.evaluations[ids.first.to_s]['score'].to_d
-    assert_equal '0.666667'.to_d, stored
-    assert_equal 1, row.evaluations[ids[2].to_s]['score'].to_d if ids.size > 2
+    ids.each_with_index { |id, i| assert_equal expected[i].to_d, row.reload.evaluations[id.to_s]['score'].to_d }
     sink = ActiveRecordSink.new(@sub, dataset: @ds, testcases: Testcase.where(id: ids).to_a)
     ids.each_with_index do |id, i|
-      sink.testcase(CafeJudge::TestcaseResult.new(testcase_id: id, fields: { result: 'partial', score: scores[i % 3], time: 1, memory: 1 }))
+      sink.testcase(CafeJudge::TestcaseResult.new(testcase_id: id, fields: { result: 'partial', score: scores[i], time: 1, memory: 1 }))
     end
     assert_equal 200, complete(job, token, outcome: 'done').status
     live = Evaluation.where(submission_id: @sub.id).pluck(:testcase_id, :score).to_h
-    ids.each { |id| assert_equal live[id], row.reload.evaluations[id.to_s]['score'].to_d }
-    s = JudgePool::SnapshotScorer.new(@env, ids.each_with_index.map { |id, i| { testcase_id: id, result: 'partial', score: live[id], time: 1, memory: 1 } }).call
+    ids.each_with_index do |id, i|
+      assert_equal expected[i].to_d, live[id]
+      assert_equal live[id], row.reload.evaluations[id.to_s]['score'].to_d
+    end
+    rows = ids.map { |id| { testcase_id: id, result: 'partial', score: live[id], time: 1, memory: 1 } }
+    s = JudgePool::SnapshotScorer.new(@env, rows).call
     @sub.reload.set_grading_complete(s[:points], s[:grading_text], 1, 1)
     assert_equal 'same', row.reload.diff_verdict
     assert_equal @sub.points, row.points
+  end
+
+  test 'a long fraction is rounded to the column scale and an out-of-range score is clamped, on both sides' do
+    assert_scores_match_live([0.6666666666666666, 1.7], [0.666667, 1.0])
+  end
+
+  test 'a negative score is clamped to 0 and a plain fraction is kept, on both sides' do
+    assert_scores_match_live([0.5, -0.3], [0.5, 0.0])
   end
 
   test 'the catch-up diffs a graded undiffed row 3 minutes old and leaves one of 1 minute' do
@@ -638,5 +652,29 @@ class ShadowGradingTest < ActiveSupport::TestCase
     a.update_columns(created_at: 1.minute.ago)
     b.update_columns(created_at: 3.minutes.ago)
     assert_equal [a.id, b.id], ShadowGrading.card.flagged.map { |r| r[:id] }
+  end
+
+  test 'after_live_generation of an older generation leaves the newer generation\'s pending row alone' do
+    set 'judge.shadow_share', '100'
+    old_live = @sub.add_judge_job(@ds)
+    new_live = @sub.add_judge_job(@ds)
+    fresh = ShadowGrading.find_by!(live_job_id: new_live.id)
+    assert fresh.pending?
+    ShadowGrading.after_live_generation(@sub, @ds, old_live, settings: JudgeRouting.settings) # the late callback
+    assert fresh.reload.pending?
+    assert_equal 1, ShadowGrading.where(live_job_id: old_live.id).count
+    assert_equal 1, ShadowGrading.where(live_job_id: new_live.id).count
+  end
+
+  test 'the one-hour rule ends only a shadow job nobody ever claimed' do
+    row, job, = shadowed
+    job.update_columns(created_at: 2.hours.ago, attempts: 1) # claimed once, then requeued
+    JudgePool::Sweep.run!
+    assert job.reload.wait?
+    assert row.reload.pending?
+    job.update_columns(attempts: 0)
+    JudgePool::Sweep.run!
+    assert job.reload.error?
+    assert_equal 'not_claimed', row.reload.failure['class']
   end
 end

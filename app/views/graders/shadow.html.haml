@@ -62,11 +62,13 @@
               %th Live memory
               %th Shadow memory
           %tbody
-            - @testcases.each do |id, code_name, group, num|
+            - rows = @testcases.map { |id, code_name, group, num| [id, code_name.presence || "##{id} (group #{group}, #{num})"] }
+            - rows += @deleted_ids.sort.map { |id| [id, "testcase #{id} (deleted)"] }
+            - rows.each do |id, label|
               - l = @live[id] || {}
               - s = @shadow_evals[id] || {}
               %tr
-                %td= code_name.presence || "##{id} (group #{group}, #{num})"
+                %td= label
                 %td{class: cell.call(l['result'], s['result'])}= l['result']
                 %td{class: cell.call(l['result'], s['result'])}= s['result']
                 %td{class: cell.call(l['score']&.to_d, s['score']&.to_d)}= l['score']

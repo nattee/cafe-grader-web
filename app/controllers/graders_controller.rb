@@ -108,6 +108,7 @@ class GradersController < ApplicationController
                       .to_h { |id, r, s, t, m| [id, { 'result' => r, 'score' => s, 'time' => t, 'memory' => m }] }
     @shadow_evals = (@row.evaluations || {}).transform_keys(&:to_i)
     @testcases = Testcase.where(id: @live.keys | @shadow_evals.keys).display_order.pluck(:id, :code_name, :group, :num)
+    @deleted_ids = (@live.keys | @shadow_evals.keys) - @testcases.map(&:first)
     @job_exists = Job.where(id: @row.job_id).exists?
   end
 

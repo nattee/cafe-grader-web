@@ -32,7 +32,7 @@ module JudgePool
     def self.shadow_housekeeping(now)
       return unless ShadowGrading.usable?
       begin
-        Job.where(status: :wait, job_type: :grade, shadow: true).where('created_at < ?', now - SHADOW_WAIT_LIMIT)
+        Job.where(status: :wait, job_type: :grade, shadow: true, attempts: 0).where('created_at < ?', now - SHADOW_WAIT_LIMIT)
            .order(:id).limit(SHADOW_BATCH).pluck(:id).each { |id| end_unclaimed_shadow(id, now) }
       rescue StandardError => e
         Rails.logger.warn("[JudgePool::Sweep] unclaimed shadow jobs: #{e.class}: #{e.message.to_s.truncate(200)}")
@@ -47,7 +47,7 @@ module JudgePool
     def self.end_unclaimed_shadow(id, now)
       Job.transaction do
         job = Job.lock('FOR UPDATE SKIP LOCKED').find_by(id: id)
-        next unless job && job.wait? && job.shadow? && job.jt_grade? && job.created_at < now - SHADOW_WAIT_LIMIT
+        next unless job && job.wait? && job.shadow? && job.jt_grade? && job.attempts.zero? && job.created_at < now - SHADOW_WAIT_LIMIT
         job.update!(status: :error, result: 'not claimed within 1 hour')
         ShadowGrading.fail_for_job!(job, { 'class' => 'not_claimed', 'result' => job.result })
         JudgeJobEvent.append!(job, type: 'swept', payload: { reason: 'not_claimed' })

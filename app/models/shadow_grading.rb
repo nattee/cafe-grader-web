@@ -67,6 +67,9 @@ class ShadowGrading < ApplicationRecord
   # whole: nothing here may fail the live grading.
   def self.after_live_generation(submission, dataset, live_job, settings:)
     return unless usable?
+    # two overlapping add_judge_job calls: only the generation that is still the
+    # current one does this (the newer one's own callback does it for itself)
+    return unless Submission.where(id: submission.id).pick(:current_job_id) == live_job.id
     supersede_for!(submission.id)
     enqueue(submission, dataset, live_job, settings: settings) if settings
   rescue StandardError => e
@@ -151,7 +154,9 @@ class ShadowGrading < ApplicationRecord
   # after a day is a result that never came: structural.
   def self.settle_errored_live!(batch)
     loop do
-      ids = where(status: 'graded', diff_verdict: nil).where('shadow_gradings.updated_at < ?', Time.current - ERROR_SETTLED_AFTER)
+      # a day in grading error: from the live side's graded_at, else from the row's update
+      ids = where(status: 'graded', diff_verdict: nil)
+            .where('COALESCE(submissions.graded_at, shadow_gradings.updated_at) < ?', Time.current - ERROR_SETTLED_AFTER)
             .joins('JOIN submissions ON submissions.id = shadow_gradings.submission_id')
             .where('submissions.status = ? AND submissions.current_job_id <=> shadow_gradings.live_job_id', Submission.statuses[:grader_error])
             .order(:id).limit(batch).pluck(:id)

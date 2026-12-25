@@ -765,6 +765,17 @@ class GradersControllerTest < ActionDispatch::IntegrationTest
     assert_match(/&lt;b&gt;x&lt;\/b&gt;/, response.body)
     assert_select "#shadow-summary a[href='#{submission_path(sub.id)}'][data-turbo=false]", 1
     assert_select '#shadow-summary a[href*=jobs]', 0 # the job row is gone
+    job = Job.create!(job_type: :grade, arg: sub.id, shadow: true)
+    row.update_columns(job_id: job.id)
+    get path
+    assert_select "#shadow-summary a[href='#{job_grader_processes_path(id: job.id)}'][data-turbo=false]", 1
+    # a testcase that is no longer in the dataset still gets its row
+    row.update_columns(evaluations: ev.merge('424242' => { 'result' => 'wrong', 'score' => '0.0' }))
+    Evaluation.new(submission_id: sub.id, testcase_id: 313_131, result: 'correct', score: 1).save!(validate: false)
+    get path
+    assert_select '#shadow-testcases tbody tr', tcs.size + 2
+    assert_select '#shadow-testcases td', text: 'testcase 424242 (deleted)'
+    assert_select '#shadow-testcases td', text: 'testcase 313131 (deleted)'
     refute_includes css_select('#shadow-summary').text, users(:admin).login
     get shadow_grader_processes_path(id: 0)
     assert_response :not_found
