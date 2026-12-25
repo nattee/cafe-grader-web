@@ -1,6 +1,18 @@
 class Job < ApplicationRecord
   enum :status, {wait: 0, process: 1, success: 2, error: 3}
-  enum :job_type, {preprocess: 0, compile: 1, evaluate: 2, score: 3}, prefix: :jt
+  enum :job_type, {preprocess: 0, compile: 1, evaluate: 2, score: 3, grade: 4}, prefix: :jt
+
+  # The kinds a legacy grader process (a Grader in this codebase) may claim.
+  # A `grade` row is one whole submission, claimed over HTTP by a pool worker.
+  LEGACY_TYPES = %w[compile evaluate score].freeze
+
+  # True once the pool columns exist. A legacy judge host may run this code
+  # before its web host has migrated, so every line of the legacy path that
+  # would name a pool column asks here first. Memoised per process.
+  def self.pool_schema?
+    return @pool_schema if defined?(@pool_schema)
+    @pool_schema = column_names.include?('shadow')
+  end
 
   scope :oldest_waiting, -> { where(status: :wait) }
   scope :finished, -> { where(status: [:success, :error]) }
@@ -36,6 +48,22 @@ class Job < ApplicationRecord
                param: {dataset_id: dataset.id}.to_json)
   end
 
+  # One whole submission for a pool worker. `envelope` is the job envelope
+  # hash (string keys); `requires` is copied from its job.requires.
+  def self.add_grade_job(submission, dataset, priority, envelope:, shadow: false, resnapshot_of: nil)
+    Job.create!(job_type: :grade,
+                arg: submission.id,
+                priority: priority,
+                param: {dataset_id: dataset.id}.to_json,
+                dataset_id: dataset.id,
+                envelope: envelope,
+                requires: envelope.dig('job', 'requires'),
+                excluded_worker_ids: [],
+                attempts: 0,
+                shadow: shadow,
+                resnapshot_of_id: resnapshot_of&.id)
+  end
+
   def self.add_evaluation_jobs(submission, dataset, parent_job_id = nil, priority = 0)
     raise GraderError.new("Sub ##{submission.id} cannot find dataset #{dataset.id}",
                           submission_id: submission.id) unless dataset
@@ -56,10 +84,16 @@ class Job < ApplicationRecord
                param: {dataset_id: dataset.id}.to_json)
   end
 
-  def self.has_waiting_job(job_type = nil)
-    q = Job.where(status: :wait)
-    q = q.where(job_type: job_type) unless job_type.nil?
-    return q.exists?
+  # Legacy kinds only: a `grade` row is never the legacy path's to claim.
+  def self.has_waiting_job(job_type = LEGACY_TYPES)
+    Job.where(status: :wait, job_type: legacy_filter(job_type)).exists?
+  end
+
+  # job_type (nil, blank or a list of names) intersected with LEGACY_TYPES;
+  # nil or blank means all three.
+  def self.legacy_filter(job_type)
+    names = Array(job_type).map(&:to_s).reject(&:blank?)
+    names.empty? ? LEGACY_TYPES : (names & LEGACY_TYPES)
   end
 
   # fetch jobs from the queue, only for given job_type, if given
@@ -69,7 +103,7 @@ class Job < ApplicationRecord
       # pick non-locked oldest_waiting
       # https://dev.mysql.com/doc/refman/8.0/en/innodb-locking-reads.html#innodb-locking-reads-nowait-skip-locked
       jobs = Job.lock("FOR UPDATE SKIP LOCKED").oldest_waiting
-      jobs = jobs.where(job_type: job_type) unless job_type.nil?
+      jobs = jobs.where(job_type: legacy_filter(job_type))
       job = jobs.order('priority DESC, id ASC').first
 
       if job
@@ -107,14 +141,25 @@ class Job < ApplicationRecord
   # job's id as parent_job_id. A rejudge starts a new chain with a higher id
   # while the old chain's rows stay in the table (errors for 30 days), so a
   # submission's current chain is the newest chain id among its rows.
+  #
+  # A non-shadow `grade` row starts a chain too (it is a whole generation by
+  # itself); a shadow row never does, so it cannot overtake the live chain.
   def chain_id
-    jt_compile? ? id : parent_job_id
+    return id if jt_compile?
+    return (shadow? ? nil : id) if jt_grade?
+    parent_job_id
   end
 
   # chain_id in SQL, built as an Arel node rather than an interpolated string
   def self.chain_id_expression
-    Arel::Nodes::Case.new(arel_table[:job_type])
-      .when(job_types[:compile]).then(arel_table[:id])
+    unless pool_schema?
+      return Arel::Nodes::Case.new(arel_table[:job_type])
+        .when(job_types[:compile]).then(arel_table[:id])
+        .else(arel_table[:parent_job_id])
+    end
+    Arel::Nodes::Case.new
+      .when(arel_table[:job_type].eq(job_types[:compile])).then(arel_table[:id])
+      .when(arel_table[:job_type].eq(job_types[:grade]).and(arel_table[:shadow].eq(false))).then(arel_table[:id])
       .else(arel_table[:parent_job_id])
   end
 
@@ -166,8 +211,14 @@ class Job < ApplicationRecord
     sub_ids = jobs.map(&:arg).compact.uniq
     open_ids = Submission.where(id: sub_ids).where.not(status: RETRY_SETTLED_STATUSES).pluck(:id).to_set
     newest = newest_chain_ids(sub_ids)
+    # a grade row is retryable only while it is its submission's current generation
+    current = jobs.any?(&:jt_grade?) ? Submission.where(id: sub_ids).pluck(:id, :current_job_id).to_h : {}
     jobs.partition do |job|
-      open_ids.include?(job.arg) && job.chain_id.present? && job.chain_id >= newest[job.arg]
+      if job.jt_grade?
+        open_ids.include?(job.arg) && current[job.arg] == job.id
+      else
+        open_ids.include?(job.arg) && job.chain_id.present? && job.chain_id >= newest[job.arg]
+      end
     end
   end
 
@@ -224,7 +275,7 @@ class Job < ApplicationRecord
   #
   # Returns {requeued:, abandoned:}.
   def self.reclaim_orphaned!(grader_process_ids: nil, older_than: 1.minute)
-    scope = Job.where(status: :process).where('updated_at < ?', Time.zone.now - older_than)
+    scope = Job.where(status: :process, job_type: LEGACY_TYPES).where('updated_at < ?', Time.zone.now - older_than)
     scope = scope.where(grader_process_id: grader_process_ids) if grader_process_ids
     stats = {requeued: 0, abandoned: 0}
 

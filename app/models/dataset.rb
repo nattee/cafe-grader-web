@@ -2,7 +2,8 @@ class Dataset < ApplicationRecord
   include Auditable
   audited only: %i[problem_id name time_limit memory_limit
                    score_type evaluation_type score_param
-                   main_filename initializer_filename network_access]
+                   main_filename initializer_filename network_access
+                   judge_quarantined_at judge_quarantine_reason]
 
   belongs_to :problem
 

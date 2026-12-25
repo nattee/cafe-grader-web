@@ -200,11 +200,20 @@ class Submission < ApplicationRecord
 
   def shadow? = repaired_from_id.present?
 
-  def add_judge_job(dataset = problem.live_dataset, priority = 0)
-    Job.supersede!(self)
-    evaluations.delete_all
-    self.update(status: 'submitted', points: nil, grader_comment: nil, graded_at: nil)
-    Job.add_grade_submission_job(self, dataset, priority)
+  # Starts a new grading generation and returns its Job. One transaction:
+  # supersede, delete evaluations, reset the submission, create the job, point
+  # current_job_id at it (only once the pool columns exist; a legacy host may
+  # run this before its web host has migrated). `route:` is nil (ask the dial)
+  # or :legacy; for now the job is always the legacy compile job.
+  def add_judge_job(dataset = problem.live_dataset, priority = 0, route: nil)
+    transaction do
+      Job.supersede!(self)
+      evaluations.delete_all
+      self.update(status: 'submitted', points: nil, grader_comment: nil, graded_at: nil)
+      job = Job.add_grade_submission_job(self, dataset, priority)
+      update_column(:current_job_id, job.id) if Job.pool_schema? && job.persisted?
+      job
+    end
   end
 
   # nil viva_archived_at means this is the canonical/active viva submission

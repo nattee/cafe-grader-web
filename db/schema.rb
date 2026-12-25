@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_25_110000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_25_120000) do
   create_table "active_storage_attachments", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
     t.string "name", null: false
     t.string "record_type", null: false
@@ -176,6 +176,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_25_110000) do
     t.datetime "updated_at", null: false
     t.string "initializer_filename"
     t.boolean "network_access", default: false, null: false
+    t.datetime "judge_quarantined_at"
+    t.string "judge_quarantine_reason"
     t.index ["problem_id"], name: "index_datasets_on_problem_id"
   end
 
@@ -292,8 +294,22 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_25_110000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.integer "priority", default: 0
+    t.bigint "judge_worker_id"
+    t.string "lease_token"
+    t.datetime "lease_expires_at"
+    t.datetime "deadline_at"
+    t.integer "attempts", default: 0, null: false
+    t.boolean "shadow", default: false, null: false
+    t.json "envelope"
+    t.json "requires"
+    t.bigint "dataset_id"
+    t.json "excluded_worker_ids"
+    t.bigint "resnapshot_of_id"
     t.index ["arg"], name: "index_jobs_on_arg"
     t.index ["parent_job_id"], name: "index_jobs_on_parent_job_id"
+    t.index ["status", "deadline_at"], name: "index_jobs_on_status_and_deadline_at"
+    t.index ["status", "job_type", "priority", "id"], name: "index_jobs_on_claim_order", order: { priority: :desc }
+    t.index ["status", "lease_expires_at"], name: "index_jobs_on_status_and_lease_expires_at"
     t.index ["status", "priority", "id"], name: "index_jobs_on_status_priority_id", order: { priority: :desc }
   end
 
@@ -505,6 +521,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_25_110000) do
     t.boolean "test_drive", default: false, null: false
     t.datetime "viva_retake_granted_at"
     t.integer "viva_retake_granted_by_id"
+    t.bigint "current_job_id"
     t.index ["graded_at"], name: "index_submissions_on_graded_at"
     t.index ["problem_id"], name: "index_submissions_on_problem_id"
     t.index ["repaired_from_id"], name: "index_submissions_on_repaired_from_id"

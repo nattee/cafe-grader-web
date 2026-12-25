@@ -94,6 +94,42 @@ class GradersControllerTest < ActionDispatch::IntegrationTest
     assert_match "1 error job re-queued. 1 skipped", response.body
   end
 
+  def errored_grade_job(sub, current: true)
+    envelope = {'job' => {'requires' => {}}}
+    g = Job.add_grade_job(sub, datasets(:ds_add), 0, envelope: envelope)
+    g.update_columns(status: Job.statuses[:error], attempts: 3, excluded_worker_ids: [5], lease_token: 'tok')
+    sub.update_columns(status: Submission.statuses[:grader_error], current_job_id: current ? g.id : g.id + 1000)
+    g
+  end
+
+  test "retry of an error grade job resets its attempts and exclusions" do
+    sign_in_as("admin", "admin")
+    g = errored_grade_job(submissions(:add1_by_admin))
+    post retry_error_job_grader_processes_path, params: { job_id: g.id }, as: :turbo_stream
+    assert_response :success
+    g.reload
+    assert g.wait?
+    assert_equal 0, g.attempts
+    assert_equal [], g.excluded_worker_ids
+    assert_nil g.lease_token
+  end
+
+  test "retry all resets grade jobs and leaves a non-current grade job an error" do
+    sign_in_as("admin", "admin")
+    Job.where(status: :error).delete_all
+    current = errored_grade_job(submissions(:add1_by_admin))
+    stale = Job.add_grade_job(submissions(:add1_by_admin), datasets(:ds_add), 0, envelope: {'job' => {}})
+    stale.update_columns(status: Job.statuses[:error], attempts: 3)
+    post retry_all_error_jobs_grader_processes_path, as: :turbo_stream
+    assert_response :success
+    current.reload
+    assert current.wait?
+    assert_equal 0, current.attempts
+    assert_equal [], current.excluded_worker_ids
+    assert stale.reload.error?
+    assert_equal 3, stale.attempts
+  end
+
   test "admin can clear all error jobs" do
     sign_in_as("admin", "admin")
     initial_count = Job.where(status: :error).count
