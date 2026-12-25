@@ -59,8 +59,9 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
   without one must keep the dial at 0. Each run also sends up to 100 waiting `grade` jobs
   the dial no longer selects to the grader processes (a Retry after the dial went to 0, a
   setting written by hand), so none is left waiting for a worker that will never come;
-  a job's deadline can never be moved past a cap fixed when it was claimed; and a job a
-  worker keeps handing back ends after 10 claims and 3 more tries (rev 2458).
+  a job's deadline can never be moved past a cap fixed when it was claimed; and from a
+  job's 10th claim on, each hand-back uses one of its 3 tries, so a worker that keeps
+  handing a job back ends it at the 12th claim (rev 2458).
 
 - **Judge workers can claim `grade` jobs** (judge pool phase 1, rev 2438). The judge API
   gains `POST /judge/v1/claim`: a worker takes up to 16 waiting `grade` jobs it is able

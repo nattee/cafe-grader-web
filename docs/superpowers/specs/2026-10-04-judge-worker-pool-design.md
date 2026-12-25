@@ -1625,8 +1625,9 @@ re-queues them).
       ceiling, so a worker could hold a job forever (review C1). *Claude's
       choice, awaiting dae's approval.*
   40. **`MAX_CLAIMS` = 10** (§7.8): an unspent requeue of a job already
-      claimed 10 times spends a try. *Cost:* a job released 10 times by
-      graceful shutdowns ends as a grading error after three more. *Claude's
+      claimed 10 times spends a try. *Cost:* a job handed back at every claim
+      (graceful shutdowns, say) ends as a grading error at its 12th claim:
+      the hand-backs of claims 10, 11 and 12 use its three tries. *Claude's
       choice, awaiting dae's approval.*
   41. **The sweep converts waiting jobs the dial no longer routes** (§6.4,
       §7.2, T15), up to 100 a run. *Why:* Retry at dial 0 and a submit racing
