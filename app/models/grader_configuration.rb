@@ -218,7 +218,7 @@ class GraderConfiguration < ApplicationRecord
     when LOGIN_THROTTLE_EXEMPT_IPS_KEY
       self.class.login_throttle_exempt_ips_warnings(value)
     when 'judge.pool_share', 'judge.shadow_share'
-      return [] if value.to_s.strip.match?(/\A(100|[0-9]{1,2})\z/)
+      return [] if JudgeRouting.valid_share?(value) # the predicate JudgeRouting.share reads with
       ["'#{value}' is not a whole number from 0 to 100, so it counts as 0."]
     else
       []

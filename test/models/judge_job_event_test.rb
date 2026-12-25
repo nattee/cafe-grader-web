@@ -96,4 +96,84 @@ class JudgeJobEventTest < ActiveSupport::TestCase
     end
     assert_equal 2 * (n + 2), inserts
   end
+
+  test 'Clear All keeps a job that was put back in the queue after its id was read, and its events' do
+    Job.where(status: :error).delete_all
+    retried = Job.create!(job_type: :compile, arg: 1, status: :error)
+    other = Job.create!(job_type: :compile, arg: 2, status: :error)
+    [retried, other].each { |j| JudgeJobEvent.append(j, type: 'completed') }
+    done = false
+    # a Retry that lands between the read of the ids and the DELETE
+    cb = lambda do |*, payload|
+      next if done || !payload[:sql].match?(/\ASELECT `jobs`.`id` FROM `jobs`/)
+      done = true
+      Job.where(id: retried.id).update_all(status: Job.statuses[:wait])
+    end
+    n = ActiveSupport::Notifications.subscribed(cb, 'sql.active_record') do
+      JudgeJobEvent.delete_jobs_with_events(Job.where(status: :error))
+    end
+    assert done
+    assert_equal 1, n
+    assert retried.reload.wait?
+    assert_equal 1, JudgeJobEvent.where(job_id: retried.id).count, 'its timeline stays with it'
+    refute Job.exists?(other.id)
+    assert_empty JudgeJobEvent.where(job_id: other.id)
+  end
+
+  test 'delete_jobs_with_events reads each batch of ids once' do
+    Job.where(status: :error).delete_all
+    3.times { |i| Job.create!(job_type: :compile, arg: i, status: :error) }
+    reads = []
+    cb = ->(*, payload) { reads << payload[:sql] if payload[:sql].match?(/\ASELECT `jobs`.`id`/) }
+    ActiveSupport::Notifications.subscribed(cb, 'sql.active_record') do
+      assert_equal 3, JudgeJobEvent.delete_jobs_with_events(Job.where(status: :error), batch: 2)
+    end
+    assert_equal 2, reads.size, reads.join("\n")
+  end
+
+  test 'clean_old_job deletes the old events of jobs that are gone, and only those' do
+    live = jobs(:job_waiting)
+    JudgeJobEvent.append(live, type: 'claimed', at: 3.days.ago)
+    gone_id = Job.maximum(:id) + 1_000
+    old_orphan = JudgeJobEvent.create!(job_id: gone_id, attempt: 0, event_type: 'claimed', at: 3.days.ago)
+    young_orphan = JudgeJobEvent.create!(job_id: gone_id, attempt: 0, event_type: 'completed', at: 1.hour.ago)
+    Job.clean_old_job
+    refute JudgeJobEvent.exists?(old_orphan.id)
+    assert JudgeJobEvent.exists?(young_orphan.id), 'kept for two days'
+    assert_equal 1, JudgeJobEvent.where(job_id: live.id).count
+  end
+
+  test 'the orphan sweep stops at the first batch with nothing old enough' do
+    gone_id = Job.maximum(:id) + 1_000
+    3.times { JudgeJobEvent.create!(job_id: gone_id, attempt: 0, event_type: 'note', at: 1.hour.ago) }
+    reads = 0
+    cb = ->(*, payload) { reads += 1 if payload[:sql].include?('FROM `judge_job_events`') && payload[:sql].start_with?('SELECT') }
+    ActiveSupport::Notifications.subscribed(cb, 'sql.active_record') do
+      assert_equal 0, JudgeJobEvent.delete_orphans(batch: 2)
+    end
+    assert_operator reads, :<=, JudgeJobEvent.count.fdiv(2).ceil
+  end
+
+  test 'on a database without the pool columns the legacy append asks nothing about the table' do
+    JudgeJobEvent.stub(:table_present?, -> { flunk 'looked the table up' }) do
+      Job.stub(:pool_schema?, false) { assert_nil JudgeJobEvent.append(jobs(:job_waiting), type: 'claimed') }
+    end
+  end
+
+  test 'one memo rule for the optional tables: a yes is remembered, a no is asked again' do
+    probe = Class.new(ApplicationRecord) do
+      self.table_name = 'judge_task_runs'
+      include OptionalTable
+      def self.name = 'OptionalTableProbe'
+    end
+    conn = probe.connection
+    conn.stub(:data_source_exists?, false) { refute probe.table_present? }
+    assert probe.table_present?, 'a no was not remembered'
+    conn.stub(:data_source_exists?, false) { assert probe.table_present?, 'a yes is remembered' }
+    conn.stub(:data_source_exists?, ->(*) { raise ActiveRecord::ConnectionNotEstablished }) do
+      fresh = Class.new(ApplicationRecord) { self.table_name = 'judge_task_runs'; include OptionalTable; def self.name = 'OptionalTableProbe2' }
+      refute fresh.table_present?, 'a failed lookup is a no'
+    end
+    [JudgeJobEvent, ShadowGrading, JudgeTaskRun].each { |m| assert_includes m.ancestors, OptionalTable, m.name }
+  end
 end

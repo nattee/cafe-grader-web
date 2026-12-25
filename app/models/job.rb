@@ -172,11 +172,19 @@ class Job < ApplicationRecord
   # lists the latest 50 with Retry All / Clear All), so they stay longer — but
   # not forever: on 2026-09-08 comprog still carried 4,422 dead rows from the
   # 2026-08-30 outage and every judge poll scanned them. Returns the number of
-  # rows removed.
+  # rows removed. The timeline rows of jobs deleted some other way go too
+  # (JudgeJobEvent.delete_orphans; logged, not counted).
   def self.clean_old_job(x = 1.day, error_after: 30.days)
     now = Time.zone.now
-    JudgeJobEvent.delete_jobs_with_events(Job.where(status: :success).where('updated_at < ?', now - x)) +
-      JudgeJobEvent.delete_jobs_with_events(Job.where(status: :error).where('updated_at < ?', now - error_after))
+    removed = JudgeJobEvent.delete_jobs_with_events(Job.where(status: :success).where('updated_at < ?', now - x)) +
+              JudgeJobEvent.delete_jobs_with_events(Job.where(status: :error).where('updated_at < ?', now - error_after))
+    begin
+      orphans = JudgeJobEvent.delete_orphans(now: now)
+      Rails.logger.info("[Job.clean_old_job] deleted #{orphans} orphaned timeline rows") if orphans > 0
+    rescue StandardError => e
+      Rails.logger.warn("[Job.clean_old_job] orphaned timeline rows: #{e.class}: #{e.message.to_s.truncate(200)}")
+    end
+    removed
   end
 
   #
@@ -259,11 +267,15 @@ class Job < ApplicationRecord
   # T18: an error grade job back to the queue. `attempts` (the claims) is
   # left as it is: it numbers the events, so it never goes back; the attempts
   # that count against MAX_ATTEMPTS start again. One transaction, row locked,
-  # the checks repeated under the lock; one write.
+  # the checks repeated under the lock. The attempt that ended in error is
+  # cleared first (Attempt.clear!: the submission's evaluations, or a shadow
+  # job's own row), so results it left cannot count for the next one. At dial
+  # 0 the requeued job is sent to the legacy path by the next sweep.
   def retry_from_error!
     Job.transaction do
       job = Job.lock.find(id)
       next false unless job.error? && Job.split_retryable([job]).first.any?
+      JudgePool::Attempt.clear!(job)
       job.update!(status: :wait, result: nil, spent_attempts: 0, excluded_worker_ids: [], lease_token: nil)
       true
     end

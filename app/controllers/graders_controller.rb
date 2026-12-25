@@ -314,13 +314,6 @@ class GradersController < ApplicationController
       end
     end
 
-    def respond_toast
-      respond_to do |format|
-        format.turbo_stream { render 'turbo_toast' }
-        format.html { redirect_to grader_processes_path, flash: { notice: @toast[:body] } }
-      end
-    end
-
     def set_problem
       @grader = GraderProcess.find(params[:id])
     end

@@ -99,23 +99,43 @@ class JobPoolTest < ActiveSupport::TestCase
     assert_equal [[], [old]], Job.split_retryable([old])
   end
 
-  test 'on a database without the pool columns the legacy code is unchanged' do
+  # Every table and column the pool adds. On this (migrated) test database an
+  # INSERT that ActiveRecord writes from the schema names them too; on an
+  # unmigrated database it would not, so INSERTs are left out of the check.
+  POOL_NAMES = /`(judge_workers|blob_digests|judge_job_events|judge_task_runs|shadow_gradings)`|`jobs`\.`(judge_worker_id|lease_token|lease_expires_at|deadline_at|attempts|shadow|envelope|requires|dataset_id|excluded_worker_ids|resnapshot_of_id|spent_attempts)`|`submissions`\.`current_job_id`|`datasets`\.`judge_quarantine(d_at|_reason)`/
+
+  test 'on a database without the pool columns the legacy code is unchanged and names no pool table or column' do
+    sqls = []
+    cb = ->(*, payload) { sqls << payload[:sql] unless payload[:name] == 'SCHEMA' || payload[:sql].start_with?('INSERT') }
     Job.stub(:pool_schema?, false) do
-      sub = submissions(:add1_by_admin)
-      job = nil
-      assert_nothing_raised { job = sub.add_judge_job(datasets(:ds_add)) }
-      assert job.jt_compile?
-      assert_nil sub.reload.current_job_id, 'without the columns current_job_id is not written'
-      refute_match(/shadow/, Job.chain_id_expression.to_sql)
-      assert_nothing_raised do
-        Job.has_waiting_job
-        Job.take_oldest_waiting_job(@gp)
-        Job.reclaim_orphaned!(older_than: 0.seconds)
-        Job.split_retryable(Job.where(status: :error).select(:id, :arg, :job_type, :parent_job_id).to_a)
-        Job.newest_chain_ids([sub.id])
-        Job.supersede!(sub)
+      JudgeJobEvent.stub(:table_present?, false) do
+        ActiveSupport::Notifications.subscribed(cb, 'sql.active_record') do
+          sub = submissions(:add1_by_admin)
+          job = nil
+          assert_nothing_raised { job = sub.add_judge_job(datasets(:ds_add)) }
+          assert job.jt_compile?
+          assert_nil sub.reload.current_job_id, 'without the columns current_job_id is not written'
+          refute_match(/shadow/, Job.chain_id_expression.to_sql)
+          assert_nothing_raised do
+            Job.has_waiting_job
+            got = Job.take_oldest_waiting_job(@gp)
+            got&.report(EngineResponse::Result.success)
+            Job.reclaim_orphaned!(older_than: 0.seconds)
+            Job.split_retryable(Job.where(status: :error).select(:id, :arg, :job_type, :parent_job_id).to_a)
+            Job.newest_chain_ids([sub.id])
+            Job.supersede!(sub)
+            Job.clean_old_job
+          end
+        end
       end
     end
+    assert_operator sqls.size, :>, 10
+    # the pattern does catch what the pool path writes
+    assert_match POOL_NAMES, Job.where(shadow: false, job_type: :grade).to_sql
+    assert_match POOL_NAMES, Submission.where(id: 1).select(:current_job_id).to_sql
+    assert_match POOL_NAMES, JudgeJobEvent.where(job_id: 1).to_sql
+    offending = sqls.grep(POOL_NAMES)
+    assert_empty offending, offending.join("\n")
   end
 
   def errored_current_grade(sub)
@@ -134,6 +154,31 @@ class JobPoolTest < ActiveSupport::TestCase
     assert_equal 3, g.attempts # the claims: they number the events and never go back
     assert_equal [], g.excluded_worker_ids
     assert_nil g.lease_token
+  end
+
+  test 'retry_from_error! clears what the failed attempt left: evaluations and the submission' do
+    sub = submissions(:add1_by_admin)
+    g = errored_current_grade(sub)
+    tc = datasets(:ds_add).testcases.first
+    Evaluation.where(submission_id: sub.id).delete_all
+    Evaluation.create!(submission_id: sub.id, testcase_id: tc.id, result: :correct) # left by a scorer error
+    sub.update_columns(points: 0, grader_comment: 'error text', graded_at: Time.current)
+    assert g.retry_from_error!
+    assert_empty Evaluation.where(submission_id: sub.id), 'they cannot count for the next attempt'
+    sub.reload
+    assert_equal 'submitted', sub.status
+    assert_nil sub.points
+    assert_nil sub.grader_comment
+  end
+
+  test 'the lease token is filtered from logs by its whole name; lease_expires_at is not' do
+    f = ActiveSupport::ParameterFilter.new(Rails.application.config.filter_parameters)
+    out = f.filter('lease' => 'tok', 'lease_expires_at' => '2026-12-25', 'lease_token' => 'tok2',
+                   'jobs' => [{ 'job_id' => 1, 'lease' => 'tok3' }])
+    assert_equal '[FILTERED]', out['lease']
+    assert_equal '2026-12-25', out['lease_expires_at']
+    assert_equal '[FILTERED]', out['lease_token']
+    assert_equal '[FILTERED]', out['jobs'][0]['lease']
   end
 
   test 'retry_from_error! changes nothing when the row is no longer an error' do

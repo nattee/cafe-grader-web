@@ -20,18 +20,10 @@ class ShadowGrading < ApplicationRecord
   enum :status, STATUSES.index_by(&:itself), default: 'pending'
   validates :diff_verdict, inclusion: { in: VERDICTS }, allow_nil: true
 
-  # True once the table exists. A legacy judge host may run this code before its
-  # web host has migrated. Only `true` is memoised (as JudgeTaskRun does): a host
-  # that migrates later starts to work without a restart. The hook's guard asks
-  # Job.pool_schema? first, which is memoised and false on an unmigrated host, so
-  # the probe is not paid on every final-status save there.
-  def self.table_present?
-    return true if @table_present
-    @table_present = connection.data_source_exists?(table_name)
-  rescue StandardError => e
-    Rails.logger.warn("[ShadowGrading] table lookup failed: #{e.class}")
-    false
-  end
+  # table_present? (the rule of OptionalTable). The hook's guard asks
+  # Job.pool_schema? first, so an unmigrated host does not pay the lookup on
+  # every final-status save.
+  include OptionalTable
 
   # The one guard of every call from the legacy path: the pool columns and
   # this table exist. Memoised, so it costs no query after the first call.
@@ -46,6 +38,9 @@ class ShadowGrading < ApplicationRecord
   # (logged as one warn line). Never raises.
   def self.enqueue(submission, dataset, live_job, settings:)
     return nil unless live_job&.persisted? && live_job.jt_compile? && dataset && settings
+    # a repair-assist copy (Submission#shadow?, a different "shadow") is not a
+    # student's grading: comparing it would only fill the card
+    return nil if submission.shadow?
     return nil unless JudgeRouting.shadow?(submission, settings: settings) && usable?
 
     # the live generation must still be the submission's current one (a fresh read)

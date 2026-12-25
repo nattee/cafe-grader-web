@@ -5,14 +5,9 @@
 # migrated) and the recurring command also wraps an older task, so recording is
 # best effort: it never changes what the wrapped block does or returns.
 class JudgeTaskRun < ApplicationRecord
-  # Not memoised when false: a host that migrates later must start recording.
-  def self.table_present?
-    return true if @table_present
-    @table_present = connection.data_source_exists?(table_name)
-  rescue StandardError => e
-    Rails.logger.warn("[JudgeTaskRun] table lookup failed: #{e.class}")
-    false
-  end
+  # table_present? (the rule of OptionalTable): a host that migrates later
+  # starts recording without a restart; one lookup per run until then.
+  include OptionalTable
 
   # Runs the block and returns its value. A raising block records nothing and
   # the error propagates. Afterwards the row for `name` gets the time and, when

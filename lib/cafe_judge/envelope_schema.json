@@ -6,7 +6,7 @@
       "type": "object",
       "required": ["sha256", "bytes"],
       "properties": {
-        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "minLength": 64, "maxLength": 64},
         "bytes": {"type": "integer", "minimum": 0}
       }
     },
@@ -15,7 +15,7 @@
       "required": ["name", "sha256", "bytes"],
       "properties": {
         "name": {"type": "string"},
-        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "minLength": 64, "maxLength": 64},
         "bytes": {"type": "integer", "minimum": 0},
         "mode": {"type": "string"}
       }
@@ -87,7 +87,7 @@
               "properties": {
                 "inline": {"type": "string"},
                 "encoding": {"type": "string", "enum": ["base64"]},
-                "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "minLength": 64, "maxLength": 64},
                 "bytes": {"type": "integer", "minimum": 0},
                 "filename": {"type": "string"}
               },

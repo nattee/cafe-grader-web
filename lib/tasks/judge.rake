@@ -9,15 +9,21 @@ namespace :judge do
                                             }.reduce(:or))
                                             .select(:blob_id))
                                .where.not(id: BlobDigest.select(:blob_id))
-    done = bytes = missing = 0
+    done = bytes = missing = failed = 0
     blobs.find_each do |blob|
       BlobDigest.sha256_for(blob)
       done += 1
       bytes += blob.byte_size
     rescue ActiveStorage::FileNotFoundError
       missing += 1
+    rescue StandardError => e
+      # one unreadable file (permissions, an I/O error, a lost connection on
+      # its row) is counted and the run goes on; a second run retries it
+      failed += 1
+      warn "blob #{blob.id}: #{e.class}: #{e.message.to_s.truncate(200)}"
     end
     seconds = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
-    puts "blobs digested: #{done}, bytes read: #{bytes}, seconds: #{seconds.round(1)}, blobs with no file: #{missing}"
+    puts "blobs digested: #{done}, bytes read: #{bytes}, seconds: #{seconds.round(1)}, " \
+         "blobs with no file: #{missing}, blobs that failed: #{failed}"
   end
 end

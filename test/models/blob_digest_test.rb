@@ -62,4 +62,19 @@ class JudgeBackfillDigestsTaskTest < ActiveSupport::TestCase
       run_task
     end
   end
+
+  test 'a file that fails some other way is counted and the run goes on' do
+    ds = datasets(:ds_add)
+    ds.checker.attach(io: StringIO.new('chk'), filename: 'chk')
+    ds.data_files.attach(io: StringIO.new('data'), filename: 'data.txt')
+    BlobDigest.delete_all
+    bad = ds.checker.blob.id
+    real = BlobDigest.method(:sha256_for)
+    out = nil
+    BlobDigest.stub(:sha256_for, ->(blob) { blob.id == bad ? raise(Errno::EACCES, 'storage') : real.call(blob) }) do
+      out = run_task
+    end
+    assert_match(/blobs that failed: 1/, out)
+    assert BlobDigest.exists?(blob_id: ds.data_files.first.blob.id), 'the other file is still digested'
+  end
 end

@@ -163,6 +163,20 @@ class GradersControllerTest < ActionDispatch::IntegrationTest
     assert_equal 0, Job.where(status: :error).count
   end
 
+  test "clear all takes the error jobs' timelines and leaves the other jobs and theirs" do
+    sign_in_as("admin", "admin")
+    err = Job.create!(job_type: :compile, arg: 1, status: :error)
+    waiting = Job.create!(job_type: :compile, arg: 1, status: :wait)
+    [err, waiting].each { |j| JudgeJobEvent.append(j, type: 'completed') }
+    post clear_all_error_jobs_grader_processes_path, as: :turbo_stream
+    assert_response :success
+    refute Job.exists?(err.id)
+    assert_empty JudgeJobEvent.where(job_id: err.id)
+    assert waiting.reload.wait?
+    assert_equal 1, JudgeJobEvent.where(job_id: waiting.id).count
+    assert_match "error jobs cleared", response.body
+  end
+
   # --- Stuck viva monitoring (turns + stale-evaluating submissions) ---
 
   def viva_language
@@ -619,6 +633,23 @@ class GradersControllerTest < ActionDispatch::IntegrationTest
     assert_select '#events-gap', /6 events not shown/
     assert_select '#job-timeline', /last_one/
     assert_select '#job-timeline pre', text: 'n1'
+  end
+
+  test 'a timeline of exactly 1,000 events is shown whole; at 1,001 the gap row appears' do
+    sign_in_as('admin', 'admin')
+    [[1_000, 1_000, nil], [1_001, 1_001, '1 events not shown']].each do |n, rows, gap|
+      job = jp_job
+      now = Time.current
+      JudgeJobEvent.insert_all((1..n).map { |i| { job_id: job.id, attempt: 0, seq: i, event_type: 'note', at: now - (n - i).seconds, payload: { 'text' => "n#{i}" } } })
+      get job_grader_processes_path(id: job.id)
+      assert_select '#job-timeline tbody tr', rows, "#{n} events"
+      if gap
+        assert_select '#events-gap', /#{gap}/
+        assert_select '#job-timeline pre', text: "n#{n}" # the last event is shown
+      else
+        assert_select '#events-gap', 0
+      end
+    end
   end
 
   test 'the time column shows the date on the first row and when the day changes' do

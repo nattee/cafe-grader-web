@@ -615,6 +615,16 @@ class ShadowGradingTest < ActiveSupport::TestCase
     assert_operator first_shadow, :>, rel
   end
 
+  test 'a repair-assist copy (Submission#shadow?) never gets a shadow grading' do
+    set 'judge.shadow_share', '100'
+    @sub.update_columns(repaired_from_id: submissions(:add1_by_admin).id)
+    assert @sub.reload.shadow?
+    live = @sub.add_judge_job(@ds)
+    assert live.jt_compile?
+    assert_equal 0, ShadowGrading.where(submission_id: @sub.id).count
+    assert_nil ShadowGrading.enqueue(@sub, @ds, live, settings: JudgeRouting.settings)
+  end
+
   test 'enqueue refuses when the live generation is no longer current' do
     set 'judge.shadow_share', '100'
     live = @sub.add_judge_job(@ds)

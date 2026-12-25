@@ -268,7 +268,7 @@ module Replay
         # Judge Job rows reference the submission by integer `arg` (no FK), so
         # they are NOT cascade-destroyed with the submission -- delete them here.
         if fresh
-          Job.where(arg: fresh.id).delete_all
+          JudgeJobEvent.delete_jobs_with_events(Job.where(arg: fresh.id))
           fresh.destroy
         end
         report[:replayed] += 1

@@ -34,6 +34,7 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
   evaluations or its jobs; a rejudge drops the old shadow. The Graders page gets a
   Shadow Grading card (counts per comparison and state for 7 days, and the mismatches
   with links to the submission and to the shadow result page, live against shadow per testcase; rev 2452). At 0 nothing changes.
+  A repair-assist copy of a submission is never shadow-graded (rev 2459).
 
 - **Judge pool on the Graders page** (judge pool phase 1, rev 2449). A health line
   at the top (the lease sweep and the legacy reclaim last run, waiting jobs with no
@@ -78,7 +79,9 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
   SHA-256 of every dataset and testcase file in a new `blob_digests` table, so a
   later job description can name files by hash. It prints the count, the bytes
   read and the seconds; a file missing from storage is counted and skipped, and
-  it is safe to run twice. Run it once after deploying.
+  it is safe to run twice. Run it once after deploying (optional while the dial is 0:
+  an envelope stores a missing digest itself). A file that fails to read for another
+  reason is counted as `blobs that failed` and the run goes on (rev 2459).
 
 - **Judge workers and their tokens on the Graders page** (judge pool phase 1, rev 2428).
   An admin can register a judge worker, rotate its token (the old one keeps

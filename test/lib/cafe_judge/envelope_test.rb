@@ -173,4 +173,17 @@ class CafeJudgeEnvelopeTest < ActiveSupport::TestCase
       e['dataset']['testcases'][0]['input'] = ref.('abc'); assert invalid?(e, files: true)
     end
   end
+
+  test 'a sha256 with a line break before or after it is refused by both validators (Ruby ^ and $ anchor a line)' do
+    both_validators do |gem|
+      ref = ->(sha) { { 'sha256' => sha, 'bytes' => 1 } }
+      good = 'a' * 64
+      ["#{good}\n", "x\n#{good}", "#{good}\nx", "\n#{good}"].each do |bad|
+        tc = [{ 'id' => 1, 'num' => 1, 'code_name' => 'a', 'group' => 1, 'weight' => 1, 'input' => ref.(bad), 'answer' => ref.(good) }]
+        e = sample(testcases: tc)
+        e['dataset']['files'] = { 'managers' => [], 'initializers' => [], 'data_files' => [] }
+        assert invalid?(e, files: true), "#{bad.inspect} accepted, gem=#{gem}"
+      end
+    end
+  end
 end
