@@ -52,7 +52,7 @@ class Dataset < ApplicationRecord
   end
 
   # How per-testcase scores aggregate into the submission's final grade.
-  # Computed in app/engine/scorer.rb (sum_of_all_testcases, group_min, raw_sum).
+  # Computed in app/models/score_math.rb (sum_of_all_testcases, group_min, raw_sum).
   # Quick reference:
   #   sum         weighted sum / total weight × 100 (default)
   #   group_min   IOI/ICPC subtask style — a group earns only as much as its weakest case

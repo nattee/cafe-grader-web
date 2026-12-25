@@ -6,7 +6,7 @@ the help card (`app/views/problems/_edit_help.html.haml`) and the
 dropdown labels in `app/views/datasets/_settings.html.haml` both lift
 their text from here.
 
-Sources: `app/engine/scorer.rb`, `lib/cafe_judge/checker.rb`,
+Sources: `app/engine/scorer.rb`, `app/models/score_math.rb`, `lib/cafe_judge/checker.rb`,
 `lib/checker/relative.rb`, `lib/checker/postgres_checker.rb`.
 
 ## Score Type — how testcase scores aggregate into the final grade
@@ -17,7 +17,7 @@ Sources: `app/engine/scorer.rb`, `lib/cafe_judge/checker.rb`,
 | `group_min` | Per group, take the *minimum* score in that group × the group's weight (the *minimum* weight found in the group — by convention all testcases in a group share one weight); then `Σ / total weight × 100`. | **IOI/ICPC subtask style.** A group only earns points if *every* testcase in it passes — one failure drags the whole group to its minimum. The importer warns when a package declares mixed weights inside a group. |
 | `raw_sum` | `Σ testcase_score`. No weighting, no normalization. | When a custom checker emits per-testcase point values you want summed literally. **Pair with `custom_testlib_raw` evaluation_type.** |
 
-Source: `scorer.rb:14-74` (`sum_of_all_testcases`, `group_min`, `raw_sum`).
+Source: `app/models/score_math.rb` (`sum_of_all_testcases`, `group_min`, `raw_sum`).
 
 ## Testcase config — the weight & group tool
 

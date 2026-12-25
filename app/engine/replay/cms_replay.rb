@@ -13,7 +13,7 @@ module Replay
   # directly against `res[:grader_comment]` via Replay::ReplayDiff.classify.
   # Verified empirically against a real cloned problem
   # (mar2025_eatingfish, dev problem 717, group_min with multi-testcase
-  # groups): `Scorer#build_grading_text` brackets each multi-testcase group
+  # groups): `ScoreMath.grading_text` brackets each multi-testcase group
   # -- e.g. `"[-------][------]..."` , 54 chars for 42 testcases -- so
   # `submission.grader_comment` is NOT one-char-per-testcase for group_min
   # datasets with grouped testcases (the norm for this CMS archive; see
@@ -143,7 +143,7 @@ module Replay
 
     # Builds the cafe-fresh grading string using the identical walk order as
     # cms_verdict_string (so positions line up by construction, regardless
-    # of how Scorer#build_grading_text groups/brackets its own display
+    # of how ScoreMath.grading_text groups/brackets its own display
     # string) -- reads Evaluation#result directly via cafe's own
     # RESULT_CODE mapping. '?' (waiting) marks a testcase with no
     # evaluation row at all, which should not happen for a `done` submission.
