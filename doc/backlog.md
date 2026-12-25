@@ -55,6 +55,35 @@ Nothing below changes what runs while `judge.pool_share` and
   comparisons outside the box, no `checker_sandbox: false` in the agent, the
   directory layout passed in, one output directory per grading) are listed in
   "Judge sandboxes — follow-ups" and "Uploaded checkers in the sandbox".
+- **Found by the re-review of the final fixes (2026-12-25), none of it reachable
+  while both dials are 0:**
+  - A lease that ran out on a job the dial no longer routes is normally handed
+    to the legacy graders; once its claim count is 10 or more the claims cap
+    spends a try first, and the third such expiry ends the job in a grading
+    error. That expiry path should skip the claims cap. `JudgePool::Sweep`.
+  - Two rejudges of one submission at the same instant can leave a waiting
+    `grade` job that is not the submission's current job. The claim refuses it
+    for ever, so it stays in `wait`. End such a row as superseded where it is
+    met under its lock (`JudgePool::Claim#take`, `JudgeRouting.convert_to_legacy!`).
+  - A request body sent in chunks is read whole before the 2 MB check answers
+    413. Put a body limit for `/judge` in the web server in front of the app.
+  - The nightly removal of timeline rows whose job is gone stops at the first
+    batch with no old row and trusts the time a worker sent; clamp that time
+    when it is stored, or compare on the server's own time. `JudgeJobEvent`.
+  - The legacy job pick forces `index_jobs_on_status_priority_id`. A grader
+    process that saw the index and then loses it (dropped or renamed while it
+    runs) fails every pick until it restarts. Never drop that index while
+    graders run.
+  - A submit whose transaction deadlocks twice in a row is saved with no job,
+    and nothing picks it up afterwards (before this phase every failure of
+    job creation had the same end). A sweep for submissions in `submitted`
+    with no waiting job would close it.
+  - No test pins the primary-key form of the evaluations delete, of
+    `JudgePool::Attempt.clear!` and of `ShadowGrading.supersede_for!`; the
+    two-thread test only fails if `Job.supersede!` goes back to a range update.
+  - The sweep's search for waiting jobs the dial no longer routes compares
+    language names in SQL without regard to letter case and in Ruby exactly;
+    `JudgeRouting.reconcile!` covers the difference.
 - **No rate limit on failed bearer tokens.** `/judge/v1` answers 401 as fast as
   it is asked; the token is 32 random bytes, so guessing is not a risk, but a
   flood of bad requests costs one indexed lookup each. Add a per-IP limit

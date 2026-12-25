@@ -286,8 +286,8 @@ only two names:
   the legacy graders. A shadow job's lease that ran out always adds one.
   Once the claim count has reached 10, each of these that would add nothing
   adds one all the same, so a worker that keeps taking a job and handing it
-  back ends it: after its tenth claim, three more such hand-backs end the job
-  in `error`.
+  back ends it: the hand-backs of its 10th, 11th and 12th claims use its three
+  tries, and the job ends in `error`.
 
 The job page shows both: `Claimed 4 times; 2 of 3 tries used`. **Retry** (on
 an errored job that is its submission's current grading and whose submission is
