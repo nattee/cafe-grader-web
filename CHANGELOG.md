@@ -12,6 +12,20 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ### Added
 
+- **`bin/rails judge:backfill_digests`** (judge pool phase 1, rev 2431). Stores the
+  SHA-256 of every dataset and testcase file in a new `blob_digests` table, so a
+  later job description can name files by hash. It prints the count, the bytes
+  read and the seconds; a file missing from storage is counted and skipped, and
+  it is safe to run twice. Run it once after deploying.
+
+### Changed
+
+- **A replaced or deleted dataset or testcase file is removed from storage 24
+  hours later, not at once** (judge pool phase 1, rev 2431). This covers a
+  dataset's checker, managers, initializers and data files and a testcase's
+  input and answer files. The removal is a background job, so a host with no
+  Solid Queue worker never removes them.
+
 - **Judge workers and their tokens on the Graders page** (judge pool phase 1, rev 2428).
   An admin can register a judge worker, rotate its token (the old one keeps
   working for 10 minutes), revoke it, and pause or resume it. A token is

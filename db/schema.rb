@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_25_100000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_25_110000) do
   create_table "active_storage_attachments", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
     t.string "name", null: false
     t.string "record_type", null: false
@@ -66,6 +66,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_25_100000) do
     t.index ["auditable_type", "auditable_id"], name: "index_audit_logs_on_auditable_type_and_auditable_id"
     t.index ["created_at"], name: "index_audit_logs_on_created_at"
     t.index ["user_id"], name: "index_audit_logs_on_user_id"
+  end
+
+  create_table "blob_digests", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
+    t.bigint "blob_id", null: false
+    t.string "sha256", limit: 64, null: false
+    t.bigint "byte_size", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["blob_id"], name: "index_blob_digests_on_blob_id", unique: true
+    t.index ["sha256"], name: "index_blob_digests_on_sha256"
   end
 
   create_table "comment_reveals", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
@@ -657,6 +667,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_25_100000) do
   add_foreign_key "active_storage_attachments", "active_storage_blobs", column: "blob_id"
   add_foreign_key "active_storage_variant_records", "active_storage_blobs", column: "blob_id"
   add_foreign_key "audit_logs", "users", on_delete: :nullify
+  add_foreign_key "blob_digests", "active_storage_blobs", column: "blob_id", on_delete: :cascade
   add_foreign_key "grounding_materials_problems", "grounding_materials"
   add_foreign_key "grounding_materials_problems", "problems"
   add_foreign_key "problem_stats", "problems"

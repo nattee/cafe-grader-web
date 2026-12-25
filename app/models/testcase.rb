@@ -10,8 +10,9 @@ class Testcase < ApplicationRecord
   has_many :evaluations
   # attr_accessible :group, :input, :num, :score, :sol
 
-  has_one_attached :inp_file
-  has_one_attached :ans_file
+  # dependent: false: the blob is purged 24 h after it is detached (config/initializers/judge_file_retention.rb)
+  has_one_attached :inp_file, dependent: false
+  has_one_attached :ans_file, dependent: false
 
   scope :display_order, ->  { order(:group, :num) }
 

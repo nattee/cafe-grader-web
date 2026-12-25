@@ -61,10 +61,10 @@ class Dataset < ApplicationRecord
                            raw_sum: 2
                          }, prefix: :st
 
-  has_one_attached :checker
-  has_many_attached :managers       # additional files for compile process (these files are VISIBLE to the user's submission)
-  has_many_attached :initializers   # additional files for initialization of testcases
-  has_many_attached :data_files     # additional files when running
+  has_one_attached :checker, dependent: false   # the blob is purged 24 h after it is detached (config/initializers/judge_file_retention.rb)
+  has_many_attached :managers, dependent: false       # additional files for compile process (these files are VISIBLE to the user's submission)
+  has_many_attached :initializers, dependent: false   # additional files for initialization of testcases
+  has_many_attached :data_files, dependent: false     # additional files when running
 
   # Runs BEFORE validation so the presence check below sees the
   # auto-picked main_filename. update_main_filename: when managers

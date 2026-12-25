@@ -118,4 +118,17 @@ class DatasetsControllerTest < ActionDispatch::IntegrationTest
     get settings_dataset_path(ds), as: :turbo_stream
     assert_select ".badge.text-bg-warning", 0
   end
+
+  test "deleting a dataset file detaches it but keeps the blob for the 24-hour hold" do
+    ds = datasets(:ds_add)
+    ds.data_files.attach(io: StringIO.new("data"), filename: "d.txt")
+    att = ds.data_files.attachments.last
+    blob = att.blob
+    sign_in_as("admin", "admin")
+    post file_delete_dataset_path(ds, att_id: att.id), as: :turbo_stream
+    assert_response :success
+    assert_not ActiveStorage::Attachment.exists?(att.id)
+    assert ActiveStorage::Blob.exists?(blob.id)
+    assert_equal "data", blob.download
+  end
 end

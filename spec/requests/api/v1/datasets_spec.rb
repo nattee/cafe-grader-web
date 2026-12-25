@@ -310,11 +310,12 @@ RSpec.describe "Datasets API", type: :request do
         let(:id) { datasets(:ds_add).id }
         let(:attachment_id) do
           datasets(:ds_add).data_files.attach(upload_file(["data", ".txt"], "x", "text/plain"))
-          datasets(:ds_add).data_files.attachments.last.id
+          datasets(:ds_add).data_files.attachments.last.tap { |a| @kept_blob_id = a.blob_id }.id
         end
 
         run_test! do |response|
           expect(JSON.parse(response.body)["files"]["data_files"]).to be_empty
+          expect(ActiveStorage::Blob.exists?(@kept_blob_id)).to be true   # held for 24 h, not purged at once
         end
       end
 

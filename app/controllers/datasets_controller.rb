@@ -77,7 +77,7 @@ class DatasetsController < ApplicationController
 
   def file_delete
     att = ActiveStorage::Attachment.where(record: @dataset, id: params[:att_id]).first
-    att.purge
+    att.destroy   # not purge: the file stays 24 h (JudgePool::FileRetention)
 
     @dataset.reload
     @dataset.save if @dataset.update_main_filename
