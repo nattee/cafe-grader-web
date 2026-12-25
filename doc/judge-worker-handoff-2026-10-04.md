@@ -24,7 +24,13 @@ cold: one for the pre-phase-0 hardening fixes (§3), one for the spec revision
 - **Fleet facts** behind the design (host sizing, traffic share, peak load,
   the 2024–25 polling root cause) are in the spec §3 and in Claude's memory
   note `cafe-grader-worker-overhaul`.
-- **Phase 0 is built (2026-12-04), not deployed and not pushed.** Plan:
+- **Phase 0 is built (2026-12-04), pushed and running on every host of the
+  deploy matrix since 2026-12-23/24; released as 4.11.0 (2026-12-25).** The
+  release holds phase 0 (master revs 2385–2414), the per-language process
+  limits of the run (2415), the Digital byte fix (2416), the PostgreSQL
+  cgroup memory limit (2417), the `judge.log` rotation (2419) and the
+  compile limits (2421–2422). `engine:langcheck` passed on all 10 judge
+  hosts on 2026-12-24. Plan:
   `docs/superpowers/plans/2026-12-03-judge-pool-phase-0.md`; its ledger
   (`…-phase-0-ledger.md`, same directory) holds the replay table, what was
   not proven on the development machine, and the open points for later
@@ -36,11 +42,11 @@ cold: one for the pre-phase-0 hardening fixes (§3), one for the spec revision
   Uploaded checkers and dataset initializers run in the sandbox. The job
   chain, the `jobs` table and the worker's HTTP calls are unchanged; there
   is still no agent, no judge API and no `grade` job kind.
-- **Deploying phase 0** needs steps on each judge host (`engine:namecheck`
-  on the server first, then `engine:detect WRITE=1`, a grader restart and
-  `engine:langcheck`; PostgreSQL hosts also need the step in `CHANGELOG.md`).
-  Not within 7 days of an exam. The release order is dae's call and is
-  tracked outside this repo.
+- **Deploying phase 0 is done on this fleet** (2026-12-23/24). A host that
+  joins later, or another deployment, needs the same steps on each judge
+  host: `engine:namecheck` on the server first, then `engine:detect
+  WRITE=1`, a grader restart and `engine:langcheck`; PostgreSQL hosts also
+  need the step in `CHANGELOG.md`. Not within 7 days of an exam.
 - **Resumed 2026-11-19** after the exam pause (parked 2026-10-10). dae
   weighed a feature bookmark for the pool work and kept the rule that it
   lands on `master` in releasable slices; the spec's decision log (§15,
@@ -314,10 +320,11 @@ second table of §2, and the spec is at revision 3. dae approved revision 3 on 2
 with the three entries marked "Claude's choice" in the spec's decision
 log, so the phase-0 planning thread below can start.
 
-Phase 0 is planned and built (2026-12-04; §1). The next thread:
+Phase 0 is planned, built (2026-12-04) and deployed (2026-12-23/24,
+release 4.11.0; §1). The next thread:
 
-Phase-1 planning thread, first message (only after phase 0 is deployed and
-has graded on the fleet without a report):
+Phase-1 planning thread, first message (phase 0 is deployed; start only
+after it has graded on the fleet without a report):
 > Read `doc/judge-worker-handoff-2026-10-04.md` §1, the approved spec, and
 > the phase-0 ledger's "Open points for later phases". Use the writing-plans
 > skill to write the phase-1 plan only (the judge API and the `grade` job

@@ -10,6 +10,8 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ## [Unreleased]
 
+## [4.11.0] — 2026-12-25
+
 ### Security
 
 - **The compile step is held to a number of processes too** (rev 2421).
