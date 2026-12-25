@@ -124,7 +124,7 @@ class JudgePoolFaultsTest < ActionDispatch::IntegrationTest
     sim = JudgeAgentSim.new(self, sim_worker, plain_token)
     assert_empty sim.claim(max: 5)['jobs']
     assert other.reload.wait?
-    assert AuditLog.where(auditable: ds).order(:id).last.actor_note.include?(@worker.name)
+    assert AuditLog.where(auditable: ds).order(:id).last.object_changes['note'][1].include?(@worker.name)
   end
 
   test 'T11: the quarantine reason is cut to 255 and the first reason is kept' do
@@ -133,7 +133,7 @@ class JudgePoolFaultsTest < ActionDispatch::IntegrationTest
     ds = Dataset.find(job.dataset_id)
     assert_equal 255, ds.judge_quarantine_reason.length
     reason = ds.judge_quarantine_reason
-    JudgePool::Faults.quarantine!(ds.id, @worker, { 'class' => 'bad_envelope', 'message' => 'later' }) # already quarantined: the first reason stays
+    JudgePool::Quarantine.set!(ds, reason: 'bad_envelope: later', note: 'judge worker cw1') # already quarantined: the first reason stays
     assert_equal reason, ds.reload.judge_quarantine_reason
     assert_equal 1, AuditLog.where(auditable: ds, action: 'judge_quarantine').count
   end

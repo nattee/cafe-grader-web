@@ -16,7 +16,6 @@ module JudgePool
   module Faults
     LIMITS = { 'message' => 2_000, 'message_for_user' => 250, 'exception' => 1_000, 'job_dir' => 255 }.freeze
     LOG_TAIL_BYTES = 8_192
-    QUARANTINE_REASON_LIMIT = 255
     FILE_GONE_RESULT = 'file gone; snapshot renewed'.freeze
 
     # A failure report from the wire, cut to bounds. A field of the wrong
@@ -93,22 +92,13 @@ module JudgePool
         note = failure.except('agent_log_tail').merge('job_id' => job_id, 'at' => Time.current.iso8601)
         JudgeWorker.where(id: worker.id).first&.update_columns(last_failure: note)
       when :T11
-        quarantine!(dataset_id, worker, failure)
+        dataset = Dataset.find_by(id: dataset_id)
+        reason = "#{failure['class']}: #{failure['message']}"
+        Quarantine.set!(dataset, reason: reason, note: "judge worker #{worker.name}") if dataset
+      when :T9
+        # three job faults of one class from three jobs: the dataset is the cause
+        Quarantine.escalate!(Struct.new(:id, :dataset_id).new(job_id, dataset_id), failure['class'])
       end
-    end
-
-    # One guarded statement (only a dataset not yet quarantined changes, so the
-    # first reason stays) and, when it changed a row, one audit row. No
-    # `update!`: that runs the dataset's validations and callbacks.
-    def self.quarantine!(dataset_id, worker, failure)
-      reason = "#{failure['class']}: #{failure['message']}"[0, QUARANTINE_REASON_LIMIT]
-      now = Time.current
-      changed = Dataset.where(id: dataset_id, judge_quarantined_at: nil)
-                       .update_all(judge_quarantined_at: now, judge_quarantine_reason: reason)
-      return if changed.zero?
-      AuditLog.record!(auditable: Dataset.find(dataset_id), action: 'judge_quarantine',
-                       actor_note: "judge worker #{worker.name}",
-                       object_changes: { 'judge_quarantined_at' => [nil, now.iso8601], 'judge_quarantine_reason' => [nil, reason] })
     end
   end
 end

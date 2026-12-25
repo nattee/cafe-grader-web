@@ -14,7 +14,7 @@ class JudgePoolSweepTest < ActiveSupport::TestCase
 
   setup { GraderConfiguration.where(key: 'judge.pool_share').update_all(value: '100') }
 
-  def counts(h = {}) = { requeued: 0, failed: 0, converted: 0, ceiling: 0, errors: 0, remaining: 0 }.merge(h)
+  def counts(h = {}) = { requeued: 0, failed: 0, converted: 0, ceiling: 0, errors: 0, more: false }.merge(h)
 
   test 'T12: an expired lease returns the job as the same generation with the same envelope' do
     job, _ = leased_and_run(result: 'correct', upto: 1)
@@ -97,10 +97,12 @@ class JudgePoolSweepTest < ActiveSupport::TestCase
 
   test 'legacy jobs in process, and an error row that kept its lease columns, are not touched' do
     legacy = Job.create!(job_type: :compile, status: :process, arg: 1, dataset_id: @ds.id, lease_expires_at: 1.hour.ago, deadline_at: 1.hour.ago)
+    stale_wait = Job.create!(job_type: :grade, status: :wait, arg: @sub.id, dataset_id: @ds.id, lease_expires_at: 1.hour.ago, deadline_at: 1.hour.ago)
     gone = Job.create!(job_type: :grade, status: :error, arg: @sub.id, dataset_id: @ds.id, lease_expires_at: 1.hour.ago, deadline_at: 1.hour.ago)
     assert_equal counts, JudgePool::Sweep.run!
     assert legacy.reload.process?
     assert gone.reload.error?
+    assert stale_wait.reload.wait?
   end
 
   test 'a lease that has not expired at the given time is not swept; the passed time is the one clock' do
@@ -123,18 +125,45 @@ class JudgePoolSweepTest < ActiveSupport::TestCase
     assert_equal 1, [a, b].count { |j| j.reload.process? }
   end
 
-  test 'a run handles at most MAX_PER_RUN jobs and reports the rest' do
-    jobs = Array.new(3) { |i| Job.create!(job_type: :grade, status: :process, arg: 0, dataset_id: @ds.id, lease_expires_at: 1.hour.ago, shadow: true) }
-    stub_const = JudgePool::Sweep::MAX_PER_RUN
-    JudgePool::Sweep.send(:remove_const, :MAX_PER_RUN)
-    JudgePool::Sweep.const_set(:MAX_PER_RUN, 2)
-    begin
-      r = JudgePool::Sweep.run!
-      assert_equal 1, r[:remaining]
-      assert_equal 1, Job.where(id: jobs.map(&:id), status: :process).count
-    ensure
-      JudgePool::Sweep.send(:remove_const, :MAX_PER_RUN)
-      JudgePool::Sweep.const_set(:MAX_PER_RUN, stub_const)
+  test 'a run handles at most the limit and reports that more are due' do
+    jobs = Array.new(3) { Job.create!(job_type: :grade, status: :process, arg: 0, dataset_id: @ds.id, lease_expires_at: 1.hour.ago, shadow: true) }
+    r = JudgePool::Sweep.run!(limit: 2)
+    assert_equal true, r[:more]
+    assert_equal 1, Job.where(id: jobs.map(&:id), status: :process).count
+    assert_equal false, JudgePool::Sweep.run![:more]
+  end
+
+  test 'T14 with the dial at 0: the job that is still waiting goes to the legacy path' do
+    job, _ = leased
+    GraderConfiguration.where(key: 'judge.pool_share').update_all(value: '0')
+    job.update_columns(deadline_at: 1.second.ago)
+    assert_equal counts(ceiling: 1, converted: 1), JudgePool::Sweep.run!
+    assert job.reload.error?
+    assert Job.find(Submission.find(job.arg).current_job_id).jt_compile?
+    assert_equal %w[swept converted], JudgeJobEvent.where(job_id: job.id, event_type: %w[swept converted]).order(:id).pluck(:event_type)
+    assert_equal({ 'reason' => 'ceiling' }, JudgeJobEvent.where(job_id: job.id, event_type: 'converted').last.payload)
+  end
+
+  test 'T14 with the dial at 0: a job that reached its limit is not converted' do
+    job, _ = leased
+    GraderConfiguration.where(key: 'judge.pool_share').update_all(value: '0')
+    job.update_columns(spent_attempts: 2, deadline_at: 1.second.ago)
+    assert_equal counts(ceiling: 1, failed: 1), JudgePool::Sweep.run!
+    assert_equal 0, JudgeJobEvent.where(job_id: job.id, event_type: 'converted').count
+    refute Job.where(job_type: :compile, arg: job.arg).exists?
+  end
+
+  test 'a conversion that did not happen writes no converted event and is not counted' do
+    job, _ = leased
+    GraderConfiguration.where(key: 'judge.pool_share').update_all(value: '0')
+    job.update_columns(lease_expires_at: 1.second.ago)
+    JudgeRouting.stub(:convert_to_legacy!, false) do
+      assert_equal counts, JudgePool::Sweep.run!
     end
+    assert_equal 0, JudgeJobEvent.where(job_id: job.id, event_type: 'converted').count
+  end
+
+  test 'an unmigrated database: no query, empty counts' do
+    Job.stub(:pool_schema?, false) { assert_equal counts, JudgePool::Sweep.run! }
   end
 end

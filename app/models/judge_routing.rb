@@ -86,4 +86,58 @@ module JudgeRouting
     end
     counts
   end
+
+  UNCLAIMABLE_AFTER = 5.minutes
+  UNCLAIMABLE_SCAN = 1_000
+  SEND_TO_LEGACY_MAX = 1_000
+
+  # Waiting non-shadow `grade` jobs older than 5 minutes (by created_at) that
+  # no usable worker could take: `requires` is not a subset of the capabilities
+  # of any worker that is live, not revoked and not paused. Grouped by
+  # `requires`: [{requires: [String], count:, job_ids: [Integer]}].
+  # A job with no `requires` is claimable by any usable worker, so with no
+  # usable worker at all every such job is listed (group `requires: []`).
+  # Bounded: at most UNCLAIMABLE_SCAN job ids (the oldest first) are looked at.
+  def self.unclaimable(now: Time.current)
+    return [] unless Job.pool_schema?
+
+    rows = Job.where(status: :wait, job_type: :grade, shadow: false)
+              .where('created_at < ?', now - UNCLAIMABLE_AFTER)
+              .order(:id).limit(UNCLAIMABLE_SCAN).pluck(:id, :requires)
+    return [] if rows.empty?
+
+    usable = JudgeWorker.active.where(paused: false, auto_paused_at: nil)
+                        .where('last_heartbeat > ?', now - JudgeWorker::LIVE_SECONDS)
+                        .pluck(:capabilities).map { |c| Array(c).map(&:to_s) }
+    groups = {}
+    rows.each do |id, requires|
+      req = Array(requires).map(&:to_s).uniq.sort
+      next if usable.any? { |caps| (req - caps).empty? }
+      (groups[req] ||= []) << id
+    end
+    groups.map { |req, ids| { requires: req, count: ids.size, job_ids: ids } }
+  end
+
+  # T15a: each job goes through convert_to_legacy! (its own locked
+  # transaction; a job no longer waiting is skipped and not counted). `jobs`
+  # are ids or records, at most SEND_TO_LEGACY_MAX are taken. One audit row
+  # when any job was converted. Returns the number converted.
+  def self.send_to_legacy!(jobs)
+    ids = Array(jobs).map { |j| j.respond_to?(:id) ? j.id : j.to_i }.uniq.first(SEND_TO_LEGACY_MAX)
+    converted = []
+    requires = []
+    Job.where(id: ids).order(:id).each do |job|
+      req = Array(job.requires).map(&:to_s)
+      next unless convert_to_legacy!(job)
+      converted << job
+      requires |= req
+    end
+    return 0 if converted.empty?
+
+    # `auditable:` must respond to #id; a console call has no Current.user, so
+    # the first converted job stands in (AuditLog.record! cannot take nil).
+    AuditLog.record!(auditable: Current.user || converted.first, action: 'send_to_legacy',
+                     object_changes: { 'converted_count' => [nil, converted.size], 'requires' => [nil, requires.sort] })
+    converted.size
+  end
 end

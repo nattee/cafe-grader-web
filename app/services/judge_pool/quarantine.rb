@@ -1,0 +1,98 @@
+module JudgePool
+  # A dataset that keeps breaking jobs is quarantined: its `grade` jobs wait,
+  # unclaimable (the claim filters on `judge_quarantined_at`), until staff
+  # release it (spec 7.6, 7.8 T11, T19).
+  #
+  # Both writes are ONE guarded statement, never `dataset.update!` (that runs
+  # the dataset's validations and `before_validation` callbacks and can fail),
+  # and write their audit row only when the statement changed a row. Neither
+  # takes a job or worker lock: call them outside any job transaction.
+  module Quarantine
+    REASON_LIMIT = 255
+    WINDOW = 10.minutes
+    THRESHOLD = 3
+    REPORTS_PER_DATASET = 3
+
+    # True when this call quarantined the dataset; the first reason wins, a
+    # second call changes nothing and writes no audit row.
+    def self.set!(dataset, reason:, note:)
+      now = Time.current
+      cut = reason.to_s[0, REASON_LIMIT]
+      changed = Dataset.where(id: dataset.id, judge_quarantined_at: nil)
+                       .update_all(judge_quarantined_at: now, judge_quarantine_reason: cut)
+      return false if changed.zero?
+
+      AuditLog.record!(auditable: dataset, action: 'judge_quarantine',
+                       object_changes: { 'judge_quarantined_at' => [nil, now.iso8601],
+                                         'judge_quarantine_reason' => [nil, cut],
+                                         'note' => [nil, note] })
+      true
+    end
+
+    # T19. The dataset's waiting jobs need no change: the claim reads the
+    # column. The actor is `Current.user` (picked up by AuditLog.record!).
+    def self.release!(dataset)
+      old = Dataset.where(id: dataset.id).where.not(judge_quarantined_at: nil).pick(:judge_quarantine_reason)
+      changed = Dataset.where(id: dataset.id).where.not(judge_quarantined_at: nil)
+                       .update_all(judge_quarantined_at: nil, judge_quarantine_reason: nil)
+      return false if changed.zero?
+
+      AuditLog.record!(auditable: dataset, action: 'judge_quarantine_release',
+                       object_changes: { 'reason' => [old, nil] })
+      true
+    end
+
+    # After a job-domain fault (T9, T14), once the job's transaction has
+    # committed. Quarantines when `failed` or `swept` events of this class exist
+    # for at least THRESHOLD different jobs of the dataset within WINDOW (this
+    # job included). Returns true when it quarantined.
+    def self.escalate!(job, failure_class)
+      return false if job.dataset_id.nil?
+
+      n = recent_fault_jobs(job.dataset_id, failure_class)
+      return false if n < THRESHOLD
+
+      dataset = Dataset.find_by(id: job.dataset_id)
+      return false unless dataset
+
+      set!(dataset, reason: "#{THRESHOLD} jobs failed with #{failure_class} within #{WINDOW.in_minutes.to_i} minutes",
+                    note: 'automatic: fault escalation')
+    end
+
+    # ONE query. `judge_job_events` has no dataset column, so it is joined to
+    # `jobs`; the class is read from the JSON payload in SQL.
+    # SELECT COUNT(DISTINCT e.job_id) FROM judge_job_events e
+    #   JOIN jobs ON jobs.id = e.job_id
+    #  WHERE jobs.dataset_id = ? AND e.event_type IN ('failed','swept')
+    #    AND e.at >= ? AND JSON_UNQUOTE(JSON_EXTRACT(e.payload, '$.class')) = ?
+    def self.recent_fault_jobs(dataset_id, failure_class, now: Time.current)
+      JudgeJobEvent.joins('JOIN jobs ON jobs.id = judge_job_events.job_id')
+                   .where(jobs: { dataset_id: dataset_id })
+                   .where(event_type: %w[failed swept])
+                   .where('judge_job_events.at >= ?', now - WINDOW)
+                   .where("JSON_UNQUOTE(JSON_EXTRACT(judge_job_events.payload, '$.class')) = ?", failure_class.to_s)
+                   .distinct.count('judge_job_events.job_id')
+    end
+
+    # For the Graders page: [{dataset:, since:, reason:, waiting:, reports:}],
+    # oldest quarantine first. `waiting` is the count of the dataset's waiting
+    # `grade` jobs; `reports` its last three failure reports (the payload of
+    # the newest `failed` events of its jobs).
+    def self.list
+      datasets = Dataset.where.not(judge_quarantined_at: nil).order(:judge_quarantined_at, :id).to_a
+      return [] if datasets.empty?
+
+      waiting = Job.where(status: :wait, job_type: :grade, dataset_id: datasets.map(&:id)).group(:dataset_id).count
+      datasets.map do |ds|
+        reports = JudgeJobEvent.joins('JOIN jobs ON jobs.id = judge_job_events.job_id')
+                               .where(jobs: { dataset_id: ds.id }, event_type: 'failed')
+                               .where('judge_job_events.at >= ?', ds.judge_quarantined_at - 1.hour)
+                               .order('judge_job_events.id DESC').limit(REPORTS_PER_DATASET)
+                               .pluck('judge_job_events.job_id', 'judge_job_events.at', 'judge_job_events.payload')
+                               .map { |job_id, at, payload| { job_id: job_id, at: at, report: payload } }
+        { dataset: ds, since: ds.judge_quarantined_at, reason: ds.judge_quarantine_reason,
+          waiting: waiting[ds.id] || 0, reports: reports }
+      end
+    end
+  end
+end
