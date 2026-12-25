@@ -8,7 +8,7 @@ class CafeJudgeEnvelopeTest < ActiveSupport::TestCase
       'submission' => { 'id' => 11, 'language' => 'cpp',
                         'source' => { 'inline' => "int main(){}\n", 'filename' => 'main.cpp' } },
       'language' => { 'name' => 'cpp', 'pretty_name' => 'C++', 'exec_filename' => 'a.out', 'need_cg' => false, 'process_limit' => 1, 'compile_process_limit' => 64,
-                      'isolate_options' => '', 'compile_timeout_s' => 10, 'compile_wall_s' => 21 },
+                      'isolate_options' => [], 'input_redirect' => true, 'compile_timeout_s' => 10, 'compile_wall_s' => 21 },
       'dataset' => { 'id' => 5, 'problem_id' => 7, 'problem_name' => 'demo', 'time_limit' => 1.0,
                      'cpu_kill_s' => 1.2, 'wall_limit_s' => 3.0, 'memory_limit' => 256,
                      'network_access' => false, 'evaluation_type' => 'default', 'score_type' => 'sum',
@@ -117,10 +117,60 @@ class CafeJudgeEnvelopeTest < ActiveSupport::TestCase
   test 'the files variant needs file sections' do
     h = sample
     h['dataset']['files'] = { 'managers' => [], 'initializers' => [], 'data_files' => [] }
-    h['dataset']['testcases'][0]['input'] = { 'sha256' => 'x', 'bytes' => 1 }
-    h['dataset']['testcases'][0]['answer'] = { 'sha256' => 'y', 'bytes' => 1 }
+    h['dataset']['testcases'][0]['input'] = { 'sha256' => 'c' * 64, 'bytes' => 1 }
+    h['dataset']['testcases'][0]['answer'] = { 'sha256' => 'd' * 64, 'bytes' => 1 }
     [true, false].each do |gem|
       CafeJudge::Envelope.stub(:gem_available?, gem) { assert CafeJudge::Envelope.validate!(h, files: true) }
+    end
+  end
+
+  test 'isolate_options reads as one string, the list as a list' do
+    h = sample
+    h['language']['isolate_options'] = ['-d', '/etc', '--dir=/tmp:tmp']
+    l = CafeJudge::Envelope.new(h).language
+    assert_equal '-d /etc --dir=/tmp:tmp', l.isolate_options
+    assert_equal ['-d', '/etc', '--dir=/tmp:tmp'], l.isolate_option_list
+    assert_equal true, l.input_redirect
+    assert_equal '', CafeJudge::Envelope.new(sample).language.isolate_options
+    assert_equal [], CafeJudge::Envelope.new(sample).language.isolate_option_list
+  end
+
+  test 'a string for isolate_options is refused' do
+    both_validators do
+      e = sample; e['language']['isolate_options'] = '-d /etc'
+      assert invalid?(e)
+    end
+  end
+
+  test 'a missing input_redirect is refused' do
+    both_validators do
+      e = sample; e['language'].delete('input_redirect')
+      assert invalid?(e)
+    end
+  end
+
+  test 'cost needs the estimate, lease and server need their fields' do
+    both_validators do
+      e = sample; e['job']['cost'] = { 'testcases' => 1, 'time_limit' => 1.0, 'estimate_s' => 1.0 }
+      e['job']['lease'] = { 'token' => 't', 'expires_at' => '2026-12-25T00:00:00Z' }
+      e['server'] = { 'name' => 's', 'base_url' => 'https://x' }
+      refute invalid?(e)
+      e['job']['cost'].delete('estimate_s'); assert invalid?(e)
+      e = sample; e['job']['lease'] = { 'token' => 't' }; assert invalid?(e)
+      e = sample; e['server'] = { 'name' => 's' }; assert invalid?(e)
+    end
+  end
+
+  test 'a sha256 must be 64 lowercase hex digits in the files form' do
+    both_validators do
+      ref = ->(sha) { { 'sha256' => sha, 'bytes' => 1 } }
+      good = 'a' * 64
+      tc = [{ 'id' => 1, 'num' => 1, 'code_name' => 'a', 'group' => 1, 'weight' => 1, 'input' => ref.(good), 'answer' => ref.(good) }]
+      e = sample(testcases: tc)
+      e['dataset']['files'] = { 'managers' => [], 'initializers' => [], 'data_files' => [] }
+      refute invalid?(e, files: true)
+      e['dataset']['testcases'][0]['input'] = ref.('A' * 64); assert invalid?(e, files: true)
+      e['dataset']['testcases'][0]['input'] = ref.('abc'); assert invalid?(e, files: true)
     end
   end
 end

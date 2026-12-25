@@ -6,7 +6,7 @@
       "type": "object",
       "required": ["sha256", "bytes"],
       "properties": {
-        "sha256": {"type": "string"},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
         "bytes": {"type": "integer", "minimum": 0}
       }
     },
@@ -15,7 +15,7 @@
       "required": ["name", "sha256", "bytes"],
       "properties": {
         "name": {"type": "string"},
-        "sha256": {"type": "string"},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
         "bytes": {"type": "integer", "minimum": 0},
         "mode": {"type": "string"}
       }
@@ -47,12 +47,34 @@
             "shadow": {"type": "boolean"},
             "priority": {"type": "integer"},
             "attempt": {"type": "integer"},
-            "lease": {"type": "object"},
-            "cost": {"type": "object"},
+            "lease": {
+              "type": "object",
+              "required": ["token", "expires_at"],
+              "properties": {
+                "token": {"type": "string"},
+                "expires_at": {"type": "string"}
+              }
+            },
+            "cost": {
+              "type": "object",
+              "required": ["testcases", "time_limit", "estimate_s"],
+              "properties": {
+                "testcases": {"type": "integer", "minimum": 0},
+                "time_limit": {"type": "number"},
+                "estimate_s": {"type": "number", "minimum": 0}
+              }
+            },
             "requires": {"type": "array", "items": {"type": "string"}}
           }
         },
-        "server": {"type": "object"},
+        "server": {
+          "type": "object",
+          "required": ["name", "base_url"],
+          "properties": {
+            "name": {"type": "string"},
+            "base_url": {"type": "string"}
+          }
+        },
         "submission": {
           "type": "object",
           "required": ["id", "language", "source"],
@@ -65,7 +87,7 @@
               "properties": {
                 "inline": {"type": "string"},
                 "encoding": {"type": "string", "enum": ["base64"]},
-                "sha256": {"type": "string"},
+                "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
                 "bytes": {"type": "integer", "minimum": 0},
                 "filename": {"type": "string"}
               },
@@ -75,14 +97,15 @@
         },
         "language": {
           "type": "object",
-          "required": ["name", "pretty_name", "exec_filename", "need_cg", "isolate_options",
+          "required": ["name", "pretty_name", "exec_filename", "need_cg", "isolate_options", "input_redirect",
                        "process_limit", "compile_process_limit", "compile_timeout_s", "compile_wall_s"],
           "properties": {
             "name": {"type": "string"},
             "pretty_name": {"type": ["string", "null"]},
             "exec_filename": {"type": "string"},
             "need_cg": {"type": "boolean"},
-            "isolate_options": {"type": "string"},
+            "isolate_options": {"type": "array", "items": {"type": "string"}},
+            "input_redirect": {"type": "boolean"},
             "process_limit": {"type": "integer", "minimum": 1},
             "compile_process_limit": {"type": "integer", "minimum": 1},
             "compile_timeout_s": {"type": "number", "exclusiveMinimum": 0},

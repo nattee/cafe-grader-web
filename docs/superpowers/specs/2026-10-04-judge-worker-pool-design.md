@@ -266,7 +266,7 @@ without the protocol knowing. The compiled binary stays on the worker's disk.
   },
   "language": {
     "name": "cpp", "pretty_name": "C++", "exec_filename": "a.out", "need_cg": false,
-    "isolate_options": "", "compile_timeout_s": 10, "compile_wall_s": 21
+    "isolate_options": [], "input_redirect": true, "compile_timeout_s": 10, "compile_wall_s": 21
   },
   "dataset": {
     "id": 5566, "problem_id": 712, "problem_name": "d05_queue",
@@ -306,13 +306,22 @@ without the protocol knowing. The compiled binary stays on the worker's disk.
   submissions alike, and a worker has no timing setting of its own.
 - `source.inline` is used up to 256 KB, otherwise `source.sha256` and the
   file endpoint. Submission sources are text in the DB today, so inline is
-  the normal case.
+  the normal case. Protocol 1 always sends the source inline (the model
+  caps a source at 1,000,000 bytes and it is a text column, not a blob);
+  the schema keeps `source.sha256` for a later protocol version and the
+  server never emits it.
 - `language` carries what the engine reads per language today
   (`Problem#exec_filename`, `JudgeBase#builtin_isolate_options`,
   `#isolate_need_cg_by_lang`, the compiler's timeout). The agent's engine
   has the per-language compile classes keyed by `language.name`; values in
   the envelope override the engine's constants. This is the hook for
   languages-as-data (§9.4).
+- **`language.isolate_options` is a list of strings, one option per
+  element** (`["-d", "/etc/alternatives"]`; the schema refuses a single
+  string), and **`language.input_redirect`** (boolean, required) says
+  whether the run reads stdin from the input file and merges stderr into
+  the output (false only for `digital`). The library joins the list with a
+  single space where it builds the command line.
 - **`language.isolate_options` holds language-level options only** (for
   Python: threads allowed, `/venv`, one thread for numeric libraries). The
   host options are added by whoever runs the job, from its own file, after

@@ -212,9 +212,9 @@ module CafeJudge
 
     # stdin from the input file and stderr into the output, for every
     # language but digital, whose run script reads /input/input.txt itself
-    # (LanguageProfile#input_redirect).
+    # (LanguageProfile#input_redirect, carried by the envelope).
     def input_redirect?
-      LanguageProfile.for(@envelope.language.name).input_redirect
+      @envelope.language.input_redirect
     end
 
     def ms(seconds)

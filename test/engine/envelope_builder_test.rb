@@ -60,11 +60,33 @@ class EnvelopeBuilderTest < ActiveSupport::TestCase
     end
   end
 
+  test 'isolate options are a list, one option per element' do
+    @sub.update_columns(language_id: languages(:Language_python).id)
+    l = EnvelopeBuilder.new(@sub.reload, @ds).build['language']
+    assert_kind_of Array, l['isolate_options']
+    assert_equal CafeJudge::LanguageProfile.for('python').isolate_options.split, l['isolate_options']
+    assert_equal CafeJudge::LanguageProfile.for('python').isolate_options,
+                 CafeJudge::Envelope.new(EnvelopeBuilder.new(@sub, @ds).build).language.isolate_options
+  end
+
+  test 'input_redirect comes from the profile' do
+    assert_equal true, EnvelopeBuilder.new(@sub, @ds).build.dig('language', 'input_redirect')
+    assert_equal false, builder_for_language('digital').build.dig('language', 'input_redirect')
+  end
+
+  test 'cost carries the estimate and the job its priority' do
+    @ds.update_columns(time_limit: 0.5)
+    j = EnvelopeBuilder.new(@sub, @ds.reload, priority: -10).build['job']
+    assert_in_delta @ds.testcases.count * 0.5, j.dig('cost', 'estimate_s'), 1e-9
+    assert_equal(-10, j['priority'])
+    assert_equal 0, EnvelopeBuilder.new(@sub, @ds).build.dig('job', 'priority')
+  end
+
   test 'langcheck_language: the language section of a submission, plus the extension' do
     section = EnvelopeBuilder.langcheck_language('java')
     assert_equal builder_for_language('java').build['language'].merge('ext' => 'java'), section
     assert_equal({ 'name' => 'cobol', 'pretty_name' => 'cobol', 'exec_filename' => 'submission', 'need_cg' => false,
-                   'isolate_options' => '', 'process_limit' => 1, 'compile_process_limit' => 64, 'compile_timeout_s' => 10, 'compile_wall_s' => 21, 'ext' => 'cobol' },
+                   'isolate_options' => [], 'input_redirect' => true, 'process_limit' => 1, 'compile_process_limit' => 64, 'compile_timeout_s' => 10, 'compile_wall_s' => 21, 'ext' => 'cobol' },
                  EnvelopeBuilder.langcheck_language('cobol'), 'no Language row: the name stands in')
   end
 
@@ -85,8 +107,8 @@ class EnvelopeBuilderTest < ActiveSupport::TestCase
   test 'language options are language-level only: no host mount, no /my_lib' do
     saved = Rails.configuration.worker[:isolate_options]
     Rails.configuration.worker[:isolate_options] = { java: '-d /etc/java-21-openjdk', digital: '-d /my_lib=/opt/x' }
-    assert_equal '-d /etc/alternatives', builder_for_language('java').build.dig('language', 'isolate_options')
-    refute_includes builder_for_language('digital').build.dig('language', 'isolate_options'), '/my_lib'
+    assert_equal ['-d', '/etc/alternatives'], builder_for_language('java').build.dig('language', 'isolate_options')
+    refute_includes builder_for_language('digital').build.dig('language', 'isolate_options').join(' '), '/my_lib'
   ensure
     saved ? Rails.configuration.worker[:isolate_options] = saved : Rails.configuration.worker.delete(:isolate_options)
   end
@@ -144,9 +166,9 @@ class EnvelopeBuilderTest < ActiveSupport::TestCase
       tc.ans_file.attach(io: StringIO.new(tc.sol.to_s), filename: 'ans.txt')
     end
     @ds.checker.attach(io: StringIO.new("#!/bin/sh\n"), filename: 'chk')
-    e = EnvelopeBuilder.new(@sub, @ds, files: true, digest: ->(blob) { "h#{blob.id}" }).build
+    e = EnvelopeBuilder.new(@sub, @ds, files: true, digest: ->(blob) { Digest::SHA256.hexdigest("blob#{blob.id}") }).build
     tc = e.dig('dataset', 'testcases').first
-    assert_match(/\Ah\d+\z/, tc.dig('input', 'sha256'))
+    assert_match(/\A[0-9a-f]{64}\z/, tc.dig('input', 'sha256'))
     assert_kind_of Integer, tc.dig('input', 'bytes')
     assert_equal '0755', e.dig('dataset', 'files', 'checker', 'mode')
     assert_nothing_raised { CafeJudge::Envelope.validate!(e, files: true) }

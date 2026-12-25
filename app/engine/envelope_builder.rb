@@ -48,12 +48,13 @@ class EnvelopeBuilder
 
   UNUSABLE_NAME_MESSAGE_FOR_USER = "This problem's dataset has a file name the grader cannot use; ask the staff to fix it."
 
-  def initialize(submission, dataset, testcases: nil, files: false, digest: BLOB_SHA256)
+  def initialize(submission, dataset, testcases: nil, files: false, digest: BLOB_SHA256, priority: 0)
     @sub = submission
     @dataset = dataset
     @testcases = testcases
     @files = files
     @digest = digest
+    @priority = priority
   end
 
   # The language section of a built-in program of engine:langcheck
@@ -138,8 +139,9 @@ class EnvelopeBuilder
 
   def job_section
     {
-      'kind' => 'grade', 'shadow' => false,
-      'cost' => { 'testcases' => testcase_list.size, 'time_limit' => time_limit },
+      'kind' => 'grade', 'shadow' => false, 'priority' => @priority,
+      'cost' => { 'testcases' => testcase_list.size, 'time_limit' => time_limit,
+                  'estimate_s' => testcase_list.size * time_limit },
       'requires' => requires
     }
   end
@@ -185,7 +187,8 @@ class EnvelopeBuilder
       'name' => name, 'pretty_name' => pretty_name,
       'exec_filename' => profile.exec_filename,
       'need_cg' => profile.need_cg,
-      'isolate_options' => profile.isolate_options,
+      'isolate_options' => profile.isolate_options.split,
+      'input_redirect' => profile.input_redirect,
       'process_limit' => profile.process_limit,
       'compile_process_limit' => profile.compile_process_limit,
       'compile_timeout_s' => compile_limit,
