@@ -4,7 +4,7 @@ require 'rails/test_help'
 
 require "minitest/mock"
 
-Dir[Rails.root.join('test/support/judge_pool_helpers.rb')].each { |f| require f }
+require_relative 'support/judge_pool_helpers'
 #reporter for beautiful result
 require "minitest/reporters"
 Minitest::Reporters.use!

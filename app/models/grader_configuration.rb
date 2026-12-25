@@ -271,6 +271,8 @@ class GraderConfiguration < ApplicationRecord
 
   def reconcile_judge_routing
     JudgeRouting.reconcile!
+  rescue StandardError => e
+    Rails.logger.warn "judge pool: reconcile after a change of #{key} failed: #{e.class}: #{e.message}"
   end
 
   def self.convert_type(val, type)

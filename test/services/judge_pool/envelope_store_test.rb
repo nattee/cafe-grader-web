@@ -27,4 +27,28 @@ class JudgePoolEnvelopeStoreTest < ActiveSupport::TestCase
     env = JudgePool::EnvelopeStore.build(sub, ds.reload, priority: 0)
     assert_equal [], env.dig('dataset', 'testcases')
   end
+
+  def sql_count
+    n = 0
+    counter = ->(*, payload) { n += 1 unless %w[SCHEMA TRANSACTION].include?(payload[:name]) || payload[:cached] }
+    ActiveSupport::Notifications.subscribed(counter, 'sql.active_record') { yield }
+    n
+  end
+
+  test 'the number of queries does not grow with the testcases' do
+    sub, ds = poolable_submission
+    JudgePool::EnvelopeStore.build(sub, ds, priority: 0) # digests now exist
+    before = sql_count { JudgePool::EnvelopeStore.build(sub, Dataset.find(ds.id), priority: 0) }
+    3.times do |i|
+      tc = ds.testcases.first.dup
+      tc.num = 900 + i
+      tc.code_name = "extra#{i}"
+      tc.save!(validate: false)
+      tc.inp_file.attach(io: StringIO.new("in#{i}"), filename: 'in.txt')
+      tc.ans_file.attach(io: StringIO.new("ans#{i}"), filename: 'ans.txt')
+    end
+    JudgePool::EnvelopeStore.build(sub, Dataset.find(ds.id), priority: 0)
+    after = sql_count { JudgePool::EnvelopeStore.build(sub, Dataset.find(ds.id), priority: 0) }
+    assert_equal before, after
+  end
 end

@@ -216,10 +216,13 @@ class Submission < ApplicationRecord
         begin
           envelope = JudgePool::EnvelopeStore.build(self, dataset, priority: priority)
           job = Job.add_grade_job(self, dataset, priority, envelope: envelope)
-        rescue JudgePool::NotPoolable => e
+        rescue ActiveRecord::TransactionRollbackError
+          raise # the transaction is gone (deadlock, lock wait)
+        rescue StandardError => e
           # ruling 4: whatever the dial says, a submission the envelope cannot
-          # describe is graded (and reported to the student) by the legacy path
-          Rails.logger.warn "Submission##{id}: not poolable, graded on the legacy path: #{e.message}"
+          # be built for (NotPoolable, a file missing from storage, ...) is
+          # graded (and reported to the student) by the legacy path
+          Rails.logger.warn "judge pool: submission #{id} goes to the legacy path: #{e.class}: #{e.message}"
         end
       end
       job ||= Job.add_grade_submission_job(self, dataset, priority)

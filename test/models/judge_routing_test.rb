@@ -44,7 +44,7 @@ class JudgeRoutingTest < ActiveSupport::TestCase
     set 'judge.pool_share', '100'
     Job.stub(:pool_schema?, false) do
       refute JudgeRouting.pool?(submissions(:add1_by_admin), datasets(:ds_add))
-      assert_equal 0, JudgeRouting.reconcile!
+      assert_equal({ converted: 0, failed: 0 }, JudgeRouting.reconcile!)
     end
   end
 
@@ -102,7 +102,7 @@ class JudgeRoutingTest < ActiveSupport::TestCase
     GraderConfiguration.where(key: JudgeRouting::KEYS).delete_all
     sub, ds = poolable_submission
     assert sub.add_judge_job(ds).jt_compile?
-    assert_equal 0, JudgeRouting.reconcile!
+    assert_equal({ converted: 0, failed: 0 }, JudgeRouting.reconcile!)
   end
 
   test 'a rejudge supersedes a waiting grade job (T16)' do
@@ -142,7 +142,7 @@ class JudgeRoutingTest < ActiveSupport::TestCase
     set 'judge.pool_share', '0'
     sub, ds = poolable_submission
     shadow = Job.add_grade_job(sub, ds, 0, envelope: JudgePool::EnvelopeStore.build(sub, ds, priority: 0), shadow: true)
-    assert_equal 0, JudgeRouting.reconcile!
+    assert_equal({ converted: 0, failed: 0 }, JudgeRouting.reconcile!)
     assert shadow.reload.wait?
   end
 
@@ -165,5 +165,101 @@ class JudgeRoutingTest < ActiveSupport::TestCase
       assert_equal 1, conf.value_warnings.size, v
     end
     assert_empty GraderConfiguration.find_by!(key: 'judge.pool_languages').value_warnings
+  end
+
+  test 'a file missing from storage sends the submission to the legacy path' do
+    set 'judge.pool_share', '100'
+    sub, ds = poolable_submission
+    job = nil
+    BlobDigest.stub(:sha256_for, ->(_b) { raise ActiveStorage::FileNotFoundError }) do
+      assert_nothing_raised { job = sub.add_judge_job(ds) }
+    end
+    assert job.jt_compile?
+    assert_equal 0, Job.where(job_type: :grade).count
+  end
+
+  test 'a lock failure in the build is not swallowed' do
+    set 'judge.pool_share', '100'
+    sub, ds = poolable_submission
+    JudgePool::EnvelopeStore.stub(:build, ->(*_a, **_k) { raise ActiveRecord::Deadlocked }) do
+      assert_raises(ActiveRecord::Deadlocked) { sub.add_judge_job(ds) }
+    end
+  end
+
+  def waiting_grade_job(other: false)
+    set 'judge.pool_share', '100'
+    sub, ds = poolable_submission(other: other)
+    [sub, ds, sub.add_judge_job(ds)]
+  end
+
+  test 'convert_to_legacy! with the submission gone errors the job and returns true' do
+    sub, _ds, job = waiting_grade_job
+    job.update_columns(arg: 0)
+    assert JudgeRouting.convert_to_legacy!(job)
+    assert_equal 'submission no longer exists', job.reload.result
+    assert job.error?
+  end
+
+  test 'convert_to_legacy! with the dataset gone uses the live dataset' do
+    sub, ds, job = waiting_grade_job
+    job.update_columns(dataset_id: 0)
+    assert JudgeRouting.convert_to_legacy!(job)
+    assert Job.find(sub.reload.current_job_id).jt_compile?
+  end
+
+  test 'convert_to_legacy! with no dataset at all errors the job and leaves the submission' do
+    sub, _ds, job = waiting_grade_job
+    job.update_columns(dataset_id: 0)
+    sub.problem.update_columns(live_dataset_id: nil)
+    assert JudgeRouting.convert_to_legacy!(job)
+    assert_equal 'no dataset to grade against', job.reload.result
+    assert_equal job.id, sub.reload.current_job_id
+  end
+
+  test 'convert_to_legacy! refuses a shadow job and takes a locked one' do
+    sub, ds = poolable_submission
+    set 'judge.pool_share', '100'
+    shadow = Job.add_grade_job(sub, ds, 0, envelope: JudgePool::EnvelopeStore.build(sub, ds, priority: 0), shadow: true)
+    refute JudgeRouting.convert_to_legacy!(shadow)
+    refute JudgeRouting.convert_to_legacy!(shadow, locked: true)
+    job = sub.add_judge_job(ds)
+    Job.transaction do
+      assert JudgeRouting.convert_to_legacy!(Job.lock.find(job.id), locked: true)
+    end
+    assert job.reload.error?
+  end
+
+  test 'reconcile! converts every waiting job' do
+    set 'judge.pool_share', '100'
+    subs = [poolable_submission.first, poolable_submission(other: true).first, poolable_submission(other: true).first]
+    jobs = subs.map { |s| s.add_judge_job(s.problem.live_dataset) }
+    GraderConfiguration.find_by!(key: 'judge.pool_share').update_columns(value: '0')
+    assert_equal({ converted: 3, failed: 0 }, JudgeRouting.reconcile!)
+    jobs.each { |j| assert j.reload.error? }
+  end
+
+  test 'reconcile! goes on after a job that fails' do
+    set 'judge.pool_share', '100'
+    subs = [poolable_submission.first, poolable_submission(other: true).first, poolable_submission(other: true).first]
+    jobs = subs.map { |s| s.add_judge_job(s.problem.live_dataset) }
+    GraderConfiguration.find_by!(key: 'judge.pool_share').update_columns(value: '0')
+    real = JudgeRouting.method(:convert_to_legacy!)
+    calls = 0
+    JudgeRouting.stub(:convert_to_legacy!, ->(j, **k) { (calls += 1) == 2 ? raise('boom') : real.call(j, **k) }) do
+      assert_equal({ converted: 2, failed: 1 }, JudgeRouting.reconcile!)
+    end
+    assert_equal 2, jobs.count { |j| j.reload.error? }
+  end
+
+  test 'saving another key does not reconcile; a failing reconcile does not break saving the dial' do
+    called = false
+    JudgeRouting.stub(:reconcile!, -> { called = true }) do
+      GraderConfiguration.find_by!(key: 'ui.show_score').update!(value: 'false')
+    end
+    refute called
+    JudgeRouting.stub(:reconcile!, -> { raise 'queue down' }) do
+      assert_nothing_raised { GraderConfiguration.find_by!(key: 'judge.pool_share').update!(value: '7') }
+    end
+    assert_equal '7', GraderConfiguration.find_by!(key: 'judge.pool_share').value
   end
 end

@@ -68,6 +68,7 @@ class EnvelopeBuilder
   end
 
   def build
+    preload_files if @files
     check_names!
     {
       'protocol' => PROTOCOL,
@@ -131,7 +132,26 @@ class EnvelopeBuilder
 
   def language = @sub.language
 
-  def testcase_list = @testcases || @dataset.testcases.display_order.to_a
+  def testcase_list = (@testcase_list ||= @testcases || @dataset.testcases.display_order.to_a)
+
+  # Files form only (the legacy form's queries stay as they were): load every
+  # attachment and blob once, and the stored digests in one query, instead of
+  # a handful of queries per testcase.
+  def preload_files
+    preloader = ActiveRecord::Associations::Preloader
+    preloader.new(records: testcase_list, associations: { inp_file_attachment: :blob, ans_file_attachment: :blob }).call
+    preloader.new(records: [@dataset], associations: {
+      checker_attachment: :blob, managers_attachments: :blob,
+      initializers_attachments: :blob, data_files_attachments: :blob
+    }).call
+    return unless @digest == BlobDigest.method(:sha256_for)
+
+    blobs = testcase_list.flat_map { |tc| [tc.inp_file_attachment, tc.ans_file_attachment] }
+    blobs += [@dataset.checker_attachment, *@dataset.managers_attachments,
+              *@dataset.initializers_attachments, *@dataset.data_files_attachments]
+    ids = blobs.compact.map(&:blob_id)
+    @known_digests = BlobDigest.where(blob_id: ids).pluck(:blob_id, :sha256).to_h
+  end
 
   # As Evaluator#execute reads it: a judge host running this code on a
   # database not yet migrated to the column (2026-12-02) must still grade.
@@ -227,7 +247,7 @@ class EnvelopeBuilder
 
   def file_ref(attachment)
     blob = attachment.blob
-    { 'sha256' => @digest.call(blob), 'bytes' => blob.byte_size }
+    { 'sha256' => (@known_digests&.[](blob.id) || @digest.call(blob)), 'bytes' => blob.byte_size }
   end
 
   def testcase_section(tc)

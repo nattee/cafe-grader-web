@@ -29,10 +29,10 @@ module JudgeRouting
     raw.to_s.split(',').map(&:strip).reject(&:empty?)
   end
 
-  def self.pool?(submission, _dataset)
+  def self.pool?(submission, _dataset, settings: nil)
     return false unless Job.pool_schema?
 
-    s = settings
+    s = settings || self.settings
     return false unless submission.id % 100 < s.pool_share
     return false unless s.languages.empty? || s.languages.include?(submission.language.name)
     return false unless s.problem_ids.empty? || s.problem_ids.include?(submission.problem_id)
@@ -44,34 +44,46 @@ module JudgeRouting
   # `locked: true` the caller already holds the row lock inside a transaction
   # (Task 10's T13); otherwise the row is locked here, skipping a row someone
   # else holds. Returns false unless the job is still `wait`, not shadow and
-  # of kind `grade`.
+  # of kind `grade`. Every check comes before any write.
   def self.convert_to_legacy!(job, result: CONVERTED_RESULT, locked: false)
     Job.transaction do
       row = locked ? job : Job.lock('FOR UPDATE SKIP LOCKED').find_by(id: job.id)
       next false unless row && row.wait? && !row.shadow && row.jt_grade?
 
-      row.update!(status: :error, result: result)
       submission = Submission.find_by(id: row.arg)
-      dataset = Dataset.find_by(id: row.dataset_id)
-      submission.add_judge_job(dataset, row.priority, route: :legacy) if submission && dataset
+      unless submission
+        row.update!(status: :error, result: 'submission no longer exists')
+        next true
+      end
+      dataset = Dataset.find_by(id: row.dataset_id) || submission.problem&.live_dataset
+      unless dataset
+        row.update!(status: :error, result: 'no dataset to grade against')
+        next true
+      end
+
+      row.update!(status: :error, result: result)
+      submission.add_judge_job(dataset, row.priority, route: :legacy)
       true
     end
   end
 
   # After a change of the dial: every waiting, non-shadow `grade` job whose
-  # submission the settings no longer select is converted. Returns the count.
+  # submission the settings no longer select is converted. A failing job is
+  # logged and the run goes on. Returns { converted:, failed: }.
   def self.reconcile!
-    return 0 unless Job.pool_schema?
+    counts = { converted: 0, failed: 0 }
+    return counts unless Job.pool_schema?
 
-    count = 0
-    Job.where(job_type: :grade, status: :wait, shadow: false).find_each do |job|
+    current = settings
+    Job.where(job_type: :grade, status: :wait, shadow: false).select(:id, :arg, :dataset_id, :priority).find_each do |job|
       submission = Submission.find_by(id: job.arg)
-      dataset = Dataset.find_by(id: job.dataset_id)
-      next unless submission && dataset
-      next if pool?(submission, dataset)
+      next if submission && pool?(submission, nil, settings: current)
 
-      count += 1 if convert_to_legacy!(job)
+      counts[:converted] += 1 if convert_to_legacy!(job)
+    rescue StandardError => e
+      counts[:failed] += 1
+      Rails.logger.warn "judge pool: reconcile could not convert job #{job.id}: #{e.class}: #{e.message}"
     end
-    count
+    counts
   end
 end
