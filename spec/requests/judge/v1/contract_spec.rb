@@ -12,7 +12,7 @@ RSpec.describe "Judge API contract", type: :request do
   let(:paths) { yaml.fetch("paths") }
 
   # method, path, and the statuses of its own (beyond 200, 401, 426)
-  ENDPOINTS = [
+  endpoints = [
     ["post", "/judge/v1/heartbeat", []],
     ["post", "/judge/v1/claim", %w[429]],
     ["get", "/judge/v1/files/{sha256}", %w[410]],
@@ -23,10 +23,10 @@ RSpec.describe "Judge API contract", type: :request do
 
   it "documents every endpoint of spec 6.2, and no other" do
     listed = paths.flat_map { |path, ops| ops.keys.map { |m| [m, path] } }
-    expect(listed).to match_array(ENDPOINTS.map { |m, p, _| [m, p] })
+    expect(listed).to match_array(endpoints.map { |m, p, _| [m, p] })
   end
 
-  ENDPOINTS.each do |method, path, own|
+  endpoints.each do |method, path, own|
     it "#{method.upcase} #{path} documents 200, 401, 426#{own.empty? ? '' : ' and ' + own.join(', ')}" do
       codes = paths.fetch(path).fetch(method).fetch("responses").keys
       expect(codes).to include("200", "401", "426", *own)

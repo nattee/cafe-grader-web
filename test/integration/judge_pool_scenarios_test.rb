@@ -196,6 +196,13 @@ class JudgePoolScenariosTest < ActionDispatch::IntegrationTest
     row = ShadowGrading.find_by!(submission_id: @sub.id)
     job = Job.find(row.job_id)
     assert job.shadow
+    # give the live side real state, as the legacy path leaves a graded submission
+    testcase_ids(job).each_with_index do |tid, i|
+      Evaluation.create!(submission_id: @sub.id, testcase_id: tid, result: 'correct', score: 1, time: 10 + i, memory: 100 + i)
+    end
+    @sub.update_columns(status: Submission.statuses[:done], points: 100, grader_comment: 'P' * testcase_ids(job).size,
+                        graded_at: Time.current, compiler_message: 'live compile text')
+    assert_operator Evaluation.where(submission_id: @sub.id).count, :>, 0
     before = live_state(job.id)
 
     3.times do |n|
@@ -215,6 +222,8 @@ class JudgePoolScenariosTest < ActionDispatch::IntegrationTest
     assert_equal 'failed', row.status
     assert_equal 'agent_exception', row.failure['class']
     assert_equal before, live_state(job.id), 'the submission, its evaluations and its live jobs are untouched'
+    assert_equal [100, 'done'], [@sub.reload.points, @sub.status]
+    assert_equal testcase_ids(job).size, Evaluation.where(submission_id: @sub.id).count
     assert_nil @ds.reload.judge_quarantined_at, 'a shadow job never quarantines a dataset'
     refute @agents['scn-a'].reload.paused_any?
     assert_equal live.id, @sub.reload.current_job_id
@@ -312,6 +321,20 @@ class JudgePoolScenariosTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test 'the dial goes to 0 while a job is leased: the worker completes it normally and the result is scored' do
+    job = pool_job
+    id, lease = claim(@a)
+    @a.progress(id, lease, run_events(job))
+    set 'judge.pool_share', 0
+    assert job.reload.process?, 'the leased job is left to finish'
+
+    @a.complete(id, lease, outcome: 'done')
+    assert_equal 200, @a.last_status
+    assert job.reload.success?
+    assert_equal 100, @sub.reload.points
+    assert_equal 'done', @sub.status
+  end
+
   test 'a hung runner kept alive by heartbeats ends at its ceiling, counted as a job fault (T14)' do
     job = pool_job
     id, lease = claim(@a)
@@ -390,6 +413,9 @@ class JudgePoolScenariosTest < ActionDispatch::IntegrationTest
       assert_equal :red, line.level
       assert_match(/last ran 5 min ago/, line.text)
     end
+    # the recurring task really records its run
+    command = YAML.load_file(Rails.root.join('config/recurring.yml'), aliases: true).dig('production', 'judge_lease_sweep', 'command')
+    assert_includes command, "JudgeTaskRun.record('judge_lease_sweep')"
     # a run puts it right
     travel_to(t0 + 6.minutes) do
       JudgeTaskRun.record('judge_lease_sweep') { JudgePool::Sweep.run! }

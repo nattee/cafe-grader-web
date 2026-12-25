@@ -364,7 +364,7 @@ test 'add_judge_job records the current generation' do
   assert job.jt_compile?
 end
 test 'retry: a grade row is retryable only while it is the current generation, and is reset' do
-  sub = submissions(:add1_by_admin); old = grade_job(sub); old.update_columns(status: Job.statuses[:error], attempts: 3, excluded_worker_ids: [5].to_json)
+  sub = submissions(:add1_by_admin); old = grade_job(sub); old.update_columns(status: Job.statuses[:error], attempts: 3, spent_attempts: 3, excluded_worker_ids: [5].to_json)
   sub.update_columns(current_job_id: old.id, status: Submission.statuses[:grader_error])
   assert_equal [[old], []], Job.split_retryable([old])
   sub.update_columns(current_job_id: old.id + 1)
@@ -378,7 +378,7 @@ test 'on a database without the pool columns the legacy code is unchanged' do
   end
 end
 ```
-Plus two controller tests: Retry of an error `grade` row sets `attempts` 0 and empties `excluded_worker_ids`; Retry All does the same and leaves a non-current `grade` row an error.
+Plus two controller tests: Retry of an error `grade` row sets `spent_attempts` 0 (and leaves `attempts`) and empties `excluded_worker_ids`; Retry All does the same and leaves a non-current `grade` row an error. (corrected during the build: `attempts` counts claims and only a claim changes it; `spent_attempts` counts the tries used).
 
 - [ ] **Step 2: Run, expect failures.**
 - [ ] **Step 3: Migration** (one file; `add_column` only, so MySQL 8 does each instantly) **and code.**
@@ -782,7 +782,7 @@ end
 test 'T17: release returns the job unspent and clean' do
   job, token = leased_and_run(result: 'correct', upto: 1)
   assert_equal 200, release(job, token); job.reload
-  assert job.wait?; assert_equal 0, job.attempts; assert_empty Evaluation.where(submission_id: job.arg)
+  assert job.wait?; assert_equal [1, 0], [job.attempts, job.spent_attempts]; assert_empty Evaluation.where(submission_id: job.arg) # corrected during the build: a release leaves attempts (claims) at 1 and spent_attempts at 0
   assert_equal 'submitted', Submission.find(job.arg).status
 end
 ```
@@ -791,7 +791,7 @@ end
 test 'T9: a job fault excludes the worker and spends the attempt; the third ends in a grading error' do
   job, token = leased
   complete(job, token, outcome: 'infrastructure_error', failure: {class: 'agent_exception', phase: 'run', message: 'boom', message_for_user: 'Tell the staff.'})
-  job.reload; assert job.wait?; assert_equal 1, job.attempts; assert_includes job.excluded_worker_ids, worker.id
+  job.reload; assert job.wait?; assert_equal [1, 1], [job.attempts, job.spent_attempts]; assert_includes job.excluded_worker_ids, worker.id # corrected during the build: claims and tries used are two counters
   2.times { job.update_columns(updated_at: 2.minutes.ago); _, t = leased(job); complete(job, t, outcome: 'infrastructure_error', failure: {class: 'isolate_failed', phase: 'run', message: 'XX', message_for_user: 'Tell the staff.'}) }
   assert job.reload.error?; sub = Submission.find(job.arg)
   assert_equal 'grader_error', sub.status; assert_equal 'Tell the staff.', sub.grader_comment
@@ -799,7 +799,7 @@ end
 test 'T9 without a message for the user shows the legacy sentence'
 test 'T10: a worker fault returns the job unspent, excludes nobody, and is the worker\'s last failure' do
   job, token = leased; complete(job, token, outcome: 'infrastructure_error', failure: {class: 'disk_full', phase: 'fetch', message: 'ENOSPC'})
-  job.reload; assert job.wait?; assert_equal 0, job.attempts; assert_empty job.excluded_worker_ids
+  job.reload; assert job.wait?; assert_equal [1, 0], [job.attempts, job.spent_attempts]; assert_empty job.excluded_worker_ids # corrected during the build
   assert_equal 'disk_full', worker.reload.last_failure['class']; refute worker.paused
 end
 test 'T10a: net_gate_missing returns the job unspent and pauses nothing'
@@ -807,7 +807,7 @@ test 'T11: initializer_failed quarantines the dataset; its jobs wait unspent and
   job, token = leased; other = enqueue_poolable(same_dataset: true)
   complete(job, token, outcome: 'infrastructure_error', failure: {class: 'initializer_failed', phase: 'init', message: 'exit 1'})
   ds = Dataset.find(job.dataset_id); assert ds.judge_quarantined_at; assert_match(/\Ainitializer_failed: exit 1/, ds.judge_quarantine_reason)
-  assert_equal 0, job.reload.attempts; assert_empty sim.claim(max: 5)[:jobs]; assert other.reload.wait?
+  assert_equal 0, job.reload.spent_attempts; assert_empty sim.claim(max: 5)[:jobs]; assert other.reload.wait?
   assert AuditLog.where(auditable: ds).last.actor_note.include?(worker.name)
 end
 test 'T11: a first file_gone renews the snapshot; a second quarantines' do
@@ -855,11 +855,11 @@ test 'T12: an expired lease returns the job as the same generation with the same
   job, _ = leased_and_run(result: 'correct', upto: 1); env = job.envelope
   job.update_columns(lease_expires_at: 1.second.ago)
   assert_equal({requeued: 1, failed: 0, converted: 0, ceiling: 0}, JudgePool::Sweep.run!)
-  job.reload; assert job.wait?; assert_equal 1, job.attempts; assert_equal env, job.envelope
+  job.reload; assert job.wait?; assert_equal [1, 1], [job.attempts, job.spent_attempts]; assert_equal env, job.envelope # corrected during the build: two counters
   assert_equal job.id, Submission.find(job.arg).current_job_id; assert_empty Evaluation.where(submission_id: job.arg)
 end
 test 'T12: the third expiry is a grading error' do
-  job, _ = leased; job.update_columns(attempts: 3, lease_expires_at: 1.second.ago)
+  job, _ = leased; job.update_columns(spent_attempts: 2, lease_expires_at: 1.second.ago) # corrected during the build: the limit counts spent_attempts, so two are used and this expiry is the third
   JudgePool::Sweep.run!; assert job.reload.error?; assert_equal 'grader_error', Submission.find(job.arg).status
 end
 test 'T12 then T5: the first worker\'s late progress is 409 after a second worker claimed' do

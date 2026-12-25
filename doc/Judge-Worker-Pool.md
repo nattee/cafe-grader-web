@@ -15,9 +15,11 @@ on the judge hosts, read the server's database directly, and work through
 small jobs (compile, evaluate, score) one at a time.
 
 The pool is a second way to grade. A **judge worker** is a separate program on
-a judge host. It has no database. It talks to the server over HTTP, takes one
-whole submission at a time, grades it, and sends the result back. One worker
-can serve several servers.
+a judge host that claims and runs jobs; phase 2 builds it. By design, the
+worker will have no database: it will talk to the server over HTTP, take one
+whole submission at a time, grade it, and send the result back, and one worker
+will be able to serve several servers. Everything this page says about what a
+worker does is that design; the server side below is what the code does today.
 
 **Phase 1 ships the server side only.** The server can now describe a
 submission to a worker, hand it out, watch it, take it back, and score it. The
@@ -38,16 +40,17 @@ legacy graders behave as they did.
 | **job** | one row of work in the queue. A legacy job is a small step (compile, evaluate or score). |
 | **grade job** | a job that is one whole submission graded against one dataset by a judge worker. Only the pool makes them. |
 | **legacy grader** | a grader process of today's design. It never takes a grade job. |
-| **judge worker** (or **worker**) | a program on a judge host that takes grade jobs over HTTP. Each has a name and a token. |
+| **judge worker** (or **worker**) | the program on a judge host that claims and runs jobs; phase 2 builds it. Each has a name and a token, made on the Graders page. `agent` in file and field names (`agent.yml`, `agent_version`, `X-Judge-Agent`) means the worker program. |
 | **envelope** | the full description of a grade job: the submission's source, the language settings, the dataset's limits and the list of its files and testcases (each file named by its SHA-256 hash). It is built once, when the job is created, and stored on the job. |
 | **claim** | a worker taking a waiting grade job. |
-| **attempt** | one claim of a job. A job can be claimed more than once. |
-| **lease** | the right of one worker to one job for one attempt. It lasts 120 seconds and is renewed by every progress report and every heartbeat. A worker that goes silent loses it. |
+| **claim count** | how many times a job was claimed (`jobs.attempts`; `attempt` on the wire). It only goes up, because it numbers the timeline events. A job can be claimed more than once. |
+| **tries used** | how many of a job's 3 tries have been used up (`jobs.spent_attempts`). A job that reaches 3 ends in `error`. Section 6 says what uses one up. |
+| **lease** | the right of one worker to one job for one claim. It lasts 120 seconds and is renewed by every progress report and every heartbeat. A worker that goes silent loses it. |
 | **sweep** | a task that runs every minute on the server and takes back jobs whose lease ran out or whose ceiling passed. |
 | **ceiling** | the latest moment a job may still be in its current stage, however often its lease was renewed. It catches a job that hangs while its worker keeps reporting. |
 | **dial** | the settings that decide which submissions go to the pool (section 3). |
 | **shadow** | a grade job made for a submission that the legacy graders grade for real. The pool grades it in silence; the result is only compared with the real one. |
-| **quarantine** | a dataset held out of the pool because it keeps breaking jobs. Its grade jobs wait until you release it. |
+| **quarantine** | a dataset held out of the pool because it keeps breaking jobs. Its grade jobs wait until you release it. The Graders page card that lists these datasets is titled **Held Out of the Pool**. |
 
 ## 3. Settings
 
@@ -73,10 +76,10 @@ dataset regrade go through the same dial as a new submission.
   an error with the result `converted to legacy`, and the submission is
   graded by the legacy graders). A job that a worker already holds is left to
   finish; if its lease runs out instead, the sweep converts it the same way.
-- A change made any other way (for example `update_all` in a console) does
-  **not** run the reconcile step. Jobs the new values strand are then
-  converted only when their lease expires, and waiting ones are not
-  converted at all. Use the Configuration page.
+- A write that skips Rails callbacks (`update_all`, `update_columns`, raw SQL)
+  does **not** run the reconcile step; a console `update!` does. After such a
+  write, waiting jobs the new values strand are not converted at all, and
+  leased ones only when their lease runs out. Use the Configuration page.
 - Waiting legacy jobs are never moved to the pool.
 
 **Shadows and the dial.** A shadow takes a worker slot, and it sits just one
@@ -103,10 +106,12 @@ of a rejudge or dataset regrade that went to the pool. Keep
 A legacy judge host can run the new code before its web host has migrated:
 the legacy path does not touch the new tables until they exist.
 
-**A server with no Solid Queue worker must keep the dial at 0.** The sweep, the
-shadow cleanup and the purge of old files all run as Solid Queue tasks, in
-production only. Without them a pool job whose worker vanished would never be
-taken back.
+**A server with no Solid Queue worker must keep the dial at 0.** The sweep and
+the shadow cleanup are recurring Solid Queue tasks, in production only. The
+purge of a replaced dataset or testcase file is a delayed job
+(`JudgeFilePurgeJob`, 24 hours after the replacement) that runs wherever a
+Solid Queue worker runs, in any environment. Without the sweep a pool job
+whose worker vanished would never be taken back.
 
 **Rollback.** Set `judge.pool_share` and `judge.shadow_share` to 0 on the
 Configuration page. Waiting grade jobs are converted to legacy jobs at once.
@@ -131,19 +136,19 @@ lines, with their exact texts:
 
 | Line | Shows when | What to do |
 |---|---|---|
-| `The lease sweep last ran <time>. Is a Solid Queue worker running on this host?` | there is a grade job in the queue or a worker registered, and the sweep's last finished run is more than 5 minutes old (or never) | Start or restart the Solid Queue worker. Until it runs, leases never expire. |
+| `The lease sweep last ran <time>. Is a Solid Queue worker running on this host?` | there is a grade job in the queue or a worker registered, and the sweep's last finished run is more than 5 minutes old (or never) | Start or restart the Solid Queue worker. Until it runs, no job is taken back from a silent worker. |
 | `The legacy job reclaim last ran <time>.` | the legacy reclaim task has a recorded run and it is more than 30 minutes old | Same cause: check the Solid Queue worker. Never red for a run that was never recorded. |
 | `<n> grade jobs are waiting and no judge worker is connected.` | grade jobs wait and no worker has sent a heartbeat in the last 60 seconds | Start a worker, or set the dial to 0 (the reconcile step moves the waiting jobs to legacy). |
-| `<n> jobs need <capabilities> and no connected worker has it.` | grade jobs have waited over 5 minutes and no connected worker, unpaused and able to take grade jobs, reports every capability they require. It has a **Send to legacy** button. | Fix a worker so it reports the capability, or press *Send to legacy* to grade these jobs on the legacy path (only if your legacy graders can run them). Jobs of a quarantined dataset are not listed here. |
+| `<n> jobs need <capabilities> and no connected worker has it.` (when the jobs require no capability, the text is `<n> jobs need a worker and no connected worker has it.`; with n = 1 it is `1 job needs ...`) | grade jobs have waited over 5 minutes and no connected worker, unpaused and able to take grade jobs, reports every capability they require. It has a **Send to legacy** button. | Fix a worker so it reports the capability, or press *Send to legacy* to grade these jobs on the legacy path (only if your legacy graders can run them). Jobs of a quarantined dataset are not listed here. |
 | `<name> lost its network gate.` | a connected worker's last failure was `net_gate_missing` and it does not report the `net` capability | The worker's host lost the firewall rule or self-test that lets a dataset use the network. Repair it on that host. Other jobs keep flowing. |
 | `<n> datasets are held out of the pool.` | at least one dataset is quarantined | See section 7. |
 
 ### Judge Workers card
 
 One row per worker, with its name, who created it, a badge (active, paused or
-revoked), the agent version and protocol, its capabilities, runners busy of
+revoked), the worker's version (`agent_version`) and protocol, its capabilities, runners busy of
 total, free disk, last heartbeat, the jobs it holds right now, and its last
-failure (a drop-down with class, phase, message and the end of the agent's
+failure (a drop-down with class, phase, message and the end of the worker's
 log). A worker is **connected** when its last heartbeat is under 60 seconds old.
 
 Controls:
@@ -157,9 +162,9 @@ Controls:
 | **Rotate token** | Issues a new token and shows it once. The old token keeps working for 10 more minutes, so the worker can be reconfigured without a gap. |
 | **Revoke** | The token stops working at once (the worker's next request gets 401). |
 
-An **automatic pause** is set by the worker itself when its host is broken
+An **automatic pause** is set by the worker itself (by design) when its host is broken
 (for example `missing_compiler` or `disk_full`). It shows as "Paused itself"
-with the reason and clears when the worker reports it is well again. The page
+with the reason (the worker reports it in its heartbeat) and clears when the worker reports it is well again. The page
 shows the manual and the automatic pause separately, so "paused" always says
 who paused it.
 
@@ -184,15 +189,15 @@ jobs too (section 6). **Clear All** also deletes their timelines.
 Every `job #<id>` link opens the job page. It shows:
 
 - the job's kind, state and result, and its submission;
-- **Attempts**: `Claimed N times; M of 3 tries used` (section 6);
+- the claim count and tries used, as `Claimed N times; M of 3 tries used` (section 6);
 - whether this is the submission's current grading or one a newer grading has
   replaced;
 - the dataset (with a *quarantined* badge when it is) and the worker;
-- the **timeline**: every event in order, with its time, the attempt (called
-  *Claim* in the table), the worker and the type. A testcase event shows its
+- the **timeline**: every event in order, with its time, the claim count (column
+  *Claim*), the worker and the type. A testcase event shows its
   result with CPU time against wall time, memory and score. A failure shows its
   class and phase, the message, the exception, the isolate status, and the
-  end of the agent's log. A job with more than 1,000 events shows the first
+  end of the worker's log. A job with more than 1,000 events shows the first
   200 and the last 800 and says how many are not shown;
 - a download of the **envelope**. It holds the submission's source code, so
   treat the file as private.
@@ -202,36 +207,41 @@ after 30 days.
 
 ## 6. Failure classes and what they stop
 
-A worker that cannot grade a job sends a **failure report** with one of eleven
+By design a worker that cannot grade a job sends a **failure report** (the server accepts it today) with one of eleven
 classes. The class decides what the server stops. Each class belongs to a
 **fault domain**:
 
 | Class | Domain | What happens |
 |---|---|---|
-| `agent_exception`, `isolate_failed`, `timeout` | **job**: this submission against this dataset fails | The job goes back to waiting, one attempt is spent, and this worker is kept off the job for 60 seconds (another worker gets it first; with one worker it may retry after that). On the third spent attempt the job ends in `error` and the student sees a grading error. Three job faults of one class from three different jobs of one dataset within 10 minutes quarantine the dataset. `timeout` is also what the sweep records when a job passes its ceiling. |
-| `initializer_failed`, `hash_mismatch`, `bad_envelope` | **dataset**: every job of this dataset would fail | The dataset is quarantined. The job goes back to waiting and no attempt is spent. |
-| `file_gone` | **dataset** | The server no longer holds a file the job names. The first time, the job ends and a new job is made from the files held now (nothing is spent, nothing quarantined). If that new job reports `file_gone` too, the dataset is quarantined. |
-| `missing_compiler`, `disk_full` | **worker**: this host is broken | The job goes back to waiting, nothing is spent, and the worker's last failure is recorded. The worker pauses itself (automatic pause). |
-| `net_gate_missing` | **capability**: the host lost one thing it could do | The job goes back to waiting, nothing is spent, the worker's last failure is recorded (this turns the network-gate health line red), and the worker stops reporting `net`. |
-| `fetch_failed` | **server or network** | The job goes back to waiting and nothing is spent. The worker normally backs off instead of reporting it. |
+| `agent_exception`, `isolate_failed`, `timeout` | **job**: this submission against this dataset fails | The job goes back to waiting, tries used goes up by one, and this worker is kept off the job for 60 seconds (another worker gets it first; with one worker it may retry after that). When tries used reaches 3 the job ends in `error` and the student sees a grading error. Three job faults of one class from three different jobs of one dataset within 10 minutes quarantine the dataset. `timeout` is also what the sweep records when a job passes its ceiling. |
+| `initializer_failed`, `hash_mismatch`, `bad_envelope` | **dataset**: every job of this dataset would fail | The dataset is quarantined. The job goes back to waiting; tries used does not change. |
+| `file_gone` | **dataset** | The server no longer holds a file the job names. The first time, the job ends and a new job is made from the files held now (tries used does not change, nothing is quarantined). If that new job reports `file_gone` too, the dataset is quarantined. A shadow job that reports `file_gone` just ends: its shadow result is marked failed and no new job is made. |
+| `missing_compiler`, `disk_full` | **worker**: this host is broken | The job goes back to waiting, tries used does not change, and the worker's last failure is recorded. By design the worker then pauses itself (automatic pause). |
+| `net_gate_missing` | **capability**: the host lost one thing it could do | The job goes back to waiting, tries used does not change, and the worker's last failure is recorded (this turns the network-gate health line red while the worker does not report `net`). By design the worker stops reporting `net`. |
+| `fetch_failed` | **server or network** | The job goes back to waiting; tries used does not change. By design the worker normally backs off instead of reporting it. |
 
 A shadow job never quarantines a dataset and its faults are not counted
 toward the three-fault rule. A shadow job that hits a dataset fault ends
 with its shadow result marked failed.
 
-**The two counters.** Each grade job has two numbers:
+**The two counters.** Each grade job has two numbers, and these are their
+only two names:
 
-- **claims** (`attempts`): how many times the job has been claimed. It only
-  goes up. It numbers the timeline events, so it must never repeat.
-- **tries used** (`spent_attempts`): how many attempts count against the limit
-  of three. A job fault, a lease that ran out and a passed ceiling each spend
-  one. A release (a worker handing the job back), a worker fault, a capability
-  fault, a dataset quarantine and a first `file_gone` spend nothing.
+- **claim count** (`attempts` in the database, `attempt` on the wire): how many
+  times the job has been claimed. It only goes up. It numbers the timeline
+  events, so it must never repeat.
+- **tries used** (`spent_attempts`): how many of the 3 tries the job has used
+  up. A job fault, a lease that ran out and a passed ceiling each add one. A
+  release (a worker handing the job back), a worker fault, a capability
+  fault, a fetch failure, a dataset quarantine and a first `file_gone` add
+  nothing. A lease that ran out is the exception to the exception: if the dial
+  no longer routes the submission to the pool, the job adds nothing and goes to
+  the legacy graders. A shadow job's lease that ran out always adds one.
 
 The job page shows both: `Claimed 4 times; 2 of 3 tries used`. **Retry** (on
 an errored job that is its submission's current grading and whose submission is
-not settled) sets the tries used back to 0, clears the worker exclusions, and
-leaves the claims as they are.
+not settled) sets tries used back to 0, clears the worker exclusions, and
+leaves the claim count as it is.
 
 **Ceiling.** The ceiling is set per stage:
 
@@ -247,7 +257,7 @@ here, because it cannot see a worker's own settings.
 ## 7. Quarantine
 
 A **quarantined** dataset is held out of the pool: workers are not given its
-grade jobs. The jobs stay waiting with their tries unchanged. Nothing else
+grade jobs. The jobs stay waiting and tries used does not change. Nothing else
 stops: other datasets, other workers and the legacy graders are unaffected.
 
 A dataset is quarantined by a dataset-domain failure report, or by the
@@ -289,7 +299,7 @@ A real grading error is not compared: the shadow stays unlabelled until the
 real grading ends well, and is marked `structural` after one day.
 
 A shadow's **state** is `pending`, `graded`, `failed` (it could not be graded:
-three spent attempts, a dataset fault, or no worker took it for an hour) or
+tries used reaching 3, a dataset fault, or no worker took it for an hour) or
 `superseded` (a rejudge replaced the real grading before they were compared).
 Rows are kept for 90 days.
 
@@ -303,39 +313,41 @@ only, no names.
 
 ## 9. The protocol, in short
 
-Workers talk to `/judge/v1/` on the server, JSON in and out. Every request
+Workers talk to `/judge/v1/` on the server, JSON in and out (by design: no worker exists yet). Every request
 carries `Authorization: Bearer <token>`, `X-Judge-Protocol: 1` and
 `X-Judge-Agent: <version>`. A request with an unknown or revoked token gets
 401; a protocol version outside the server's range gets 426.
 
 | Request | Purpose |
 |---|---|
-| `POST /judge/v1/heartbeat` | Register and stay alive every 5 seconds: reports capabilities, runners, disk and the jobs held. The reply is the server's policy for that worker (paused, limits, kinds, poll interval) and the list of jobs the worker has `lost`. |
+| `POST /judge/v1/heartbeat` | Stay alive (by design every 5 seconds): reports capabilities, runners, disk and the jobs held; renews the lease of each `{job_id, lease}` pair that is current. It registers nothing: worker rows are made only on the Graders page, and an unknown token gets 401. The reply is the server's policy for that worker (paused, limits, kinds, poll interval) and the list of jobs the worker has `lost`. |
 | `POST /judge/v1/claim` | Take up to `max` (at most 16) waiting grade jobs the worker can run. At most 20 claims a second per worker, per web process (429 beyond). |
 | `GET /judge/v1/files/<sha256>` | Fetch one file by hash. 410 when the server no longer holds it. |
-| `POST /judge/v1/jobs/<id>/progress` | Events for a leased job (`compiled`, `run_started`, `testcase`, `note`, `claimed`). Each `(attempt, seq)` is stored once, so a repeat is harmless. Extends the lease. |
+| `POST /judge/v1/jobs/<id>/progress` | Events for a leased job (`compiled`, `run_started`, `testcase`, `note`, `claimed`). Each `(attempt, seq)` pair (`attempt` is the claim count) is stored once, so a repeat is harmless. Extends the lease. |
 | `POST /judge/v1/jobs/<id>/complete` | The result (`done`, `compilation_error`) or a failure report (`infrastructure_error`). Safe to send again. The server computes the score; the worker never sends points. |
-| `POST /judge/v1/jobs/<id>/release` | Give a job back unprocessed. Spends nothing. |
+| `POST /judge/v1/jobs/<id>/release` | Give a job back unprocessed. Tries used does not change. |
 
 A request about a job the worker no longer holds (lease expired, another
 worker, ceiling passed, the submission was rejudged) gets **409** and changes
-nothing; the worker must stop working on that job.
+nothing; a worker must stop working on that job.
 
 The full contract, with every field, is the Swagger document **Judge API v1**
 at `/api-docs` on the server (generated from the specs in
 `spec/requests/judge/v1/`).
 
-Fixed numbers: lease 120 s; heartbeat every 5 s; claim poll interval 200 ms
+Fixed numbers: lease 120 s; heartbeat every 5 s (by design; a worker is connected when its last heartbeat is under 60 s old); claim poll interval 200 ms
 when idle; a file kept 24 hours after it is detached from a dataset or
 testcase (so a waiting job can still fetch it); sweep every minute; shadow
 rows kept 90 days.
 
 ## 10. `worker.yml` today and `agent.yml` later
 
-Phase 2 reads each host's settings from `agent.yml`. The library behind both
-reads them through `CafeJudge::HostConfig`. This table maps today's
-`config/worker.yml` key to the `agent.yml` key (design section 9.7). Keys
-with the same name are marked "same".
+Today `config/worker.yml` is read by `CafeJudge::HostConfig`. In phase 2 the
+worker will read `agent.yml` instead. This table maps today's `worker.yml`
+key to the `agent.yml` key (design section 9.7). The `agent.yml` keys sit under
+its `worker:` section (the design's sample has a `worker:` section for the
+host's own settings and a separate `servers:` list). Keys with the same name
+are marked "same".
 
 | Setting | `worker.yml` key today | `agent.yml` key |
 |---|---|---|
@@ -351,11 +363,11 @@ with the same name are marked "same".
 | process limit of the compile box per language | `compile_process_limits` | same |
 | network gate: addresses a sandbox may reach | `sandbox_network` | same |
 | let sandboxes reach the host's PostgreSQL | `sandbox_network.postgres` | same |
-| run uploaded checkers and initializers outside the sandbox | `checker_sandbox: false` | none: the agent always uses the sandbox |
+| run uploaded checkers and initializers outside the sandbox | `checker_sandbox: false` | none: by design the worker always uses the sandbox |
 
 `isolate_options` and `compiler_options` are written by `engine:detect WRITE=1`,
 not by hand. The grader's own `worker_id` and the shared passcode of
-`worker.yml` have no `agent.yml` counterpart: the agent is named by
+`worker.yml` have no `agent.yml` counterpart: the worker is named by
 `worker.name` and authenticates with its token. A top-level `postgres:`
 connection block appears in the design's sample `agent.yml` but nothing
 reads one from `worker.yml` today.

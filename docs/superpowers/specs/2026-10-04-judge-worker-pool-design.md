@@ -523,7 +523,7 @@ says who paused it and why.
   jobs), `max_runners_per_job` (nullable), `allowed_kinds` (string, default
   all), `last_failure` (json), `created_by_id`, `revoked_at`. **Audited**
   via `Auditable` (`audited only: %i[name paused max_concurrency
-  max_runners_per_job allowed_kinds revoked_at]`; the digests are never
+  max_runners_per_job allowed_kinds revoked_at pause_reason]`; the digests are never
   logged — token changes are the manual actions of §7.7).
 - `judge_job_events`: `job_id`, `attempt`, `judge_worker_id`, `seq`,
   `event_type` (the column for the wire field `type`: `type` is
@@ -761,10 +761,10 @@ have repeated an event key, found while building Task 9.)
 | T9 | `process` → `wait` / `error` | failure report, **job** domain | lease check | worker added to `excluded_worker_ids`; clear the attempt; `spent_attempts` + 1; at the third spent attempt → `error`, submission `grader_error` (shadow: row `failed`) |
 | T10 | `process` → `wait` | failure report, **worker** domain | lease check | spends nothing (not this job's fault); clear the attempt; the agent pauses itself, so no exclusion is needed |
 | T10a | `process` → `wait` | failure report, **capability** domain (`net_gate_missing`) | lease check | spends nothing; clear the attempt; no exclusion and no pause: the agent no longer reports `net`, so its claims stop matching the job; the report is the worker's `last_failure` and turns the health line red |
-| T11 | `process` → `wait` / `error` | failure report, **dataset** domain | lease check | dataset quarantined; spends nothing; clear the attempt. Except a first `file_gone` (the job's `resnapshot_of_id` is null): no quarantine; `error` and `add_judge_job` (T1) with `resnapshot_of_id` := this job, so the new generation's snapshot names files the server still holds; a `file_gone` from that new generation quarantines the dataset |
+| T11 | `process` → `wait` / `error` | failure report, **dataset** domain | lease check | dataset quarantined; spends nothing; clear the attempt. A shadow job never quarantines (its row fails with the report, except a `file_gone`, which also just fails the row: no new generation). Except a first `file_gone` (the job's `resnapshot_of_id` is null): no quarantine; `error` and `add_judge_job` (T1) with `resnapshot_of_id` := this job, so the new generation's snapshot names files the server still holds; a `file_gone` from that new generation quarantines the dataset |
 | T12 | `process` → `wait` / `error` | sweep: lease expired | dial still routes the submission to the pool (shadow: always) | clear the attempt; `spent_attempts` + 1; at the third spent attempt → `error`, submission `grader_error` (shadow: row `failed`) |
-| T13 | `process` → `error` | sweep: lease expired | dial no longer routes to the pool | `result` "converted to legacy"; `add_judge_job` starts a legacy generation |
-| T14 | `process` → `wait` / `error` | sweep: ceiling passed | — | as T9 with class `timeout`; job id listed `lost` in that worker's next heartbeat reply |
+| T13 | `process` → `error` | sweep: lease expired | dial no longer routes to the pool | `result` "converted to legacy"; `add_judge_job` starts a legacy generation; spends nothing (a shadow job is never converted: T12 applies to it) |
+| T14 | `process` → `wait` / `error` | sweep: ceiling passed | — | as T9 with class `timeout` (a shadow job's timeout is not counted toward the three-fault quarantine of §6.7); if the dial no longer routes the submission to the pool, the job that went back to `wait` is converted to legacy as in T13; job id listed `lost` in that worker's next heartbeat reply |
 | T15 | `wait` → `error` | `JudgeRouting.reconcile!` after a dial change | row locked with `SKIP LOCKED` and still `wait` (a job claimed meanwhile is left to finish); non-shadow; dial no longer routes to the pool | `result` "converted to legacy"; `add_judge_job` starts a legacy generation |
 | T15a | `wait` → `error` | *Send to legacy* on the health line (§7.2) | row locked with `SKIP LOCKED` and still `wait`; non-shadow | `result` "converted to legacy"; `add_judge_job` with the pool route switched off for this call starts a legacy generation; audited |
 | T16 | `wait` / `process` → `error` | rejudge: `add_judge_job` for the same submission | — | `Job.supersede!` (4.7.2) moves every waiting or processing job of the submission — pool, legacy and shadow — to `error`, "superseded by rejudge"; a `process` job's next request fails the lease check (T5); `shadow_gradings` rows of the old generation → `superseded` |
