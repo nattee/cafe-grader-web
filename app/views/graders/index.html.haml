@@ -232,6 +232,8 @@
         #judge-quarantine-slot
           - if @quarantined.any?
             = render 'judge_quarantine', quarantined: @quarantined
+        - if @shadow_card
+          = render 'judge_shadow', card: @shadow_card
 
       -# Recent Submissions Card
       .card.shadow-sm.mb-4

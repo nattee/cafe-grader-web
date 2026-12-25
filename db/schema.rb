@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_25_170000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_25_180000) do
   create_table "active_storage_attachments", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
     t.string "name", null: false
     t.string "record_type", null: false
@@ -467,6 +467,25 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_25_170000) do
     t.datetime "updated_at", precision: nil
     t.index ["session_id"], name: "index_sessions_on_session_id"
     t.index ["updated_at"], name: "index_sessions_on_updated_at"
+  end
+
+  create_table "shadow_gradings", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
+    t.bigint "submission_id", null: false
+    t.bigint "job_id", null: false
+    t.bigint "live_job_id", null: false
+    t.bigint "judge_worker_id"
+    t.decimal "points", precision: 16, scale: 6
+    t.text "grader_comment"
+    t.boolean "compile_ok"
+    t.json "evaluations"
+    t.string "status", default: "pending", null: false
+    t.string "diff_verdict"
+    t.json "failure"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["created_at"], name: "index_shadow_gradings_on_created_at"
+    t.index ["job_id"], name: "index_shadow_gradings_on_job_id", unique: true
+    t.index ["submission_id", "status"], name: "index_shadow_gradings_on_submission_id_and_status"
   end
 
   create_table "sites", id: :integer, charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|

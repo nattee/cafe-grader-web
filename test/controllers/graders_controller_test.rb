@@ -692,4 +692,52 @@ class GradersControllerTest < ActionDispatch::IntegrationTest
     post release_dataset_grader_processes_path(dataset_id: 1)
     assert_redirected_to_login
   end
+
+  # ---- shadow card (Task 13) ----
+
+  def sql_count
+    n = 0
+    cb = ->(*, payload) { n += 1 unless payload[:name] == 'SCHEMA' || payload[:name] == 'CACHE' }
+    ActiveSupport::Notifications.subscribed(cb, 'sql.active_record') { yield }
+    n
+  end
+
+  test 'shadow card: absent without a row in 7 days, shown with ids only, links carry data-turbo false' do
+    sign_in_as('admin', 'admin')
+    get grader_processes_path
+    assert_select '#judge-shadow', 0
+    ShadowGrading.create!(submission_id: submissions(:add1_by_admin).id, job_id: 9_400_001, live_job_id: 1,
+                          status: 'graded', diff_verdict: 'mismatch')
+    ShadowGrading.create!(submission_id: 5, job_id: 9_400_002, live_job_id: 1, status: 'graded', diff_verdict: 'same')
+    get grader_processes_path
+    assert_response :success
+    assert_select '#judge-shadow'
+    assert_select '#judge-shadow td', /mismatch/
+    assert_select "#judge-shadow a[href='#{submission_path(submissions(:add1_by_admin).id)}'][data-turbo=false]", 1
+    assert_select "#judge-shadow a[href='#{job_grader_processes_path(id: 9_400_001)}'][data-turbo=false]", 1
+    assert_select '#judge-shadow a:not([data-turbo=false])', 0
+    card = css_select('#judge-shadow').text
+    refute_includes card, users(:admin).login
+    refute_includes card, users(:admin).full_name.to_s if users(:admin).full_name.present?
+  end
+
+  test 'shadow card: not shown outside the pool guard' do
+    sign_in_as('admin', 'admin')
+    ShadowGrading.create!(submission_id: 1, job_id: 9_400_003, live_job_id: 1, status: 'graded', diff_verdict: 'mismatch')
+    JudgePool::Health.stub(:available?, false) do
+      get grader_processes_path
+      assert_response :success
+      assert_select '#judge-shadow', 0
+    end
+  end
+
+  test 'shadow card: the page costs at most 3 queries more with shadow rows than without' do
+    sign_in_as('admin', 'admin')
+    get grader_processes_path # warm
+    without = sql_count { get grader_processes_path }
+    5.times { |i| ShadowGrading.create!(submission_id: 1, job_id: 9_500_000 + i, live_job_id: 1, status: 'graded', diff_verdict: 'mismatch') }
+    with = sql_count { get grader_processes_path }
+    puts "\n[shadow] Graders index queries: #{without} without shadow rows, #{with} with"
+    assert_operator with - without, :<=, 3
+  end
 end

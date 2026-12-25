@@ -14,6 +14,7 @@ class GradersController < ApplicationController
     # it was before the pool, with no query naming a new table or column.
     @judge_pool = JudgePool::Health.available?
     load_judge_pool if @judge_pool
+    @shadow_card = ShadowGrading.card if @judge_pool && ShadowGrading.table_present?
     @wait_count = Job.where(status: :wait).group(:job_type).count
     @error_count = Job.where(status: :error).count
     # a job row without its envelope (a large JSON column the list never shows)

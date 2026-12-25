@@ -76,7 +76,9 @@ module JudgePool
     # shadow job has no generation of its own to renew (Task 13).
     def self.resnapshot!(job)
       job.update!(status: :error, result: FILE_GONE_RESULT, lease_expires_at: nil, deadline_at: nil)
-      unless job.shadow?
+      if job.shadow?
+        ShadowGrading.fail_for_job!(job, { 'class' => 'file_gone', 'result' => FILE_GONE_RESULT })
+      else
         sub = Submission.find(job.arg)
         dataset = Dataset.find_by(id: job.dataset_id) || sub.problem.live_dataset
         sub.add_judge_job(dataset, job.priority, resnapshot_of: job)

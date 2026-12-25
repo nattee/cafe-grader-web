@@ -30,6 +30,7 @@ module JudgePool
       raise Invalid.new("outcome must be one of #{OUTCOMES.join(', ')}", ['outcome']) unless OUTCOMES.include?(outcome)
       failure = outcome == 'infrastructure_error' ? Faults.clean(@body['failure']) : nil
       @settle = nil
+      @shadow_row_id = nil
 
       result = Job.transaction do
         job = Job.lock.find_by(id: @job_id, job_type: :grade)
@@ -46,6 +47,7 @@ module JudgePool
       end
       # after the commit, no lock held
       settle(failure)
+      diff_shadow
       result
     end
 
@@ -58,6 +60,15 @@ module JudgePool
       Faults.settle!(@settle[:transition], worker: @worker, dataset_id: @settle[:dataset_id], failure: failure, job_id: @job_id)
     rescue StandardError => e
       Rails.logger.warn("[JudgePool::Complete] job #{@job_id}: settle failed: #{e.class}: #{e.message.to_s.truncate(200)}")
+    end
+
+    # After the commit, no lock held: a shadow job that was graded is compared
+    # with the live result when that is final. Rescued: it never changes the answer.
+    def diff_shadow
+      return unless @shadow_row_id
+      ShadowGrading.find_by(id: @shadow_row_id)&.diff_if_ready!
+    rescue StandardError => e
+      Rails.logger.warn("[JudgePool::Complete] job #{@job_id}: shadow diff failed: #{e.class}: #{e.message.to_s.truncate(200)}")
     end
 
     def ok(extra = {}) = Result.new(200, { ok: true }.merge(extra))
@@ -92,9 +103,7 @@ module JudgePool
       # server cannot store, which would otherwise be a 422 three times.
       return dataset_changed(job) if Testcase.where(dataset_id: job.dataset_id).pluck(:id).sort != snap.sort
 
-      # Task 13 stores a shadow job's results; until then a shadow completes
-      # without touching the submission.
-      return finish(job, 'done') if job.shadow?
+      return shadow_done(job, snap) if job.shadow?
 
       evals = Evaluation.where(submission_id: job.arg, testcase_id: snap).where.not(result: :waiting).to_a
       missing = snap - evals.map(&:testcase_id)
@@ -113,6 +122,42 @@ module JudgePool
       end
       return unsaved(job, sub) unless sub.set_grading_complete(s[:points], s[:grading_text], s[:max_time], s[:max_mem])
       finish(job, 'done')
+    end
+
+    # T6 for a shadow: the same checks and the same scorer, on the shadow row's
+    # results. The submission and its evaluations are not read or written. The
+    # shadow row is locked after the job row (the order everywhere).
+    def shadow_done(job, snap)
+      row = ShadowGrading.lock.find_by(job_id: job.id)
+      return finish(job, 'done') unless row && row.pending? # nothing to store a result in
+
+      stored = row.evaluations || {}
+      missing = snap.reject { |id| stored.dig(id.to_s, 'result').present? && stored.dig(id.to_s, 'result') != 'waiting' }
+      if missing.any?
+        return Result.new(422, { error: 'results missing', missing: missing.first(MAX_MISSING_LISTED) })
+      end
+
+      results = snap.map do |id|
+        e = stored[id.to_s]
+        { testcase_id: id, result: e['result'], score: e['score']&.to_d, time: e['time'], memory: e['memory'] }
+      end
+      begin
+        s = SnapshotScorer.new(job.envelope, results).call
+      rescue ScoreMath::ZeroWeight, ScoreMath::NoGroup => e
+        return shadow_scorer_error(job, row, e.message)
+      end
+      row.update!(points: s[:points], grader_comment: s[:grading_text], status: 'graded')
+      @shadow_row_id = row.id
+      finish(job, 'done')
+    end
+
+    # The shadow row fails with the scorer's message; the job ends like a live
+    # one that could not be scored, answered 200.
+    def shadow_scorer_error(job, row, message)
+      row.update!(status: 'failed', failure: { 'class' => 'scorer', 'message' => message.to_s[0, 250] })
+      job.update!(status: :error, result: message.to_s.truncate(Attempt::RESULT_LIMIT), lease_expires_at: nil, deadline_at: nil)
+      completed_event(job, 'done')
+      ok
     end
 
     # T6b: the job ends with the scorer's message, which the student sees.
@@ -143,7 +188,9 @@ module JudgePool
     def dataset_changed(job)
       job.update!(status: :error, result: CHANGED_RESULT, lease_expires_at: nil, deadline_at: nil)
       completed_event(job, 'done')
-      unless job.shadow?
+      if job.shadow?
+        ShadowGrading.fail_for_job!(job, { 'class' => 'dataset_changed', 'result' => CHANGED_RESULT })
+      else
         sub = Submission.find(job.arg)
         dataset = Dataset.find_by(id: job.dataset_id) || sub.problem.live_dataset
         sub.add_judge_job(dataset, job.priority)
@@ -153,9 +200,23 @@ module JudgePool
 
     # T8
     def compilation_error(job)
-      if !job.shadow? && Submission.where(id: job.arg).pick(:status) != 'compilation_error'
+      return shadow_compilation_error(job) if job.shadow?
+      if Submission.where(id: job.arg).pick(:status) != 'compilation_error'
         return Result.new(422, { error: 'the compile result of this job was not a compilation error', details: ['outcome'] })
       end
+      finish(job, 'compilation_error')
+    end
+
+    # T8 for a shadow: the shadow row must hold a failed compile; it is then graded
+    # (0 points, 'Compilation error', as the compile report stored it).
+    def shadow_compilation_error(job)
+      row = ShadowGrading.lock.find_by(job_id: job.id)
+      return finish(job, 'compilation_error') unless row && row.pending? # nothing to store a result in
+      unless row.compile_ok == false
+        return Result.new(422, { error: 'the compile result of this job was not a compilation error', details: ['outcome'] })
+      end
+      row.update!(status: 'graded')
+      @shadow_row_id = row.id
       finish(job, 'compilation_error')
     end
 

@@ -8,10 +8,15 @@ module JudgePool
 
     # Clear the attempt: the submission's evaluations are deleted and it goes
     # back to `submitted`, so the next attempt starts clean and complete(done)
-    # counts only its own results. A shadow job never touched the submission
-    # (Task 13 clears its shadow row).
+    # counts only its own results. A shadow job never touched the submission:
+    # its own shadow row is cleared instead.
     def self.clear!(job)
-      return if job.shadow?
+      if job.shadow?
+        ShadowGrading.lock.find_by(job_id: job.id)&.then do |row|
+          row.update!(evaluations: {}, compile_ok: nil, points: nil, grader_comment: nil) if row.pending?
+        end
+        return
+      end
       sub = Submission.find_by(id: job.arg)
       return unless sub
       Evaluation.where(submission_id: sub.id).delete_all
@@ -45,7 +50,9 @@ module JudgePool
     # the job is over either way.
     def self.fail!(job, result:, message_for_user: nil)
       job.update!(status: :error, result: result.to_s[0, RESULT_LIMIT], lease_expires_at: nil, deadline_at: nil)
-      unless job.shadow?
+      if job.shadow?
+        ShadowGrading.fail_for_job!(job, last_failure(job, result))
+      else
         sub = Submission.find_by(id: job.arg)
         if sub && !sub.set_grading_error(message_for_user.presence || GRADING_ERROR_FOR_USER)
           Rails.logger.warn("[JudgePool::Attempt] job #{job.id}: submission #{sub.id} could not be saved: #{sub.errors.full_messages.to_sentence.truncate(200)}")
@@ -55,5 +62,13 @@ module JudgePool
       end
       :error
     end
+
+    # The report of the attempt that ended the job (its `failed` event), else
+    # the job's result line (a lease or a ceiling that ran out has no report).
+    def self.last_failure(job, result)
+      payload = JudgeJobEvent.where(job_id: job.id, attempt: job.attempts, event_type: 'failed').order(:id).last&.payload if JudgeJobEvent.table_present?
+      payload.is_a?(Hash) ? payload : { 'result' => result.to_s[0, RESULT_LIMIT] }
+    end
+    private_class_method :last_failure
   end
 end

@@ -40,6 +40,12 @@ module JudgeRouting
     true
   end
 
+  # Selected for a shadow grading beside the legacy grade (spec 7.2). `settings`
+  # are the ones the caller has read already: no query here.
+  def self.shadow?(submission, settings:)
+    Job.pool_schema? && settings.shadow_share > 0 && submission.id % 100 < settings.shadow_share
+  end
+
   # T15 / T15a: a waiting `grade` job goes back to the legacy path. With
   # `locked: true` the caller already holds the row lock inside a transaction
   # (Task 10's T13); otherwise the row is locked here, skipping a row someone

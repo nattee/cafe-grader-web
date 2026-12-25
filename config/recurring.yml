@@ -77,6 +77,11 @@ production:
   judge_lease_sweep:
     command: "JudgeTaskRun.record('judge_lease_sweep') { JudgePool::Sweep.run! }"
     schedule: every minute
+  # Shadow grading rows are kept 90 days (spec 7.1); pending rows whose job ended
+  # in an error are settled first. Deletes in batches.
+  shadow_grading_cleanup:
+    command: "JudgeTaskRun.record('shadow_grading_cleanup') { ShadowGrading.table_present? ? { deleted: ShadowGrading.cleanup! } : {} }"
+    schedule: at 3am every day
   # Hall of Fame counts (problem_stats). One aggregate query over submissions:
   # 7 s on cp-grader's 977k rows (2026-10-08). Sat unread under `recurring:`
   # in config/queue.yml from rev 1558 (2026-04) until 4.7.3, so the counts

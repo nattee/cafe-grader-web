@@ -12,6 +12,15 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ### Added
 
+- **Shadow grading** (judge pool phase 1, rev 2451). With the new setting
+  `judge.shadow_share` (0 to 100, default 0) that share of the submissions the legacy
+  graders grade for real is also graded by the judge worker pool in the background. The
+  pool's result is stored apart (table `shadow_gradings`, kept 90 days), compared with
+  the live result when both are final, and never touches the submission, its
+  evaluations or its jobs; a rejudge drops the old shadow. The Graders page gets a
+  Shadow Grading card (counts per comparison and state for 7 days, and the mismatches
+  with links to the submission and the job timeline). At 0 nothing changes.
+
 - **Judge pool on the Graders page** (judge pool phase 1, rev 2449). A health line
   at the top (the lease sweep and the legacy reclaim last run, waiting jobs with no
   worker connected, jobs that need a capability no worker has with a *Send to legacy*

@@ -27,15 +27,9 @@ module JudgePool
     end
   end
 
-  # What applies a leased job's results to the database. Task 13 adds the
-  # shadow writer; until then a shadow job's results are dropped (it must
-  # never touch the live submission).
+  # What applies a leased job's results to the database: the submission for a
+  # live job, the job's own `shadow_gradings` row for a shadow job.
   def self.writer_for(job)
-    job.shadow? ? NullWriter.new : LiveWriter.new(job)
-  end
-
-  class NullWriter
-    def compiled(ok:, compiler_message:); end
-    def testcase(testcase_id:, fields:); end
+    job.shadow? ? ShadowWriter.new(job) : LiveWriter.new(job)
   end
 end
