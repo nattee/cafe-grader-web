@@ -113,15 +113,39 @@ class Job < ApplicationRecord
     names.empty? ? LEGACY_TYPES : (names & LEGACY_TYPES)
   end
 
+  # The index the legacy pick reads. It exists on every database this code
+  # runs against (migration 20260908120000, before the pool); the pool's
+  # index_jobs_on_claim_order (status, job_type, priority, id) would also match
+  # the pick's WHERE, but `job_type IN (...)` makes three ranges, so MySQL
+  # would sort, and a sort under FOR UPDATE SKIP LOCKED locks every waiting
+  # legacy row: the other graders would find nothing and claims would run one
+  # at a time. Forced, so the plan cannot change with the table's statistics.
+  LEGACY_PICK_INDEX = 'index_jobs_on_status_priority_id'.freeze
+
+  # True when the table has LEGACY_PICK_INDEX (a hint naming a missing index
+  # is an error, so a database without it is read without the hint).
+  # Memoised per process; one schema lookup.
+  def self.legacy_pick_index?
+    return @legacy_pick_index if defined?(@legacy_pick_index)
+    @legacy_pick_index = connection.index_name_exists?(table_name, LEGACY_PICK_INDEX)
+  end
+
+  # The legacy pick as a relation (a test reads its SQL): the oldest waiting
+  # job of the legacy kinds, highest priority first, locked SKIP LOCKED.
+  def self.legacy_pick(job_type = nil)
+    rel = legacy_pick_index? ? from("#{quoted_table_name} FORCE INDEX (#{LEGACY_PICK_INDEX})") : all
+    rel.lock("FOR UPDATE SKIP LOCKED").oldest_waiting
+       .where(job_type: legacy_filter(job_type))
+       .order('priority DESC, id ASC')
+  end
+
   # fetch jobs from the queue, only for given job_type, if given
   def self.take_oldest_waiting_job(grader_process, job_type = nil)
     job = nil
     Job.transaction do
       # pick non-locked oldest_waiting
       # https://dev.mysql.com/doc/refman/8.0/en/innodb-locking-reads.html#innodb-locking-reads-nowait-skip-locked
-      jobs = Job.lock("FOR UPDATE SKIP LOCKED").oldest_waiting
-      jobs = jobs.where(job_type: legacy_filter(job_type))
-      job = jobs.order('priority DESC, id ASC').first
+      job = legacy_pick(job_type).first
 
       if job
         job.update(status: :process, grader_process: grader_process)

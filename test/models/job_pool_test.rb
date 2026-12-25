@@ -20,6 +20,39 @@ class JobPoolTest < ActiveSupport::TestCase
     assert g.reload.wait?
   end
 
+  test 'the legacy pick forces the status-priority index, whatever other index matches' do
+    assert ActiveRecord::Base.connection.index_name_exists?(:jobs, Job::LEGACY_PICK_INDEX)
+    sql = Job.legacy_pick.to_sql
+    assert_includes sql, "FROM `jobs` FORCE INDEX (#{Job::LEGACY_PICK_INDEX})"
+    assert_includes sql, 'ORDER BY priority DESC, id ASC'
+    assert_includes sql, 'FOR UPDATE SKIP LOCKED'
+    assert_includes sql, "`jobs`.`job_type` IN (#{Job::LEGACY_TYPES.map { |t| Job.job_types[t] }.join(', ')})"
+    # MySQL takes the hint: the named index, read in its own order (no sort)
+    plan = ActiveRecord::Base.connection.select_all("EXPLAIN #{Job.legacy_pick(%w[compile]).limit(1).to_sql}").to_a.first
+    assert_equal Job::LEGACY_PICK_INDEX, plan['key']
+    refute_match(/filesort/, plan['Extra'].to_s)
+  end
+
+  test 'without the index the legacy pick reads the table without a hint' do
+    Job.stub(:legacy_pick_index?, false) do
+      refute_match(/FORCE INDEX/, Job.legacy_pick.to_sql)
+      Job.delete_all
+      job = Job.create!(job_type: :compile, arg: submissions(:add1_by_admin).id)
+      assert_equal job, Job.take_oldest_waiting_job(@gp)
+    end
+  end
+
+  test 'the legacy pick takes the highest priority, then the oldest, through the hint' do
+    Job.delete_all
+    sub = submissions(:add1_by_admin)
+    low = Job.create!(job_type: :compile, arg: sub.id, priority: 0)
+    high = Job.create!(job_type: :evaluate, arg: sub.id, priority: 5)
+    grade_job(sub).update_columns(priority: 9) # never the legacy path's
+    assert_equal high, Job.take_oldest_waiting_job(@gp)
+    assert_equal low, Job.take_oldest_waiting_job(@gp)
+    assert_nil Job.take_oldest_waiting_job(@gp)
+  end
+
   test 'reclaim leaves a grade job in process alone' do
     g = grade_job(submissions(:add1_by_admin))
     g.update_columns(status: Job.statuses[:process], updated_at: 2.hours.ago)
