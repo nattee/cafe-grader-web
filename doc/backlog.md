@@ -132,19 +132,21 @@ a problem permits all languages, and a student who picks one gets a
 compilation or grader error that is not their fault. Counts are from the
 cp-grader database copy of 2026-10-28.
 
-- **Java — fixed in code (rev 2278), not yet on the hosts.** Each judge host
-  needs `bin/rails engine:detect WRITE=1` + grader restart. The 53 submissions
+- **Java — fixed (rev 2278) and on the hosts:** `engine:langcheck` passed
+  java on all 10 judge hosts on 2026-12-24. Still open: the 53 submissions
   that failed with `Error loading java.security file` (2025-08-20 →
   2026-10-05) are not regraded; decide whether to rejudge them
   (`Submission#add_judge_job(live_dataset, -10)`).
-- **Pascal — fixed in code (revs 2278 + 2279), not yet on the hosts.** Two
-  faults: the wrong config key, then fpc not finding its units without
-  `/etc/fpc.cfg`. The same `bin/rails engine:detect WRITE=1` writes the
-  `compiler_options: pas:` line. Of its 75 submissions only 40 look like
+- **Pascal — fixed (revs 2278 + 2279) and on the hosts:** `engine:langcheck`
+  passed pas on all 10 judge hosts on 2026-12-24. Two faults: the wrong
+  config key, then fpc not finding its units without `/etc/fpc.cfg`
+  (`bin/rails engine:detect WRITE=1` writes the `compiler_options: pas:`
+  line). Still open: of its 75 submissions only 40 look like
   Pascal (24 contain `#include`), so hiding it from the picker is still worth
   considering where no course uses it.
-- **PHP — fixed in code (rev 2283), not yet on the hosts.** The only fault
-  was the missing `compiler: php:` line; `engine:detect WRITE=1` now adds it.
+- **PHP — fixed (rev 2283) and on the hosts:** `engine:langcheck` passed
+  php on all 10 judge hosts on 2026-12-24. The only fault was the missing
+  `compiler: php:` line; `engine:detect WRITE=1` now adds it.
   122 of its 170 submissions contain `<?php`.
 - **Octave (4,209, never passed).** `Compiler.get_compiler` has no branch for
   it: "Unsupported language (octave)". Either write the compiler class or
