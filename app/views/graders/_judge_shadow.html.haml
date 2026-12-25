@@ -10,8 +10,8 @@
       .flex-grow-1
         %h5.fw-bold.text-dark.mb-0 Shadow Grading
         .text-secondary.small
-          = pluralize(card.by_status.values.sum, 'submission')
-          also graded by the pool in the last 7 days
+          = pluralize(card.by_status.values.sum, 'shadow grading')
+          in the last 7 days
 
     .row.g-3.mb-2
       .col-6
@@ -34,7 +34,7 @@
             %tr.text-secondary.small
               %th Comparison
               %th Submission
-              %th Shadow job
+              %th Detail
               %th When
           %tbody
             - card.flagged.each do |r|
@@ -42,7 +42,7 @@
                 %td
                   %span.badge{class: (r[:verdict] == 'structural' ? 'bg-danger' : 'bg-warning text-dark')}= r[:verdict]
                 %td= link_to "##{r[:submission_id]}", submission_path(r[:submission_id]), data: {turbo: 'false'}
-                %td= link_to "job ##{r[:job_id]}", job_grader_process_path_for(r[:job_id]), data: {turbo: 'false'}
+                %td= link_to "shadow ##{r[:id]}", shadow_grader_processes_path(id: r[:id]), data: {turbo: 'false'}
                 %td.small.text-secondary= "#{JudgePool::Health.ago(r[:at])}"
       - if card.flagged.size >= ShadowGrading::CARD_LIST_LIMIT
         .small.text-secondary.mt-2= "The newest #{ShadowGrading::CARD_LIST_LIMIT} are listed."

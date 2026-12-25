@@ -232,17 +232,18 @@ class Submission < ApplicationRecord
       end
       job ||= Job.add_grade_submission_job(self, dataset, priority)
       update_column(:current_job_id, job.id) if Job.pool_schema? && job.persisted?
-      # T16: the shadow rows of the generation being replaced are over. One
-      # guarded statement; at share 0 the legacy path pays no query for it (the
-      # recurring cleanup settles rows left over from an earlier share).
-      ShadowGrading.supersede_for!(id) if (settings.nil? || settings.shadow_share > 0) && ShadowGrading.usable?
       job
     end
-    # T2: after the live transaction (and any outer one) has committed, in its
-    # own transaction, rescued inside enqueue: a shadow never stops or delays
-    # the live grading, and next to a legacy job only.
-    if settings && job.jt_compile? && settings.shadow_share > 0
-      ActiveRecord.after_all_transactions_commit { ShadowGrading.enqueue(self, dataset, job, settings: settings) }
+    # T16 and T2, after the live transaction (and any outer one) has committed,
+    # so the live transaction holds no shadow statement: the shadow rows of the
+    # generation being replaced are over (one statement), and a share of legacy
+    # submissions gets a shadow job. Both rescued: a shadow never stops or delays
+    # the live grading. At share 0 neither is issued (no query on the legacy
+    # path; the recurring cleanup settles rows left by an earlier share).
+    if settings.nil? || settings.shadow_share > 0
+      ActiveRecord.after_all_transactions_commit do
+        ShadowGrading.after_live_generation(self, dataset, job, settings: settings)
+      end
     end
     job
   end
@@ -326,11 +327,6 @@ class Submission < ApplicationRecord
     job.perform_later(self, **kwargs)
   end
 
-
-  # never raises (diff_pending_for rescues); one indexed query
-  def diff_shadow_gradings
-    ShadowGrading.diff_pending_for(id)
-  end
 
   def set_grading_complete(point, grading_text, max_time, max_mem)
     update(points: point, status: :done, graded_at: Time.zone.now, grader_comment: grading_text, max_runtime: max_time, peak_memory: max_mem)
@@ -702,4 +698,11 @@ class Submission < ApplicationRecord
   end
 
   public
+
+  private
+
+  # after_commit callback; never raises (diff_pending_for rescues); one indexed query
+  def diff_shadow_gradings
+    ShadowGrading.diff_pending_for(id)
+  end
 end

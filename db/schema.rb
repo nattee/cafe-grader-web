@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_25_180000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_25_190000) do
   create_table "active_storage_attachments", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
     t.string "name", null: false
     t.string "record_type", null: false
@@ -485,6 +485,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_25_180000) do
     t.datetime "updated_at", null: false
     t.index ["created_at"], name: "index_shadow_gradings_on_created_at"
     t.index ["job_id"], name: "index_shadow_gradings_on_job_id", unique: true
+    t.index ["status", "diff_verdict"], name: "index_shadow_gradings_on_status_and_diff_verdict"
     t.index ["submission_id", "status"], name: "index_shadow_gradings_on_submission_id_and_status"
   end
 

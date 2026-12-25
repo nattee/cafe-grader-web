@@ -419,6 +419,7 @@ Rails.application.routes.draw do
       get 'viva_alerts'
       # judge pool (phase 1): job timeline, envelope download, the two bulk actions
       get 'jobs/:id', action: :job, as: :job
+      get 'shadow/:id', action: :shadow, as: :shadow
       get 'jobs/:id/envelope', action: :envelope, as: :job_envelope
       post 'send_to_legacy'
       post 'release_dataset/:dataset_id', action: :release_dataset, as: :release_dataset

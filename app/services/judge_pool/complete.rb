@@ -57,7 +57,7 @@ module JudgePool
     # the answer (the job was decided; a retry would only be a 409).
     def settle(failure)
       return unless @settle
-      Faults.settle!(@settle[:transition], worker: @worker, dataset_id: @settle[:dataset_id], failure: failure, job_id: @job_id)
+      Faults.settle!(@settle[:transition], worker: @worker, dataset_id: @settle[:dataset_id], failure: failure, job_id: @job_id, shadow: @settle[:shadow])
     rescue StandardError => e
       Rails.logger.warn("[JudgePool::Complete] job #{@job_id}: settle failed: #{e.class}: #{e.message.to_s.truncate(200)}")
     end
@@ -230,7 +230,7 @@ module JudgePool
     def infrastructure_error(job, failure)
       completed_event(job, 'infrastructure_error') # before the failure is applied: both events carry this attempt
       transition = Faults.apply!(job, @worker, failure)
-      @settle = { transition: transition, dataset_id: job.dataset_id }
+      @settle = { transition: transition, dataset_id: job.dataset_id, shadow: job.shadow? }
       ok(transition: transition.to_s)
     end
   end

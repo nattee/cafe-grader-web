@@ -29,10 +29,17 @@ module JudgePool
 
     def entry(fields)
       e = { 'result' => fields[:result].to_s }
-      e['score'] = fields[:score].to_f if fields[:score].is_a?(Numeric)
+      # the live write's own normalisation (clamp, then the column's scale), so the
+      # stored score is what the live evaluation row would hold; a decimal string
+      e['score'] = ActiveRecordSink.normalize_score(fields[:score], dataset).to_s('F') if fields[:score].is_a?(Numeric)
       e['time'] = fields[:time].to_i if fields[:time].is_a?(Integer)
       e['memory'] = fields[:memory].to_i if fields[:memory].is_a?(Integer)
       e
+    end
+
+    def dataset
+      @dataset = Dataset.find_by(id: @job.dataset_id) unless defined?(@dataset)
+      @dataset
     end
 
     # locked once per writer (one request, one transaction); nil when the row

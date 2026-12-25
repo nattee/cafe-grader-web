@@ -714,7 +714,7 @@ class GradersControllerTest < ActionDispatch::IntegrationTest
     assert_select '#judge-shadow'
     assert_select '#judge-shadow td', /mismatch/
     assert_select "#judge-shadow a[href='#{submission_path(submissions(:add1_by_admin).id)}'][data-turbo=false]", 1
-    assert_select "#judge-shadow a[href='#{job_grader_processes_path(id: 9_400_001)}'][data-turbo=false]", 1
+    assert_select "#judge-shadow a[href='#{shadow_grader_processes_path(id: ShadowGrading.find_by!(job_id: 9_400_001).id)}'][data-turbo=false]", 1
     assert_select '#judge-shadow a:not([data-turbo=false])', 0
     card = css_select('#judge-shadow').text
     refute_includes card, users(:admin).login
@@ -737,7 +737,36 @@ class GradersControllerTest < ActionDispatch::IntegrationTest
     without = sql_count { get grader_processes_path }
     5.times { |i| ShadowGrading.create!(submission_id: 1, job_id: 9_500_000 + i, live_job_id: 1, status: 'graded', diff_verdict: 'mismatch') }
     with = sql_count { get grader_processes_path }
-    puts "\n[shadow] Graders index queries: #{without} without shadow rows, #{with} with"
+    puts "\n[shadow] Graders index queries: #{without} without shadow rows, #{with} with" if ENV['SHOW_QUERY_COUNTS']
     assert_operator with - without, :<=, 3
+  end
+
+  test 'shadow detail page: live against shadow per testcase, escaped, ids only; access is admin only' do
+    sub = submissions(:add1_by_admin)
+    ds = sub.problem.live_dataset
+    tcs = ds.testcases.display_order.to_a
+    Evaluation.where(submission_id: sub.id).delete_all
+    tcs.each { |t| Evaluation.create!(submission_id: sub.id, testcase_id: t.id, result: 'correct', score: 1, time: 5, memory: 50) }
+    ev = tcs.to_h { |t| [t.id.to_s, { 'result' => 'wrong', 'score' => '0.0', 'time' => 7, 'memory' => 70 }] }
+    row = ShadowGrading.create!(submission_id: sub.id, job_id: 9_900_001, live_job_id: 1, status: 'graded', diff_verdict: 'mismatch',
+                                points: 0, grader_comment: "<b>x</b>", evaluations: ev)
+    path = shadow_grader_processes_path(id: row.id)
+    get path
+    assert_redirected_to_login
+    sign_in_as('john', 'hello')
+    get path
+    assert_redirected_to list_main_path
+    sign_in_as('admin', 'admin')
+    get path
+    assert_response :success
+    assert_select '#shadow-testcases tbody tr', tcs.size
+    assert_select '#shadow-testcases td.table-warning'
+    assert_select '#shadow-summary b', 0 # escaped
+    assert_match(/&lt;b&gt;x&lt;\/b&gt;/, response.body)
+    assert_select "#shadow-summary a[href='#{submission_path(sub.id)}'][data-turbo=false]", 1
+    assert_select '#shadow-summary a[href*=jobs]', 0 # the job row is gone
+    refute_includes css_select('#shadow-summary').text, users(:admin).login
+    get shadow_grader_processes_path(id: 0)
+    assert_response :not_found
   end
 end

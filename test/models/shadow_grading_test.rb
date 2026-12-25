@@ -22,6 +22,7 @@ class ShadowGradingTest < ActiveSupport::TestCase
 
   def shadow_run(result:, compile_ok: true)
     row, job, live = shadowed
+    @live_before = live_state(job.id) # BEFORE the first shadow progress call
     job, token = leased(job)
     ids = snapshot_ids(job)
     events = [{ seq: 1, type: 'compiled', ok: compile_ok, compiler_message: 'text a worker wrote' }]
@@ -34,6 +35,7 @@ class ShadowGradingTest < ActiveSupport::TestCase
       end
     end
     assert_equal :ok, progress(job, token, events)
+    assert_equal @live_before, live_state(job.id), 'compiled and testcase events must not touch the live side'
     [row, job.reload, token, live]
   end
 
@@ -148,9 +150,8 @@ class ShadowGradingTest < ActiveSupport::TestCase
 
   test 'shadow results never reach the submission' do
     row, job, token, = shadow_run(result: 'wrong')
-    before = live_state(job.id)
     assert_equal 200, complete(job, token, outcome: 'done').status
-    assert_equal before, live_state(job.id)
+    assert_equal @live_before, live_state(job.id)
     assert_empty Evaluation.where(submission_id: @sub.id)
     row.reload
     assert_equal 'graded', row.status
@@ -161,6 +162,7 @@ class ShadowGradingTest < ActiveSupport::TestCase
 
   test 'progress of a shadow job writes the shadow row only, and keeps numbers, not worker text' do
     row, job, _token, = shadow_run(result: 'correct')
+    assert_equal @live_before, live_state(job.id)
     row.reload
     assert_equal true, row.compile_ok
     assert_equal snapshot_ids(job).map(&:to_s).sort, row.evaluations.keys.sort
@@ -173,9 +175,8 @@ class ShadowGradingTest < ActiveSupport::TestCase
 
   test 'a shadow compile error stores 0 points and the live compiler message is untouched' do
     row, job, token, = shadow_run(result: nil, compile_ok: false)
-    before = live_state(job.id)
     assert_equal 200, complete(job, token, outcome: 'compilation_error').status
-    assert_equal before, live_state(job.id)
+    assert_equal @live_before, live_state(job.id)
     row.reload
     assert_equal 'graded', row.status
     assert_equal false, row.compile_ok
@@ -307,11 +308,27 @@ class ShadowGradingTest < ActiveSupport::TestCase
     assert_equal 'same', row2.reload.diff_verdict
   end
 
-  test 'a live grading error against a graded shadow is structural' do
+  test 'a live grading error is not compared: no verdict; Retry then done diffs it; a day of error is structural' do
     row, job, token, = shadow_run(result: 'correct')
     complete(job, token, outcome: 'done')
     @sub.reload.set_grading_error('Internal grading error')
-    assert_equal 'structural', row.reload.diff_verdict
+    assert_nil row.reload.diff_verdict
+    assert_equal 'graded', row.status
+    # the catch-up does not look at it
+    row.update_columns(updated_at: 10.minutes.ago)
+    assert_equal 0, ShadowGrading.catch_up!
+    # Retry regrades in place: the same generation reaches a real final status
+    grade_live('correct')
+    assert_equal 'same', row.reload.diff_verdict
+
+    ShadowGrading.delete_all
+    Evaluation.where(submission_id: @sub.id).delete_all
+    row2, job2, token2, = shadow_run(result: 'correct')
+    complete(job2, token2, outcome: 'done')
+    @sub.reload.set_grading_error('Internal grading error')
+    row2.update_columns(updated_at: 2.days.ago)
+    ShadowGrading.cleanup!
+    assert_equal 'structural', row2.reload.diff_verdict
   end
 
   test 'a time limit that is not benign is timing' do
@@ -345,6 +362,7 @@ class ShadowGradingTest < ActiveSupport::TestCase
   test 'a requeued shadow job starts from a clean row' do
     row, job, token, = shadow_run(result: 'correct')
     complete(job, token, outcome: 'infrastructure_error', failure: { class: 'agent_exception', phase: 'run', message: 'x' })
+    assert_equal @live_before, live_state(job.id)
     row.reload
     assert_equal({}, row.evaluations)
     assert_nil row.compile_ok
@@ -354,6 +372,7 @@ class ShadowGradingTest < ActiveSupport::TestCase
 
   test 'T12: a shadow whose lease ran out three times is failed by the sweep' do
     row, job, = shadowed
+    before = live_state(job.id)
     3.times do
       job.update_columns(updated_at: 2.minutes.ago)
       job, = leased(job)
@@ -364,6 +383,7 @@ class ShadowGradingTest < ActiveSupport::TestCase
     assert job.error?
     assert_equal 'failed', row.reload.status
     assert_equal 'lease expired', row.failure['result']
+    assert_equal before, live_state(job.id)
     assert_equal 'submitted', @sub.reload.status
   end
 
@@ -421,7 +441,7 @@ class ShadowGradingTest < ActiveSupport::TestCase
     without = ShadowGrading.stub(:enqueue, nil) do
       ShadowGrading.stub(:supersede_for!, nil) { sql_of { @sub.add_judge_job(@ds) }.size }
     end
-    puts "\n[shadow] add_judge_job queries at share 0: #{with_shadow} with the shadow code, #{without} with it stubbed out"
+    puts "\n[shadow] add_judge_job queries at share 0: #{with_shadow} with the shadow code, #{without} with it stubbed out" if ENV['SHOW_QUERY_COUNTS']
     assert_equal without, with_shadow
     assert_empty sql_of { @sub.add_judge_job(@ds) }.grep(/shadow_gradings/)
   end
@@ -487,5 +507,136 @@ class ShadowGradingTest < ActiveSupport::TestCase
     assert_equal 4, ShadowGrading.cleanup!(batch: 2)
     assert ShadowGrading.exists?(keep.id)
     assert_equal 'superseded', orphan.reload.status
+  end
+
+  # ---- fix round 1 ----
+
+  test 'a partial score is stored as the live row would hold it: same verdict, equal points' do
+    row, job, token, = shadow_run(result: 'correct')
+    ids = snapshot_ids(job)
+    # rerun with partial scores on both sides
+    scores = [0.6666666666666666, 0.5, 1.7]
+    events = ids.each_with_index.map do |id, i|
+      { seq: 100 + i, type: 'testcase', testcase_id: id, result: 'partial', score: scores[i % 3], time_ms: 1, memory_kb: 1 }
+    end
+    assert_equal :ok, progress(job, token, events)
+    stored = row.reload.evaluations[ids.first.to_s]['score'].to_d
+    assert_equal '0.666667'.to_d, stored
+    assert_equal 1, row.evaluations[ids[2].to_s]['score'].to_d if ids.size > 2
+    sink = ActiveRecordSink.new(@sub, dataset: @ds, testcases: Testcase.where(id: ids).to_a)
+    ids.each_with_index do |id, i|
+      sink.testcase(CafeJudge::TestcaseResult.new(testcase_id: id, fields: { result: 'partial', score: scores[i % 3], time: 1, memory: 1 }))
+    end
+    assert_equal 200, complete(job, token, outcome: 'done').status
+    live = Evaluation.where(submission_id: @sub.id).pluck(:testcase_id, :score).to_h
+    ids.each { |id| assert_equal live[id], row.reload.evaluations[id.to_s]['score'].to_d }
+    s = JudgePool::SnapshotScorer.new(@env, ids.each_with_index.map { |id, i| { testcase_id: id, result: 'partial', score: live[id], time: 1, memory: 1 } }).call
+    @sub.reload.set_grading_complete(s[:points], s[:grading_text], 1, 1)
+    assert_equal 'same', row.reload.diff_verdict
+    assert_equal @sub.points, row.points
+  end
+
+  test 'the catch-up diffs a graded undiffed row 3 minutes old and leaves one of 1 minute' do
+    row, job, token, = shadow_run(result: 'correct')
+    complete(job, token, outcome: 'done')
+    # the live final write whose hook was missed
+    Submission.where(id: @sub.id).update_all(status: Submission.statuses[:done])
+    grade_ids = snapshot_ids(job)
+    grade_ids.each { |id| Evaluation.create!(submission_id: @sub.id, testcase_id: id, result: 'correct', score: 1, time: 10, memory: 100) }
+    live = row.reload
+    Submission.where(id: @sub.id).update_all(points: live.points, grader_comment: live.grader_comment)
+    row.update_columns(updated_at: 1.minute.ago)
+    JudgePool::Sweep.run!
+    assert_nil row.reload.diff_verdict
+    row.update_columns(updated_at: 3.minutes.ago)
+    JudgePool::Sweep.run!
+    assert_equal 'same', row.reload.diff_verdict
+  end
+
+  test 'the catch-up leaves a row whose live side is still grading, and is bounded by id' do
+    rows = Array.new(3) { |i| ShadowGrading.create!(submission_id: @sub.id, job_id: 9_600_000 + i, live_job_id: 1, status: 'graded') }
+    rows.each { |r| r.update_columns(updated_at: 5.minutes.ago) }
+    @sub.update_columns(status: Submission.statuses[:evaluating], current_job_id: 1)
+    assert_equal 0, ShadowGrading.catch_up!
+    @sub.update_columns(current_job_id: 2) # the generation moved on
+    assert_equal 2, ShadowGrading.catch_up!(limit: 2)
+    assert_equal %w[superseded superseded graded], rows.map { |r| r.reload.status }
+  end
+
+  test 'a shadow job fault never quarantines the dataset and never counts toward the escalation' do
+    row, job, = shadowed
+    job, token = leased(job)
+    complete(job, token, outcome: 'infrastructure_error', failure: { class: 'initializer_failed', phase: 'init', message: 'm' })
+    assert_nil @ds.reload.judge_quarantined_at
+    assert job.reload.error?
+    assert_equal 'failed', row.reload.status
+    assert_equal 'initializer_failed', row.failure['class']
+    # shadow job faults of one class do not count for the live pool's escalation
+    3.times do
+      sj = Job.create!(job_type: :grade, status: :error, arg: @sub.id, dataset_id: @ds.id, shadow: true)
+      JudgeJobEvent.append!(sj, type: 'failed', payload: { 'class' => 'agent_exception' })
+    end
+    assert_equal 0, JudgePool::Quarantine.recent_fault_jobs(@ds.id, 'agent_exception')
+    refute JudgePool::Quarantine.escalate!(@ds.id, 'agent_exception')
+    assert_nil @ds.reload.judge_quarantined_at
+  end
+
+  test 'a worker fault of a shadow job still writes the worker last_failure' do
+    row, job, token, = shadow_run(result: 'correct')
+    complete(job, token, outcome: 'infrastructure_error', failure: { class: 'disk_full', phase: 'fetch', message: 'm' })
+    assert_equal 'disk_full', @worker.reload.last_failure['class']
+    assert job.reload.wait?
+  end
+
+  test 'the live transaction holds no shadow statement: they follow its release' do
+    set 'judge.shadow_share', '100'
+    @sub.add_judge_job(@ds) # warm
+    seen = []
+    cb = ->(*, payload) { seen << payload[:sql] }
+    ActiveSupport::Notifications.subscribed(cb, 'sql.active_record') { @sub.add_judge_job(@ds) }
+    cur = seen.index { |q| q =~ /UPDATE .submissions. SET .*current_job_id/ }
+    rel = seen.each_index.find { |i| i > cur && seen[i] =~ /RELEASE SAVEPOINT/ }
+    first_shadow = seen.index { |q| q =~ /shadow_gradings/ }
+    assert cur && rel && first_shadow
+    assert_operator first_shadow, :>, rel
+  end
+
+  test 'enqueue refuses when the live generation is no longer current' do
+    set 'judge.shadow_share', '100'
+    live = @sub.add_judge_job(@ds)
+    ShadowGrading.delete_all
+    @sub.update_columns(current_job_id: live.id + 100)
+    assert_nil ShadowGrading.enqueue(@sub, @ds, live, settings: JudgeRouting.settings)
+    assert_equal 0, ShadowGrading.count
+  end
+
+  test 'the sweep ends a shadow job nobody took in an hour: job error, row failed' do
+    row, job, = shadowed
+    job.update_columns(created_at: 2.hours.ago)
+    before = live_state(job.id)
+    JudgePool::Sweep.run!
+    assert job.reload.error?
+    assert_equal 'failed', row.reload.status
+    assert_equal 'not_claimed', row.failure['class']
+    assert_equal before, live_state(job.id)
+    # a younger one is left
+    row2 = ShadowGrading.create!(submission_id: @sub.id, job_id: (j = Job.create!(job_type: :grade, status: :wait, arg: @sub.id, shadow: true, dataset_id: @ds.id)).id, live_job_id: 1)
+    JudgePool::Sweep.run!
+    assert j.reload.wait?
+    assert row2.reload.pending?
+  end
+
+  test 'cleanup! settles a pending row whose job row is gone' do
+    r = ShadowGrading.create!(submission_id: 1, job_id: 9_700_001, live_job_id: 1, status: 'pending')
+    ShadowGrading.cleanup!
+    assert_equal 'superseded', r.reload.status
+  end
+
+  test 'the flagged list is newest first by created_at' do
+    a = ShadowGrading.create!(submission_id: 1, job_id: 9_800_001, live_job_id: 1, status: 'graded', diff_verdict: 'mismatch')
+    b = ShadowGrading.create!(submission_id: 1, job_id: 9_800_002, live_job_id: 1, status: 'graded', diff_verdict: 'mismatch')
+    a.update_columns(created_at: 1.minute.ago)
+    b.update_columns(created_at: 3.minutes.ago)
+    assert_equal [a.id, b.id], ShadowGrading.card.flagged.map { |r| r[:id] }
   end
 end

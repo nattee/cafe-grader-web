@@ -97,6 +97,20 @@ class GradersController < ApplicationController
     @current_generation = @job.arg ? Job.chain_current?(@job.arg, @job.chain_id) : true
   end
 
+  # One shadow grading next to the live result (the stored shadow result outlives
+  # the job row, which Job.clean_old_job deletes after a day). Admin only.
+  def shadow
+    return head(:not_found) unless JudgePool::Health.available? && ShadowGrading.table_present?
+    @row = ShadowGrading.find_by(id: params[:id])
+    return head(:not_found) unless @row
+    @sub = Submission.select(:id, :status, :points, :grader_comment, :current_job_id).find_by(id: @row.submission_id)
+    @live = Evaluation.where(submission_id: @row.submission_id).pluck(:testcase_id, :result, :score, :time, :memory)
+                      .to_h { |id, r, s, t, m| [id, { 'result' => r, 'score' => s, 'time' => t, 'memory' => m }] }
+    @shadow_evals = (@row.evaluations || {}).transform_keys(&:to_i)
+    @testcases = Testcase.where(id: @live.keys | @shadow_evals.keys).display_order.pluck(:id, :code_name, :group, :num)
+    @job_exists = Job.where(id: @row.job_id).exists?
+  end
+
   # The stored envelope as a download. It holds file hashes and the
   # submission's source reference but no lease (the stored copy has none).
   def envelope

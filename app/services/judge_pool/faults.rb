@@ -59,7 +59,11 @@ module JudgePool
         Attempt.requeue!(job, spend: false)
         :T10a
       when :dataset
-        if klass == 'file_gone' && job.resnapshot_of_id.nil?
+        if job.shadow? && klass != 'file_gone'
+          # a shadow may not hold live pool jobs (it never quarantines): its row fails with the report
+          Attempt.fail!(job, result: "#{klass}: #{failure['message']}")
+          :T11_shadow
+        elsif klass == 'file_gone' && job.resnapshot_of_id.nil?
           resnapshot!(job)
         else
           Attempt.requeue!(job, spend: false)
@@ -88,16 +92,18 @@ module JudgePool
 
     # After the commit: the worker's last_failure (T10, T10a) and the dataset's
     # quarantine (T11). Neither takes a lock the job transaction could wait on.
-    def self.settle!(transition, worker:, dataset_id:, failure:, job_id:)
+    def self.settle!(transition, worker:, dataset_id:, failure:, job_id:, shadow: false)
       case transition
       when :T10, :T10a
         note = failure.except('agent_log_tail').merge('job_id' => job_id, 'at' => Time.current.iso8601)
         JudgeWorker.where(id: worker.id).first&.update_columns(last_failure: note)
       when :T11
+        return if shadow # a shadow job's faults never quarantine
         dataset = Dataset.find_by(id: dataset_id)
         reason = "#{failure['class']}: #{failure['message']}"
         Quarantine.set!(dataset, reason: reason, note: "judge worker #{worker.name}") if dataset
       when :T9
+        return if shadow # nor count toward the escalation
         # three job faults of one class from three jobs: the dataset is the cause
         Quarantine.escalate!(dataset_id, failure['class'])
       end

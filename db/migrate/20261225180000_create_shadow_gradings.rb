@@ -5,6 +5,8 @@
 class CreateShadowGradings < ActiveRecord::Migration[8.0]
   def change
     create_table :shadow_gradings do |t|
+      # no foreign key on purpose: rows are deleted by ShadowGrading.cleanup! and
+      # submissions are never destroyed in bulk (no destroy path in the app)
       t.bigint :submission_id, null: false
       t.bigint :job_id, null: false          # the shadow job
       t.bigint :live_job_id, null: false     # the legacy generation it shadows

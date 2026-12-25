@@ -21,9 +21,12 @@ class ShadowGrading < ApplicationRecord
   validates :diff_verdict, inclusion: { in: VERDICTS }, allow_nil: true
 
   # True once the table exists. A legacy judge host may run this code before its
-  # web host has migrated. Memoised per process; a failed lookup is not memoised.
+  # web host has migrated. Only `true` is memoised (as JudgeTaskRun does): a host
+  # that migrates later starts to work without a restart. The hook's guard asks
+  # Job.pool_schema? first, which is memoised and false on an unmigrated host, so
+  # the probe is not paid on every final-status save there.
   def self.table_present?
-    return @table_present if defined?(@table_present)
+    return true if @table_present
     @table_present = connection.data_source_exists?(table_name)
   rescue StandardError => e
     Rails.logger.warn("[ShadowGrading] table lookup failed: #{e.class}")
@@ -45,6 +48,9 @@ class ShadowGrading < ApplicationRecord
     return nil unless live_job&.persisted? && live_job.jt_compile? && dataset && settings
     return nil unless JudgeRouting.shadow?(submission, settings: settings) && usable?
 
+    # the live generation must still be the submission's current one (a fresh read)
+    return nil unless Submission.where(id: submission.id).pick(:current_job_id) == live_job.id
+
     priority = live_job.priority.to_i - 1
     envelope = JudgePool::EnvelopeStore.build(submission, dataset, priority: priority)
     envelope['job']['shadow'] = true
@@ -57,8 +63,18 @@ class ShadowGrading < ApplicationRecord
     nil
   end
 
-  # Inside the live transaction of add_judge_job (T16): the shadow rows of the
-  # generation being replaced are over. ONE update, guarded by the caller.
+  # Called by add_judge_job after the live transaction committed. Rescued as a
+  # whole: nothing here may fail the live grading.
+  def self.after_live_generation(submission, dataset, live_job, settings:)
+    return unless usable?
+    supersede_for!(submission.id)
+    enqueue(submission, dataset, live_job, settings: settings) if settings
+  rescue StandardError => e
+    Rails.logger.warn("[ShadowGrading] after-commit work for submission #{submission&.id} failed: #{e.class}: #{e.message.to_s.truncate(200)}")
+    nil
+  end
+
+  # T16: the shadow rows of the generation being replaced are over. ONE update.
   # A graded row that was never diffed is over with its generation too.
   def self.supersede_for!(submission_id)
     where(submission_id: submission_id, diff_verdict: nil, status: %w[pending graded])
@@ -86,12 +102,41 @@ class ShadowGrading < ApplicationRecord
     row.update!(status: 'failed', failure: failure, judge_worker_id: job.judge_worker_id)
   end
 
+  CATCH_UP_AFTER = 2.minutes
+  CATCH_UP_LIMIT = 100
+  ERROR_SETTLED_AFTER = 1.day
+
+  # Rows graded long enough ago that the diff trigger must have missed them (a
+  # legacy grader that started before the migration, a killed process, a lock
+  # wait): at most CATCH_UP_LIMIT per run, by id, each rescued. Only rows whose
+  # live side can be compared now (a final status that is not a grading error,
+  # or a generation that moved on): the others would only be locked again every
+  # minute. Served by index_shadow_gradings_on_status_and_diff_verdict.
+  # Returns the number looked at.
+  def self.catch_up!(now: Time.current, limit: CATCH_UP_LIMIT)
+    return 0 unless usable?
+    ids = where(status: 'graded', diff_verdict: nil).where('shadow_gradings.updated_at < ?', now - CATCH_UP_AFTER)
+          .joins('LEFT JOIN submissions ON submissions.id = shadow_gradings.submission_id')
+          .where('submissions.id IS NULL OR NOT (submissions.current_job_id <=> shadow_gradings.live_job_id) OR submissions.status IN (?)',
+                 [Submission.statuses[:done], Submission.statuses[:compilation_error]])
+          .order(:id).limit(limit).pluck(:id)
+    ids.each do |id|
+      find_by(id: id)&.diff_if_ready!
+    rescue StandardError => e
+      Rails.logger.warn("[ShadowGrading] catch-up of row #{id} failed: #{e.class}: #{e.message.to_s.truncate(200)}")
+    end
+    ids.size
+  end
+
   # Rows older than `older_than` go, in batches. Returns the number deleted.
   # Rows still `pending` whose job ended in an error (a rejudge at share 0 does
   # not mark them, to cost the legacy path no query) become `superseded` first.
   def self.cleanup!(older_than: 90.days, batch: 1_000)
     where(status: 'pending').where(job_id: Job.where(status: :error).select(:id))
       .in_batches(of: batch) { |rel| rel.update_all(status: 'superseded', updated_at: Time.current) }
+    where(status: 'pending').where('NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id = shadow_gradings.job_id)')
+      .in_batches(of: batch) { |rel| rel.update_all(status: 'superseded', updated_at: Time.current) }
+    settle_errored_live!(batch)
     cutoff = Time.current - older_than
     total = 0
     loop do
@@ -101,6 +146,21 @@ class ShadowGrading < ApplicationRecord
     end
     total
   end
+
+  # A graded row whose live side is still a grading error of the same generation
+  # after a day is a result that never came: structural.
+  def self.settle_errored_live!(batch)
+    loop do
+      ids = where(status: 'graded', diff_verdict: nil).where('shadow_gradings.updated_at < ?', Time.current - ERROR_SETTLED_AFTER)
+            .joins('JOIN submissions ON submissions.id = shadow_gradings.submission_id')
+            .where('submissions.status = ? AND submissions.current_job_id <=> shadow_gradings.live_job_id', Submission.statuses[:grader_error])
+            .order(:id).limit(batch).pluck(:id)
+      break if ids.empty?
+      where(id: ids).update_all(diff_verdict: 'structural', updated_at: Time.current)
+      break if ids.size < batch
+    end
+  end
+  private_class_method :settle_errored_live!
 
   # What the Graders page shows: nil when there is no row in the last 7 days.
   # One grouped query per breakdown and one bounded list; the evaluations JSON
@@ -112,7 +172,7 @@ class ShadowGrading < ApplicationRecord
     by_status = recent.group(:status).count
     return nil if by_status.empty?
     by_verdict = recent.where.not(diff_verdict: nil).group(:diff_verdict).count
-    flagged = recent.where(diff_verdict: %w[mismatch structural]).order(id: :desc).limit(CARD_LIST_LIMIT)
+    flagged = recent.where(diff_verdict: %w[mismatch structural]).order(created_at: :desc, id: :desc).limit(CARD_LIST_LIMIT)
                     .pluck(:id, :submission_id, :job_id, :diff_verdict, :created_at)
                     .map { |id, sid, jid, v, at| { id: id, submission_id: sid, job_id: jid, verdict: v, at: at } }
     Card.new(by_status: by_status, by_verdict: by_verdict, flagged: flagged)
@@ -132,6 +192,11 @@ class ShadowGrading < ApplicationRecord
       end
       next nil unless Submission::GRADING_FINAL_STATUSES.include?(sub.status)
 
+      # a live grading error is not a result to compare with: the row stays
+      # graded and undiffed; a later real final status of the same generation
+      # (Retry regrades in place) diffs it through the hook
+      next nil if sub.status == 'grader_error'
+
       verdict = compare(sub)
       update!(diff_verdict: verdict)
       verdict.to_sym
@@ -142,7 +207,7 @@ class ShadowGrading < ApplicationRecord
 
   # 'same', 'benign', 'timing', 'mismatch' or 'structural'
   def compare(sub)
-    live = live_kind(sub)
+    live = sub.status == 'compilation_error' ? :compile_error : :graded
     shadow = compile_ok == false ? :compile_error : :graded
     return 'structural' if live != shadow
     return 'same' if live == :compile_error
@@ -154,13 +219,5 @@ class ShadowGrading < ApplicationRecord
     kinds = Replay::ReplayDiff.classify_testcases(live_rows, shadow_rows).map { |d| d[:kind].to_s }
     worst = ([gc[:verdict].to_s] + kinds).max_by { |k| SEVERITY.index(k) || 0 }
     worst == 'exact' ? 'same' : worst
-  end
-
-  def live_kind(sub)
-    case sub.status
-    when 'compilation_error' then :compile_error
-    when 'grader_error' then :grading_error
-    else :graded
-    end
   end
 end

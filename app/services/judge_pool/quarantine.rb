@@ -82,7 +82,7 @@ module JudgePool
     def self.fault_events(dataset_id, since, types)
       JudgeJobEvent.where(event_type: types).where('judge_job_events.at >= ?', since)
                    .joins('JOIN jobs ON jobs.id = judge_job_events.job_id')
-                   .where(jobs: { dataset_id: dataset_id })
+                   .where(jobs: { dataset_id: dataset_id, shadow: false })
     end
 
     # For the Graders page: [{dataset:, since:, reason:, waiting:, reports:}],

@@ -15,7 +15,49 @@ module JudgePool
     # minute (`more: true`). Keeps one run short after a long outage.
     MAX_PER_RUN = 500
 
+    SHADOW_WAIT_LIMIT = 1.hour
+    SHADOW_BATCH = 100
+
+    # The job work, then the shadow housekeeping (after it, outside any job
+    # transaction). The returned counts are the job work's only.
     def self.run!(now: Time.current, limit: MAX_PER_RUN)
+      counts = sweep_jobs(now: now, limit: limit)
+      shadow_housekeeping(now)
+      counts
+    end
+
+    # A shadow job no worker took for an hour is over (job `error`, row
+    # `failed` with class not_claimed), and graded rows whose diff trigger was
+    # missed are diffed. Each part is bounded and rescued.
+    def self.shadow_housekeeping(now)
+      return unless ShadowGrading.usable?
+      begin
+        Job.where(status: :wait, job_type: :grade, shadow: true).where('created_at < ?', now - SHADOW_WAIT_LIMIT)
+           .order(:id).limit(SHADOW_BATCH).pluck(:id).each { |id| end_unclaimed_shadow(id, now) }
+      rescue StandardError => e
+        Rails.logger.warn("[JudgePool::Sweep] unclaimed shadow jobs: #{e.class}: #{e.message.to_s.truncate(200)}")
+      end
+      begin
+        ShadowGrading.catch_up!(now: now)
+      rescue StandardError => e
+        Rails.logger.warn("[JudgePool::Sweep] shadow catch-up: #{e.class}: #{e.message.to_s.truncate(200)}")
+      end
+    end
+
+    def self.end_unclaimed_shadow(id, now)
+      Job.transaction do
+        job = Job.lock('FOR UPDATE SKIP LOCKED').find_by(id: id)
+        next unless job && job.wait? && job.shadow? && job.jt_grade? && job.created_at < now - SHADOW_WAIT_LIMIT
+        job.update!(status: :error, result: 'not claimed within 1 hour')
+        ShadowGrading.fail_for_job!(job, { 'class' => 'not_claimed', 'result' => job.result })
+        JudgeJobEvent.append!(job, type: 'swept', payload: { reason: 'not_claimed' })
+      end
+    rescue StandardError => e
+      Rails.logger.warn("[JudgePool::Sweep] shadow job #{id}: #{e.class}: #{e.message.to_s.truncate(200)}")
+    end
+    private_class_method :end_unclaimed_shadow
+
+    def self.sweep_jobs(now:, limit:)
       counts = { requeued: 0, failed: 0, converted: 0, ceiling: 0, errors: 0, more: false }
       return counts unless Job.pool_schema? # an unmigrated database: no query names a pool column
 
@@ -69,7 +111,7 @@ module JudgePool
             converted = JudgeRouting.convert_to_legacy!(job, locked: true)
             JudgeJobEvent.append!(job, type: 'converted', worker: worker, payload: { reason: 'ceiling' }) if converted
           end
-          [converted ? %i[ceiling converted] : %i[ceiling], ended, [job.id, job.dataset_id, 'timeout']]
+          [converted ? %i[ceiling converted] : %i[ceiling], ended, (job.shadow? ? nil : [job.id, job.dataset_id, 'timeout'])]
         elsif job.lease_expires_at && job.lease_expires_at < now
           if job.shadow? || routed_to_pool?(job, settings) # T12
             ended = Attempt.requeue!(job, spend: true, result: 'lease expired') == :error
