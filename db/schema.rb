@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_25_130000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_25_140000) do
   create_table "active_storage_attachments", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
     t.string "name", null: false
     t.string "record_type", null: false
@@ -311,6 +311,18 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_25_130000) do
     t.index ["status", "job_type", "priority", "id"], name: "index_jobs_on_claim_order", order: { priority: :desc }
     t.index ["status", "lease_expires_at"], name: "index_jobs_on_status_and_lease_expires_at"
     t.index ["status", "priority", "id"], name: "index_jobs_on_status_priority_id", order: { priority: :desc }
+  end
+
+  create_table "judge_job_events", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
+    t.bigint "job_id", null: false
+    t.integer "attempt", default: 0, null: false
+    t.bigint "judge_worker_id"
+    t.integer "seq"
+    t.string "event_type", null: false
+    t.datetime "at", null: false
+    t.json "payload"
+    t.index ["job_id", "attempt", "seq"], name: "index_judge_job_events_on_job_attempt_seq", unique: true
+    t.index ["job_id", "id"], name: "index_judge_job_events_on_job_id_and_id"
   end
 
   create_table "judge_workers", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|

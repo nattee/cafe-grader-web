@@ -55,6 +55,8 @@ module JudgePool
                   lease_expires_at: now + LEASE_SECONDS,
                   deadline_at: now + Ceiling.claim_s(j.envelope),
                   judge_worker_id: w.id)
+        # the timeline row is part of the claim: one transaction, job row locked
+        JudgeJobEvent.append!(j, type: 'claimed', worker: w, payload: { attempt: j.attempts }, at: now) if JudgeJobEvent.table_present?
         j
       end
     rescue ActiveRecord::Deadlocked, ActiveRecord::LockWaitTimeout => e

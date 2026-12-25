@@ -12,4 +12,26 @@ module JudgePool
   # The submission cannot be described to a judge worker (a testcase with no
   # attached file, an unusable file name, ...). It is graded on the legacy path.
   class NotPoolable < StandardError; end
+
+  # A request body the server refuses (422). `details` lists what is wrong.
+  class Invalid < StandardError
+    attr_reader :details
+
+    def initialize(message = 'invalid request', details = [])
+      super(message)
+      @details = Array(details)
+    end
+  end
+
+  # What applies a leased job's results to the database. Task 13 adds the
+  # shadow writer; until then a shadow job's results are dropped (it must
+  # never touch the live submission).
+  def self.writer_for(job)
+    job.shadow? ? NullWriter.new : LiveWriter.new(job)
+  end
+
+  class NullWriter
+    def compiled(ok:, compiler_message:); end
+    def testcase(testcase_id:, fields:); end
+  end
 end

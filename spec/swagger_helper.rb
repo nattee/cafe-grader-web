@@ -259,6 +259,51 @@ RSpec.configure do |config|
           type: :object, additionalProperties: false,
           properties: { error: { type: :string } }, required: %w[error]
         },
+        Invalid: {
+          type: :object, additionalProperties: false,
+          properties: { error: { type: :string }, details: { type: :array, items: { type: :string } } },
+          required: %w[error details]
+        },
+        Ok: {
+          type: :object, additionalProperties: false,
+          properties: { ok: { type: :boolean } }, required: %w[ok]
+        },
+        ProgressRequest: {
+          type: :object,
+          properties: {
+            lease: { type: :string, description: "The job's lease token from the claim" },
+            events: {
+              type: :array, minItems: 1, maxItems: 500,
+              description: "Events, in any order; one with a (job, attempt, seq) already stored is skipped",
+              items: {
+                type: :object,
+                properties: {
+                  seq: { type: :integer, minimum: 1, description: "Unique per (job, attempt); a new attempt starts again at 1" },
+                  type: { type: :string, enum: %w[claimed compiled run_started testcase note] },
+                  at: { type: :string, format: "date-time" },
+                  lane: { type: :string, description: "claimed" },
+                  runner: { type: :string, description: "claimed" },
+                  ok: { type: :boolean, description: "compiled" },
+                  compiler_message: { type: :string, description: "compiled; kept to 15,000 characters" },
+                  elapsed_ms: { type: :integer, description: "compiled" },
+                  runners: { type: :integer, description: "run_started" },
+                  testcase_id: { type: :integer, description: "testcase; must be in the job's snapshot" },
+                  result: { type: :string, enum: %w[correct wrong partial time_limit memory_limit crash unknown_error grader_error], description: "testcase" },
+                  time_ms: { type: :integer, description: "testcase" },
+                  memory_kb: { type: :integer, description: "testcase" },
+                  score: { type: :number, description: "testcase" },
+                  result_text: { type: :string, description: "testcase; cut to 250" },
+                  isolate_message: { type: :string, description: "testcase; cut to 255" },
+                  cpu_ms: { type: :integer, description: "testcase, timeline only" },
+                  wall_ms: { type: :integer, description: "testcase, timeline only" },
+                  text: { type: :string, description: "note; cut to 1 KB" }
+                },
+                required: %w[seq type]
+              }
+            }
+          },
+          required: %w[lease events]
+        },
         UnsupportedProtocol: {
           type: :object, additionalProperties: false,
           properties: {

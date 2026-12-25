@@ -172,7 +172,7 @@ class GradersController < ApplicationController
   end
 
   def clear_all_error_jobs
-    count = Job.where(status: :error).delete_all
+    count = JudgeJobEvent.delete_jobs_with_events(Job.where(status: :error))
     @toast = { title: "Grader", body: "#{count} error #{'job'.pluralize(count)} cleared." }
     respond_to do |format|
       format.turbo_stream { render "turbo_toast" }

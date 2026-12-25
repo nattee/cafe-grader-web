@@ -22,7 +22,10 @@ class Job < ApplicationRecord
 
   # result should be EngineResponse::Result
   def report(result)
-    update(status: result.status, result: result.result_description)
+    ok = update(status: result.status, result: result.result_description)
+    # timeline (never raises, writes nothing before the table exists)
+    JudgeJobEvent.append(self, type: 'completed', payload: { status: status, result: self.result.to_s.truncate(255) }) if ok
+    ok
   end
 
   def to_text
@@ -121,6 +124,12 @@ class Job < ApplicationRecord
         job.update(status: :process, grader_process: grader_process)
       end
     end
+    # the timeline, after the transaction (outside the claim's locking window)
+    if job && job.grader_process
+      gp = job.grader_process
+      JudgeJobEvent.append(job, type: 'claimed',
+                                payload: { grader_process_id: gp.id, box_id: gp.box_id, worker_id: gp.worker_id })
+    end
     return job
   end
 
@@ -139,8 +148,8 @@ class Job < ApplicationRecord
   # rows removed.
   def self.clean_old_job(x = 1.day, error_after: 30.days)
     now = Time.zone.now
-    Job.where(status: :success).where('updated_at < ?', now - x).delete_all +
-      Job.where(status: :error).where('updated_at < ?', now - error_after).delete_all
+    JudgeJobEvent.delete_jobs_with_events(Job.where(status: :success).where('updated_at < ?', now - x)) +
+      JudgeJobEvent.delete_jobs_with_events(Job.where(status: :error).where('updated_at < ?', now - error_after))
   end
 
   #

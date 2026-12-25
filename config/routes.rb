@@ -426,6 +426,7 @@ Rails.application.routes.draw do
     namespace :v1 do
       post 'heartbeat', to: 'heartbeats#create'
       post 'claim', to: 'claims#create'
+      post 'jobs/:id/progress', to: 'jobs#progress', as: :job_progress
       get 'files/:sha256', to: 'files#show', as: :file, constraints: { sha256: /[^\/]+/ }
     end
   end
