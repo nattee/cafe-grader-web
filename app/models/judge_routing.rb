@@ -136,8 +136,9 @@ module JudgeRouting
 
     # `auditable:` must respond to #id; a console call has no Current.user, so
     # the first converted job stands in (AuditLog.record! cannot take nil).
-    AuditLog.record!(auditable: Current.user || converted.first, action: 'send_to_legacy',
-                     object_changes: { 'converted_count' => [nil, converted.size], 'requires' => [nil, requires.sort] })
+    changes = { 'converted_count' => [nil, converted.size], 'requires' => [nil, requires.sort] }
+    changes['actor'] = [nil, 'console'] unless Current.user
+    AuditLog.record!(auditable: Current.user || converted.first, action: 'send_to_legacy', object_changes: changes)
     converted.size
   end
 end

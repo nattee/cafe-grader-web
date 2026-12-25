@@ -86,6 +86,15 @@ class JudgePoolQuarantineTest < ActiveSupport::TestCase
     assert_equal 1, n
   end
 
+  test 'the escalation count is driven by the (event_type, at) index' do
+    rel = JudgePool::Quarantine.fault_events(@ds.id, 10.minutes.ago, %w[failed swept])
+    plan = ActiveRecord::Base.connection.select_all("EXPLAIN #{rel.to_sql}").to_a
+    events = plan.find { |r| r['table'] == 'judge_job_events' }
+    assert_equal 'index_judge_job_events_on_event_type_and_at', events['key'],
+                 "optimizer chose #{events['key'].inspect} (type #{events['type']}) on this table"
+    assert_equal 'range', events['type']
+  end
+
   test 'set! is guarded: the first reason wins and only one audit row is written' do
     assert JudgePool::Quarantine.set!(@ds, reason: 'a' * 400, note: 'n1')
     refute JudgePool::Quarantine.set!(@ds, reason: 'second', note: 'n2')
@@ -186,7 +195,10 @@ class JudgePoolQuarantineTest < ActiveSupport::TestCase
     assert_equal 0, AuditLog.where(action: 'send_to_legacy').count
     other = new_job # another submission: converting one must not supersede the leased job
     assert_equal 1, JudgeRouting.send_to_legacy!([other.id, job.id])
-    assert_nil AuditLog.where(action: 'send_to_legacy').sole.user_id
+    row = AuditLog.where(action: 'send_to_legacy').sole
+    assert_nil row.user_id
+    assert_equal [nil, 'console'], row.object_changes['actor']
+    assert_equal 'Job', row.auditable_type
     assert job.reload.process?
   end
 end
