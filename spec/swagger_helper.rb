@@ -304,6 +304,56 @@ RSpec.configure do |config|
           },
           required: %w[lease events]
         },
+        FailureReport: {
+          type: :object,
+          description: "What an agent reports when a job could not be graded (spec 6.6). The class decides what the server does: a job fault is spent on the job and excludes the worker; a worker or capability fault returns the job unspent; a dataset fault quarantines the dataset (a first file_gone renews the snapshot instead); fetch_failed returns the job unspent.",
+          properties: {
+            class: { type: :string, enum: CafeJudge::Failure::CLASSES },
+            phase: { type: :string, enum: CafeJudge::Failure::PHASES },
+            testcase_id: { type: :integer },
+            message: { type: :string, description: "For staff; cut to 2,000 characters" },
+            message_for_user: { type: :string, description: "What the student sees if the job ends as a grading error; cut to 250" },
+            exception: { type: :string, description: "Cut to 1,000 characters" },
+            isolate_meta: { type: :object, properties: { status: { type: :string }, message: { type: :string } } },
+            agent_log_tail: { type: :string, description: "The last 8 KB of the job's log" },
+            job_dir: { type: :string }
+          },
+          required: %w[class phase]
+        },
+        CompleteRequest: {
+          type: :object,
+          properties: {
+            lease: { type: :string, description: "The job's lease token from the claim" },
+            outcome: { type: :string, enum: %w[done compilation_error infrastructure_error],
+                       description: "done: every testcase has a result (the server scores from the job's snapshot; the worker never sends points). compilation_error: after a compiled event with ok false. infrastructure_error: with a failure report." },
+            max_runtime_ms: { type: :integer, description: "Kept on the timeline only" },
+            peak_memory_kb: { type: :integer, description: "Kept on the timeline only" },
+            failure: { "$ref" => "#/components/schemas/FailureReport" }
+          },
+          required: %w[lease outcome]
+        },
+        CompleteOk: {
+          type: :object, additionalProperties: false,
+          properties: {
+            ok: { type: :boolean },
+            regraded: { type: :boolean, description: "done only: the dataset's testcases changed during grading, so a new generation was started (T7)" },
+            transition: { type: :string, enum: %w[T9 T10 T10a T11 T11_resnapshot server], description: "infrastructure_error only: the transition the failure report caused" }
+          },
+          required: %w[ok]
+        },
+        ResultsMissing: {
+          type: :object, additionalProperties: false,
+          properties: {
+            error: { type: :string, enum: ["results missing"] },
+            missing: { type: :array, maxItems: 100, items: { type: :integer }, description: "Snapshot testcase ids with no result (at most 100); nothing was changed" }
+          },
+          required: %w[error missing]
+        },
+        ReleaseRequest: {
+          type: :object,
+          properties: { lease: { type: :string, description: "The job's lease token from the claim" } },
+          required: %w[lease]
+        },
         UnsupportedProtocol: {
           type: :object, additionalProperties: false,
           properties: {

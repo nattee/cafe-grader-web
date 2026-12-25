@@ -16,7 +16,41 @@ class Judge::V1::JobsController < Judge::V1::BaseController
     render json: { error: e.message, details: e.details }, status: :unprocessable_content
   end
 
+  # Body: {lease, outcome, max_runtime_ms, peak_memory_kb, failure?}.
+  # 200 {ok: true, ...}; 409 {error: "lost"}; 422 (a malformed body, or
+  # {error: "results missing", missing: [...]}); 503 + Retry-After when the
+  # database deadlocked or timed out on the row lock (nothing was written; the
+  # agent sends the same request again).
+  def complete
+    body = params.to_unsafe_h.slice('outcome', 'max_runtime_ms', 'peak_memory_kb', 'failure')
+    body['max_runtime_ms'] = int_param(:max_runtime_ms)
+    body['peak_memory_kb'] = int_param(:peak_memory_kb)
+    result = JudgePool::Complete.new(@job_id, worker: @judge_worker, token: lease_param, body: body).call
+    render json: result.body, status: result.status
+  rescue JudgePool::Invalid => e
+    render json: { error: e.message, details: e.details }, status: :unprocessable_content
+  rescue ActiveRecord::Deadlocked, ActiveRecord::LockWaitTimeout
+    busy
+  end
+
+  # Body: {lease}. 200 {ok: true}; 409 {error: "lost"}; 503 as for complete.
+  def release
+    status = JudgePool::Release.new(@job_id, worker: @judge_worker, token: lease_param).call
+    render json: (status == 200 ? { ok: true } : { error: 'lost' }), status: status
+  rescue ActiveRecord::Deadlocked, ActiveRecord::LockWaitTimeout
+    busy
+  end
+
   private
+
+  def lease_param
+    params[:lease].is_a?(String) ? params[:lease] : nil
+  end
+
+  def busy
+    response.headers['Retry-After'] = '1'
+    render json: { error: 'busy, try again' }, status: :service_unavailable
+  end
 
   def find_grade_job
     @job_id = params[:id].to_s.match?(/\A\d{1,18}\z/) ? params[:id].to_i : nil

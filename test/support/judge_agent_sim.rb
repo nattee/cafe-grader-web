@@ -1,6 +1,6 @@
 # A judge agent for tests: posts to /judge/v1 through an integration session
 # (an ActionDispatch::IntegrationTest) and returns the parsed body. Task 8
-# adds #progress; Task 9 adds #complete and #release.
+# added #progress; Task 9 added #complete and #release.
 class JudgeAgentSim
   attr_reader :last_status
 
@@ -21,6 +21,14 @@ class JudgeAgentSim
 
   def progress(job_id, lease, events)
     post("/judge/v1/jobs/#{job_id}/progress", { lease: lease, events: events })
+  end
+
+  def complete(job_id, lease, **fields)
+    post("/judge/v1/jobs/#{job_id}/complete", { lease: lease }.merge(fields))
+  end
+
+  def release(job_id, lease)
+    post("/judge/v1/jobs/#{job_id}/release", { lease: lease })
   end
 
   private

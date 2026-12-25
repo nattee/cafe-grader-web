@@ -427,6 +427,8 @@ Rails.application.routes.draw do
       post 'heartbeat', to: 'heartbeats#create'
       post 'claim', to: 'claims#create'
       post 'jobs/:id/progress', to: 'jobs#progress', as: :job_progress
+      post 'jobs/:id/complete', to: 'jobs#complete', as: :job_complete
+      post 'jobs/:id/release', to: 'jobs#release', as: :job_release
       get 'files/:sha256', to: 'files#show', as: :file, constraints: { sha256: /[^\/]+/ }
     end
   end

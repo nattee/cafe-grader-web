@@ -9,6 +9,10 @@ module JudgePool
   MAX_ATTEMPTS = 3
   EXCLUSION_SECONDS = 60
 
+  # What a student sees when a job ends in a grading error with no better
+  # message (the legacy path's sentence, Grader#check_and_run_job).
+  GRADING_ERROR_FOR_USER = 'Internal grading error after 3 retries, please rejudge.'.freeze
+
   # The submission cannot be described to a judge worker (a testcase with no
   # attached file, an unusable file name, ...). It is graded on the legacy path.
   class NotPoolable < StandardError; end

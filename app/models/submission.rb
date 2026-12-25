@@ -204,9 +204,10 @@ class Submission < ApplicationRecord
   # supersede, delete evaluations, reset the submission, create the job, point
   # current_job_id at it (only once the pool columns exist; a legacy host may
   # run this before its web host has migrated). `route:` is nil (ask the dial)
-  # or :legacy (never asks the dial). Returns the new job: a `grade` job when
+  # or :legacy (never asks the dial); `resnapshot_of:` is the pool job this
+  # generation renews the snapshot of (spec 7.8 T11). Returns the new job: a `grade` job when
   # the dial selects the submission, else the legacy compile job.
-  def add_judge_job(dataset = problem.live_dataset, priority = 0, route: nil)
+  def add_judge_job(dataset = problem.live_dataset, priority = 0, route: nil, resnapshot_of: nil)
     transaction do
       Job.supersede!(self)
       evaluations.delete_all
@@ -215,7 +216,7 @@ class Submission < ApplicationRecord
       if route.nil? && dataset && JudgeRouting.pool?(self, dataset)
         begin
           envelope = JudgePool::EnvelopeStore.build(self, dataset, priority: priority)
-          job = Job.add_grade_job(self, dataset, priority, envelope: envelope)
+          job = Job.add_grade_job(self, dataset, priority, envelope: envelope, resnapshot_of: resnapshot_of)
         rescue ActiveRecord::TransactionRollbackError
           raise # the transaction is gone (deadlock, lock wait)
         rescue StandardError => e
