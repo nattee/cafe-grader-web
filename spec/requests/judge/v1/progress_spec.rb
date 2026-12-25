@@ -3,6 +3,7 @@ require Rails.root.join("test/support/judge_pool_helpers").to_s
 
 RSpec.describe "Judge API progress", type: :request, openapi_spec: "judge/v1.yaml" do
   include JudgePoolHelpers
+  include ActiveSupport::Testing::TimeHelpers
   fixtures(*Dir[Rails.root.join("test/fixtures/*.yml")].map { |f| File.basename(f, ".yml").to_sym })
 
   let(:worker_and_token) { judge_worker_with_token('pr1') }
@@ -25,6 +26,8 @@ RSpec.describe "Judge API progress", type: :request, openapi_spec: "judge/v1.yam
   let(:lease) { job.lease_token }
   let(:events) { [{ seq: 1, type: "note", text: "cache miss" }] }
   let(:body) { { lease: lease, events: events } }
+
+  before { Judge::V1::BaseController::RATE_STORE.clear }
 
   path "/judge/v1/jobs/{id}/progress" do
     post "A worker reports compile and testcase results of a job it holds" do
@@ -78,13 +81,52 @@ RSpec.describe "Judge API progress", type: :request, openapi_spec: "judge/v1.yam
         end
       end
 
-      response "422", "the events are malformed or name a testcase outside the snapshot" do
+      response "422", "the events are malformed or name a testcase outside the snapshot, or the attempt would store more than (testcases x 3 + 100) events" do
         schema "$ref" => "#/components/schemas/Invalid"
         let(:events) { [{ seq: 1, type: "testcase", testcase_id: 0, result: "correct" }] }
         run_test! do
           reply = JSON.parse(response.body)
           expect(reply["details"]).to be_a(Array)
           expect(reply["details"]).not_to be_empty
+        end
+      end
+
+      response "422", "the events are malformed or name a testcase outside the snapshot, or the attempt would store more than (testcases x 3 + 100) events" do
+        schema "$ref" => "#/components/schemas/Invalid"
+        let(:cap) { job.envelope.dig("dataset", "testcases").size * 3 + 100 }
+        let(:events) { Array.new(cap) { |i| { seq: i + 1, type: "note", text: "n" } } } # with the server's `claimed`: one too many
+
+        it "refuses the request past the cap and stores none of it" do |example|
+          submit_request(example.metadata)
+          assert_response_matches_metadata(example.metadata)
+          expect(JSON.parse(response.body)["error"]).to eq("too many events for this attempt: at most #{cap}")
+          expect(JudgeJobEvent.where(job_id: id, event_type: "note")).to be_empty
+        end
+      end
+
+      response "413", "the body is over 2 MB (refused before it is read)" do
+        schema "$ref" => "#/components/schemas/TooLarge"
+        let(:events) { [{ seq: 1, type: "note", text: "x" * (Judge::V1::BaseController::MAX_BODY_BYTES + 1) }] }
+        run_test! do
+          expect(JSON.parse(response.body)).to eq("error" => "request body too large", "limit_bytes" => Judge::V1::BaseController::MAX_BODY_BYTES)
+          expect(JudgeJobEvent.where(job_id: id, event_type: "note")).to be_empty
+        end
+      end
+
+      response "429", "more than 200 progress requests of one worker in a second" do
+        schema "$ref" => "#/components/schemas/Error"
+
+        it "refuses the 201st within one second" do |example|
+          travel_to(Time.current.change(usec: 0) + 0.1.seconds) do
+            headers = judge_headers(token).merge("Content-Type" => "application/json")
+            Judge::V1::JobsController::PROGRESS_PER_SECOND.times do
+              post "/judge/v1/jobs/#{id}/progress", params: body.to_json, headers: headers # the same note: stored once
+              expect(response).to have_http_status(:ok)
+            end
+            submit_request(example.metadata)
+            assert_response_matches_metadata(example.metadata)
+            expect(JSON.parse(response.body)).to eq("error" => "too many requests")
+          end
         end
       end
 

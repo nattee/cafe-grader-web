@@ -60,6 +60,9 @@ module JudgePool
         j
       end
     rescue ActiveRecord::Deadlocked, ActiveRecord::LockWaitTimeout => e
+      # the job row is taken SKIP LOCKED, so a lock wait that timed out was on
+      # the worker row: every further take would wait as long again
+      @stopped = true if e.is_a?(ActiveRecord::LockWaitTimeout)
       Rails.logger.warn("[JudgePool::Claim] worker #{@worker.id} skipped job #{id}: #{e.class}")
       nil
     end

@@ -259,6 +259,11 @@ RSpec.configure do |config|
           type: :object, additionalProperties: false,
           properties: { error: { type: :string } }, required: %w[error]
         },
+        TooLarge: {
+          type: :object, additionalProperties: false,
+          description: "A request body over limit_bytes (2 MB) is refused before it is read",
+          properties: { error: { type: :string }, limit_bytes: { type: :integer } }, required: %w[error limit_bytes]
+        },
         Invalid: {
           type: :object, additionalProperties: false,
           properties: { error: { type: :string }, details: { type: :array, items: { type: :string } } },
@@ -274,7 +279,7 @@ RSpec.configure do |config|
             lease: { type: :string, description: "The job's lease token from the claim" },
             events: {
               type: :array, minItems: 1, maxItems: 500,
-              description: "Events, in any order; one with a (job, attempt, seq) already stored is skipped",
+              description: "Events, in any order; one with a (job, attempt, seq) already stored is skipped. An attempt stores at most (testcases x 3 + 100) events: a request that would pass that is refused (422)",
               items: {
                 type: :object,
                 properties: {
@@ -287,7 +292,7 @@ RSpec.configure do |config|
                   compiler_message: { type: :string, description: "compiled; kept to 15,000 characters" },
                   elapsed_ms: { type: :integer, description: "compiled" },
                   runners: { type: :integer, description: "run_started" },
-                  testcase_id: { type: :integer, description: "testcase; must be in the job's snapshot" },
+                  testcase_id: { type: :integer, minimum: 1, description: "testcase; must be in the job's snapshot" },
                   result: { type: :string, enum: %w[correct wrong partial time_limit memory_limit crash unknown_error grader_error], description: "testcase" },
                   time_ms: { type: :integer, description: "testcase" },
                   memory_kb: { type: :integer, description: "testcase" },

@@ -2,9 +2,16 @@
 # stack and not the JWT user API: no session, no CSRF, no user. The token travels
 # in the Authorization header only (Rails does not log headers).
 class Judge::V1::BaseController < ActionController::API
-  INT_MAX = 2_147_483_647
   MAX_CAPABILITIES = 64
   MAX_TEXT = 64
+  # The largest request body the judge API reads. The largest correct one is
+  # about 1 MB: a progress request of 500 events that are all 1 KB notes, with
+  # every character escaped (a complete request is at most about 25 KB: the
+  # failure report's fields are cut to 12 KB in all).
+  MAX_BODY_BYTES = 2.megabytes
+  # Per worker and web process (the store of the claim limit), each a ceiling a
+  # correct agent stays far below; see doc/Judge-Worker-Pool.md section 9.
+  RATE_STORE = ActiveSupport::Cache::MemoryStore.new
 
   before_action :require_pool_schema!
   before_action :authenticate_worker!
@@ -12,10 +19,26 @@ class Judge::V1::BaseController < ActionController::API
 
   private
 
-  # A deployment that has not migrated has no judge_workers table.
+  # A body over MAX_BODY_BYTES is refused before anything reads it. Not a
+  # before_action: the request's parameters (the JSON body) are parsed for the
+  # log line before the first callback runs; this runs before that.
+  def process_action(*)
+    if request.content_length.to_i > MAX_BODY_BYTES
+      Rails.logger.warn("[Judge API] #{request.method} #{request.path}: body of #{request.content_length} bytes refused")
+      return render(json: { error: 'request body too large', limit_bytes: MAX_BODY_BYTES }, status: :content_too_large)
+    end
+    super
+  end
+
+  # A deployment that has not migrated has no judge_workers table; the
+  # timeline table is asked for by name (progress and complete write it).
   def require_pool_schema!
-    return if Job.pool_schema?
+    return if Job.pool_schema? && JudgeJobEvent.table_present?
     render json: { error: 'judge pool is not available on this server' }, status: :service_unavailable
+  end
+
+  def too_many_requests
+    render json: { error: 'too many requests' }, status: :too_many_requests
   end
 
   def authenticate_worker!
@@ -40,7 +63,7 @@ class Judge::V1::BaseController < ActionController::API
   def int_param(key)
     v = params[key]
     v = v.to_i if v.is_a?(String) && v.match?(/\A\d{1,9}\z/)
-    v.is_a?(Integer) && v.between?(0, INT_MAX) ? v : nil
+    v.is_a?(Integer) && v.between?(0, JudgePool::INT_MAX) ? v : nil
   end
 
   def capabilities_param

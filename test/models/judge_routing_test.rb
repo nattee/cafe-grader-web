@@ -207,13 +207,64 @@ class JudgeRoutingTest < ActiveSupport::TestCase
     assert Job.find(sub.reload.current_job_id).jt_compile?
   end
 
-  test 'convert_to_legacy! with no dataset at all errors the job and leaves the submission' do
+  test 'convert_to_legacy! with no dataset at all errors the job and shows the student a grading error' do
     sub, _ds, job = waiting_grade_job
     job.update_columns(dataset_id: 0)
     sub.problem.update_columns(live_dataset_id: nil)
     assert JudgeRouting.convert_to_legacy!(job)
     assert_equal 'no dataset to grade against', job.reload.result
     assert_equal job.id, sub.reload.current_job_id
+    assert_equal 'grader_error', sub.status, 'not left `submitted` forever'
+    assert_equal JudgeRouting::NO_DATASET_FOR_USER, sub.grader_comment
+    ev = JudgeJobEvent.where(job_id: job.id, event_type: 'converted').sole
+    assert_equal({ 'reason' => 'dial', 'result' => 'no dataset to grade against' }, ev.payload)
+  end
+
+  test 'every conversion is on the timeline with its reason: the dial, Send to legacy' do
+    _s1, _d1, a = waiting_grade_job
+    _s2, _d2, b = waiting_grade_job(other: true)
+    GraderConfiguration.find_by!(key: 'judge.pool_share').update_columns(value: '0')
+    JudgeRouting.reconcile!
+    assert_equal({ 'reason' => 'dial' }, JudgeJobEvent.where(job_id: a.id, event_type: 'converted').sole.payload)
+    _s3, _d3, c = waiting_grade_job(other: true)
+    assert_equal 1, JudgeRouting.send_to_legacy!([c.id])
+    assert_equal({ 'reason' => 'send_to_legacy' }, JudgeJobEvent.where(job_id: c.id, event_type: 'converted').sole.payload)
+    assert b.reload.error?
+  end
+
+  test 'convert_to_legacy! reads the job it locks without its envelope' do
+    _sub, _ds, job = waiting_grade_job
+    sqls = []
+    cb = ->(*, payload) { sqls << payload[:sql] if payload[:sql].include?('FOR UPDATE') }
+    ActiveSupport::Notifications.subscribed(cb, 'sql.active_record') { assert JudgeRouting.convert_to_legacy!(job) }
+    lock = sqls.find { |q| q.include?('`jobs`') }
+    assert lock, 'the job row is locked'
+    refute_match(/envelope|`jobs`\.\*/, lock)
+  end
+
+  test 'send_to_legacy! from the console with nothing converted still leaves an audit row on the first job looked at' do
+    _sub, _ds, job = waiting_grade_job
+    JudgeRouting.stub(:convert_to_legacy!, ->(*_a, **_k) { raise 'boom' }) do
+      assert_difference -> { AuditLog.where(action: 'send_to_legacy').count }, 1 do
+        assert_equal 0, JudgeRouting.send_to_legacy!([9_999_999_999, job.id]) # the first id has no row
+      end
+    end
+    row = AuditLog.where(action: 'send_to_legacy').order(:id).last
+    assert_equal [job.class.name, job.id], [row.auditable_type, row.auditable_id]
+    assert_equal [nil, 1], row.object_changes['failed_count']
+  end
+
+  test 'a share is one or two digits or 100; anything else is 0, and the settings page warns about exactly those' do
+    { '07' => 7, ' 50 ' => 50, '100' => 100, '0' => 0 }.each do |raw, n|
+      assert_equal n, JudgeRouting.share(raw), raw
+      assert JudgeRouting.valid_share?(raw), raw
+    end
+    conf = GraderConfiguration.find_by!(key: 'judge.pool_share')
+    ['007', '+5', '1_0', '5.0', '101', '-1', '', nil].each do |raw|
+      assert_equal 0, JudgeRouting.share(raw), raw.inspect
+      conf.value = raw
+      assert_equal 1, conf.value_warnings.size, "#{raw.inspect} reads as 0, so the page warns"
+    end
   end
 
   test 'convert_to_legacy! refuses a shadow job and takes a locked one' do

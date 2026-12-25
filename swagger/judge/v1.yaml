@@ -41,6 +41,12 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/UnsupportedProtocol"
+        '413':
+          description: the body is over 2 MB (refused before it is read)
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/TooLarge"
         '429':
           description: more than 20 claims in a second
           content:
@@ -111,6 +117,18 @@ paths:
                 oneOf:
                 - "$ref": "#/components/schemas/Invalid"
                 - "$ref": "#/components/schemas/ResultsMissing"
+        '413':
+          description: the body is over 2 MB (refused before it is read)
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/TooLarge"
+        '429':
+          description: more than 100 completes of one worker in a second
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
         '404':
           description: no such grade job
           content:
@@ -220,6 +238,18 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Error"
+        '413':
+          description: the body is over 2 MB (refused before it is read)
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/TooLarge"
+        '429':
+          description: more than 5 heartbeats in a second
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
         '426':
           description: the protocol version is not supported
           content:
@@ -290,11 +320,24 @@ paths:
               schema:
                 "$ref": "#/components/schemas/Error"
         '422':
-          description: the events are malformed or name a testcase outside the snapshot
+          description: the events are malformed or name a testcase outside the snapshot,
+            or the attempt would store more than (testcases x 3 + 100) events
           content:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Invalid"
+        '413':
+          description: the body is over 2 MB (refused before it is read)
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/TooLarge"
+        '429':
+          description: more than 200 progress requests of one worker in a second
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
         '404':
           description: no such grade job
           content:
@@ -357,6 +400,12 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Error"
+        '413':
+          description: the body is over 2 MB (refused before it is read)
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/TooLarge"
         '404':
           description: no such grade job
           content:
@@ -425,6 +474,19 @@ components:
           type: string
       required:
       - error
+    TooLarge:
+      type: object
+      additionalProperties: false
+      description: A request body over limit_bytes (2 MB) is refused before it is
+        read
+      properties:
+        error:
+          type: string
+        limit_bytes:
+          type: integer
+      required:
+      - error
+      - limit_bytes
     Invalid:
       type: object
       additionalProperties: false
@@ -456,8 +518,9 @@ components:
           type: array
           minItems: 1
           maxItems: 500
-          description: Events, in any order; one with a (job, attempt, seq) already
-            stored is skipped
+          description: 'Events, in any order; one with a (job, attempt, seq) already
+            stored is skipped. An attempt stores at most (testcases x 3 + 100) events:
+            a request that would pass that is refused (422)'
           items:
             type: object
             properties:
@@ -497,6 +560,7 @@ components:
                 description: run_started
               testcase_id:
                 type: integer
+                minimum: 1
                 description: testcase; must be in the job's snapshot
               result:
                 type: string

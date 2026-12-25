@@ -14,7 +14,7 @@ class JudgePoolSweepTest < ActiveSupport::TestCase
 
   setup { GraderConfiguration.where(key: 'judge.pool_share').update_all(value: '100') }
 
-  def counts(h = {}) = { requeued: 0, failed: 0, converted: 0, ceiling: 0, errors: 0, more: false }.merge(h)
+  def counts(h = {}) = { requeued: 0, failed: 0, converted: 0, ceiling: 0, errors: 0, more: false, unrouted: 0 }.merge(h)
 
   test 'T12: an expired lease returns the job as the same generation with the same envelope' do
     job, _ = leased_and_run(result: 'correct', upto: 1)
@@ -172,6 +172,86 @@ class JudgePoolSweepTest < ActiveSupport::TestCase
   end
 
   test 'an unmigrated database: no query, empty counts' do
-    Job.stub(:pool_schema?, false) { assert_equal counts, JudgePool::Sweep.run! }
+    queries = []
+    cb = ->(*, payload) { queries << payload[:sql] unless payload[:name] == 'SCHEMA' }
+    Job.stub(:pool_schema?, false) do
+      ActiveSupport::Notifications.subscribed(cb, 'sql.active_record') { assert_equal counts, JudgePool::Sweep.run! }
+    end
+    assert_empty queries
+  end
+
+  test 'T13 on a job claimed MAX_CLAIMS times: the requeue spends the last try and the job ends, not converted' do
+    job, _ = leased
+    GraderConfiguration.where(key: 'judge.pool_share').update_all(value: '0')
+    job.update_columns(attempts: JudgePool::MAX_CLAIMS, spent_attempts: 2, lease_expires_at: 1.second.ago)
+    assert_equal counts(failed: 1), JudgePool::Sweep.run!
+    assert job.reload.error?
+    assert_equal 3, job.spent_attempts
+    refute Job.where(job_type: :compile, arg: job.arg).exists?
+    assert_equal({ 'reason' => 'lease' }, JudgeJobEvent.where(job_id: job.id, event_type: 'swept').last.payload)
+  end
+
+  test 'a waiting grade job the dial no longer routes goes to the legacy path (a Retry at dial 0)' do
+    job = enqueue_poolable
+    GraderConfiguration.where(key: 'judge.pool_share').update_all(value: '0') # no reconcile: a raw write
+    assert_equal counts(unrouted: 1), JudgePool::Sweep.run!
+    assert job.reload.error?
+    assert_equal JudgeRouting::CONVERTED_RESULT, job.result
+    assert Job.find(Submission.find(job.arg).current_job_id).jt_compile?
+    assert_equal({ 'reason' => 'dial' }, JudgeJobEvent.where(job_id: job.id, event_type: 'converted').last.payload)
+    assert_equal counts, JudgePool::Sweep.run!, 'nothing left the next minute'
+  end
+
+  test 'a waiting grade job the dial still routes, and a waiting shadow job, are left' do
+    job = enqueue_poolable
+    other = @sub.dup
+    other.number = (Submission.where(user_id: other.user_id, problem_id: other.problem_id).maximum(:number) || 0) + 1
+    other.save!(validate: false)
+    shadow = Job.create!(job_type: :grade, status: :wait, arg: other.id, dataset_id: @ds.id, shadow: true)
+    assert_equal counts, JudgePool::Sweep.run!
+    assert job.reload.wait?
+    GraderConfiguration.where(key: 'judge.pool_share').update_all(value: '0')
+    JudgePool::Sweep.run!
+    assert shadow.reload.wait?
+  end
+
+  # a raw write of a setting: no after_commit reconcile, so only the sweep can act
+  def raw_set(key, value)
+    GraderConfiguration.find_or_create_by!(key: key) { |c| c.value = '' }
+    GraderConfiguration.where(key: key).update_all(value: value)
+  end
+
+  test 'above 0 the language and problem lists decide, as JudgeRouting.pool? does' do
+    job = enqueue_poolable
+    raw_set('judge.pool_languages', 'haskell')
+    assert_equal counts(unrouted: 1), JudgePool::Sweep.run!
+    assert job.reload.error?
+    job = enqueue_poolable
+    raw_set('judge.pool_languages', @sub.language.name)
+    raw_set('judge.pool_problems', (@sub.problem_id + 1).to_s)
+    assert_equal counts(unrouted: 1), JudgePool::Sweep.run!
+    assert job.reload.error?
+    job = enqueue_poolable
+    raw_set('judge.pool_problems', @sub.problem_id.to_s)
+    assert_equal counts, JudgePool::Sweep.run!
+    assert job.reload.wait?
+  end
+
+  test 'above 0 the share decides by submission id, as JudgeRouting.pool? does' do
+    job = enqueue_poolable
+    raw_set('judge.pool_share', (@sub.id % 100).to_s) # this submission is the first one left out
+    assert_equal counts(unrouted: 1), JudgePool::Sweep.run!
+    assert job.reload.error?
+    job = enqueue_poolable
+    raw_set('judge.pool_share', (@sub.id % 100 + 1).to_s)
+    assert_equal counts, JudgePool::Sweep.run!
+    assert job.reload.wait?
+  end
+
+  test 'at most UNROUTED_BATCH waiting jobs a run, oldest first' do
+    jobs = Array.new(3) { enqueue_poolable(sub: @sub, same_dataset: true) }
+    GraderConfiguration.where(key: 'judge.pool_share').update_all(value: '0')
+    assert_equal 2, JudgePool::Sweep.convert_unrouted(limit: 2)
+    assert_equal [true, true, false], jobs.map { |j| j.reload.error? }
   end
 end

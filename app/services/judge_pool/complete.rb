@@ -93,7 +93,7 @@ module JudgePool
                                             peak_memory_kb: int(@body['peak_memory_kb']) })
     end
 
-    def int(v) = v.is_a?(Integer) && v.between?(0, 2_147_483_647) ? v : nil
+    def int(v) = v.is_a?(Integer) && v.between?(0, INT_MAX) ? v : nil
 
     def snapshot_ids(job) = Array(job.envelope.dig('dataset', 'testcases')).map { |t| t['id'] }
 

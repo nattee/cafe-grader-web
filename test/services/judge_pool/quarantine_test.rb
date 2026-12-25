@@ -66,6 +66,9 @@ class JudgePoolQuarantineTest < ActiveSupport::TestCase
       assert_equal i == 2, quarantined?(job)
     end
     assert_equal '3 jobs failed with timeout within 10 minutes', Dataset.find(@ds.id).judge_quarantine_reason
+    row = AuditLog.where(auditable_type: 'Dataset', auditable_id: @ds.id, action: 'judge_quarantine').order(:id).last
+    assert_equal JudgePool::Sweep::ACTOR_NOTE, row.actor_note, 'the sweep names itself in the audit row'
+    assert_nil Current.actor_note, 'and leaves no note behind'
   end
 
   test 'escalation failing never stops the sweep' do

@@ -1,4 +1,10 @@
 class Judge::V1::HeartbeatsController < Judge::V1::BaseController
+  # A correct agent beats every 5 seconds (0.2 a second).
+  RATE_PER_SECOND = 5
+
+  rate_limit to: RATE_PER_SECOND, within: 1.second, by: -> { @judge_worker.id }, store: RATE_STORE, name: 'heartbeat',
+             with: -> { too_many_requests }
+
   def create
     attrs = {
       last_heartbeat: Time.current,
@@ -57,10 +63,13 @@ class Judge::V1::HeartbeatsController < Judge::V1::BaseController
     (lost - renewed).uniq
   end
 
+  # What Lease.check and Lease.extend! read: the row without its envelope.
+  LEASE_COLUMNS = %i[id job_type status judge_worker_id lease_token lease_expires_at deadline_at shadow arg].freeze
+
   # :renewed, :lost or :busy (locked right now; says nothing).
   def renew_pair(id, token)
     Job.transaction do
-      job = Job.lock('FOR UPDATE SKIP LOCKED').find_by(id: id, job_type: :grade)
+      job = Job.lock('FOR UPDATE SKIP LOCKED').select(LEASE_COLUMNS).find_by(id: id, job_type: :grade)
       if job.nil?
         next(Job.where(id: id, job_type: :grade).exists? ? :busy : :lost)
       end

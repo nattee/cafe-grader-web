@@ -205,6 +205,22 @@ class JudgePoolClaimTest < ActiveSupport::TestCase
     end
   end
 
+  test 'a lock wait that timed out on the worker row stops the claim; a deadlock only skips that job' do
+    a = job
+    b = job
+    calls = 0
+    worker_rows = Object.new
+    worker_rows.define_singleton_method(:find_by) { |*| calls += 1; raise ActiveRecord::LockWaitTimeout, 'Lock wait timeout exceeded' }
+    JudgeWorker.stub(:lock, worker_rows) { assert_equal [], claim(@w, max: 2) }
+    assert_equal 1, calls, 'no second 50-second wait'
+    calls = 0
+    worker_rows.define_singleton_method(:find_by) { |*| calls += 1; raise ActiveRecord::Deadlocked, 'Deadlock found' }
+    JudgeWorker.stub(:lock, worker_rows) { assert_equal [], claim(@w, max: 2) }
+    assert_operator calls, :>=, 2, 'a deadlock moves on to the next candidate'
+    assert Job.find(a.id).wait?
+    assert Job.find(b.id).wait?
+  end
+
   test 'step 2 leaves a job that is no longer its submission\'s current generation' do
     a = job
     c = JudgePool::Claim.new(@w, max: 1, capabilities: %w[lang:cpp])

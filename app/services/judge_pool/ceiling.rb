@@ -30,6 +30,14 @@ module JudgePool
       Array(ds['testcases']).size * per + STAGE_SLACK_S
     end
 
+    # The hard cap of one attempt: the claim time plus every stage's ceiling
+    # (claim, the wait for a runner, the run). Progress moves deadline_at only
+    # up to it, so a worker that keeps sending `compiled` or `run_started`
+    # events cannot hold a job past it.
+    def self.cap(claimed_at, envelope)
+      claimed_at + claim_s(envelope) + WAIT_S + run_s(envelope)
+    end
+
     # Bytes of every file the snapshot names, in megabytes.
     def self.megabytes(ds)
       files = ds['files'] || {}

@@ -57,6 +57,15 @@ RSpec.describe "Judge API release", type: :request, openapi_spec: "judge/v1.yaml
         end
       end
 
+      response "413", "the body is over 2 MB (refused before it is read)" do
+        schema "$ref" => "#/components/schemas/TooLarge"
+        let(:lease) { "x" * (Judge::V1::BaseController::MAX_BODY_BYTES + 1) }
+        run_test! do
+          expect(JSON.parse(response.body)).to eq("error" => "request body too large", "limit_bytes" => Judge::V1::BaseController::MAX_BODY_BYTES)
+          expect(job.reload.process?).to be true
+        end
+      end
+
       response "404", "no such grade job" do
         schema "$ref" => "#/components/schemas/Error"
         let(:id) { 0 }

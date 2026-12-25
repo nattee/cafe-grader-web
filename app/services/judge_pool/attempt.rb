@@ -31,15 +31,20 @@ module JudgePool
     # changes it (it numbers the timeline events, so it never goes down).
     # spend: true uses up one of the attempts that count against MAX_ATTEMPTS
     # (`spent_attempts`; the one that would be the last: fail!), false gives the
-    # attempt back, which leaves both counters alone. exclude: a worker id the
-    # job keeps away from for EXCLUSION_SECONDS (Claim reads the row's
-    # updated_at). The worker id stays on the row for the timeline.
+    # attempt back, which leaves both counters alone -- except on a job already
+    # claimed MAX_CLAIMS times, where it spends one all the same. exclude: a
+    # worker id the job keeps away from for EXCLUSION_SECONDS (Claim reads the
+    # row's updated_at). The worker id stays on the row for the timeline.
+    # Returns :wait or :error.
     def self.requeue!(job, spend:, exclude: nil, result: nil, message_for_user: nil)
       clear!(job)
+      claims_spent = !spend && job.attempts >= MAX_CLAIMS
+      spend ||= claims_spent
       spent = job.spent_attempts + (spend ? 1 : 0)
       if spend && spent >= MAX_ATTEMPTS
         job.update_columns(spent_attempts: spent)
-        return fail!(job, result: result || "gave up after #{spent} attempts", message_for_user: message_for_user)
+        result ||= claims_spent ? "gave up: claimed #{job.attempts} times, #{spent} tries used" : "gave up after #{spent} attempts"
+        return fail!(job, result: result, message_for_user: message_for_user)
       end
       excluded = Array(job.excluded_worker_ids)
       excluded = (excluded + [exclude]).uniq if exclude

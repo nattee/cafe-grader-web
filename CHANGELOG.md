@@ -52,7 +52,11 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
   whose ceiling passed (returned to the queue, or a grading error on the third try), and
   the new table `judge_task_runs` records when each recurring task last finished (it
   also wraps `grader_job_reclaim`). It needs a Solid Queue worker on the web host; a host
-  without one must keep the dial at 0.
+  without one must keep the dial at 0. Each run also sends up to 100 waiting `grade` jobs
+  the dial no longer selects to the grader processes (a Retry after the dial went to 0, a
+  setting written by hand), so none is left waiting for a worker that will never come;
+  a job's deadline can never be moved past a cap fixed when it was claimed; and a job a
+  worker keeps handing back ends after 10 claims and 3 more tries (rev 2458).
 
 - **Judge workers can claim `grade` jobs** (judge pool phase 1, rev 2438). The judge API
   gains `POST /judge/v1/claim`: a worker takes up to 16 waiting `grade` jobs it is able
@@ -65,7 +69,10 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
   worker's policy, and a file download by SHA-256, each behind the worker's own
   bearer token and a protocol-version check. Its Swagger document is at
   `/api-docs`, "Judge API V1 Docs". No worker program uses it yet, and nothing
-  changes for a deployment that issues no token.
+  changes for a deployment that issues no token. It refuses a request body over 2 MB
+  (413) before reading it, limits each worker's heartbeats (5 a second), progress
+  reports (200) and completes (100) as it limits claims (429), and stores at most
+  (testcases x 3 + 100) progress events per attempt (422) (rev 2458).
 
 - **`bin/rails judge:backfill_digests`** (judge pool phase 1, rev 2431). Stores the
   SHA-256 of every dataset and testcase file in a new `blob_digests` table, so a

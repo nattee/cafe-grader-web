@@ -121,6 +121,14 @@ RSpec.describe "Judge API claim", type: :request, openapi_spec: "judge/v1.yaml" 
         run_test!
       end
 
+      response "413", "the body is over 2 MB (refused before it is read)" do
+        schema "$ref" => "#/components/schemas/TooLarge"
+        let(:body) { claim_body.merge(capabilities: ["x" * (Judge::V1::BaseController::MAX_BODY_BYTES + 1)]) }
+        run_test! do
+          expect(JSON.parse(response.body)).to eq("error" => "request body too large", "limit_bytes" => Judge::V1::BaseController::MAX_BODY_BYTES)
+        end
+      end
+
       response "429", "more than 20 claims in a second" do
         schema "$ref" => "#/components/schemas/Error"
 

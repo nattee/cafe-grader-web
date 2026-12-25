@@ -32,6 +32,44 @@ class JudgeClaimFlowTest < ActionDispatch::IntegrationTest
     assert_equal [@job.id, @job.id + 100_000], beat['lost']
   end
 
+  test 'a heartbeat renews a lease without loading the job envelope' do
+    token = @agent.claim(max: 1, capabilities: [@job.requires].flatten)['jobs'].first['job']['lease']['token']
+    locks = []
+    cb = ->(*, payload) { locks << payload[:sql] if payload[:sql].include?('FOR UPDATE SKIP LOCKED') }
+    ActiveSupport::Notifications.subscribed(cb, 'sql.active_record') do
+      assert_equal [], @agent.heartbeat(jobs: [{ job_id: @job.id, lease: token }])['lost']
+    end
+    assert_equal 1, locks.size
+    refute_match(/envelope|`jobs`\.\*/, locks.first)
+  end
+
+  test 'without the timeline table the judge API is not available (503), whatever the pool columns say' do
+    JudgeJobEvent.stub(:table_present?, false) do
+      @agent.heartbeat
+      assert_equal 503, @agent.last_status
+    end
+    @agent.heartbeat
+    assert_equal 200, @agent.last_status
+  end
+
+  test 'a deadlock in progress is answered 503 with Retry-After, as complete and release are' do
+    token = @agent.claim(max: 1, capabilities: [@job.requires].flatten)['jobs'].first['job']['lease']['token']
+    deadlocking = Object.new
+    def deadlocking.call = raise(ActiveRecord::Deadlocked, 'Deadlock found when trying to get lock')
+    JudgePool::Progress.stub(:new, ->(*_a, **_k) { deadlocking }) do
+      @agent.progress(@job.id, token, [{ seq: 1, type: 'note', text: 'x' }])
+    end
+    assert_equal 503, @agent.last_status
+    assert_equal '1', response.headers['Retry-After']
+  end
+
+  test 'a body over 2 MB is refused before it is read, with no other effect' do
+    assert_no_changes -> { @worker.reload.last_heartbeat } do
+      @agent.heartbeat(capabilities: ['x' * (Judge::V1::BaseController::MAX_BODY_BYTES + 1)])
+    end
+    assert_equal 413, @agent.last_status
+  end
+
   test 'the job is not handed out twice, and the second claim is told to wait' do
     @agent.claim(max: 1, capabilities: @job.requires)
     body = @agent.claim(max: 1, capabilities: @job.requires)

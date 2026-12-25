@@ -3,6 +3,7 @@ require Rails.root.join("test/support/judge_pool_helpers").to_s
 
 RSpec.describe "Judge API complete", type: :request, openapi_spec: "judge/v1.yaml" do
   include JudgePoolHelpers
+  include ActiveSupport::Testing::TimeHelpers
   fixtures(*Dir[Rails.root.join("test/fixtures/*.yml")].map { |f| File.basename(f, ".yml").to_sym })
 
   let(:worker_and_token) { judge_worker_with_token('cp1') }
@@ -24,6 +25,8 @@ RSpec.describe "Judge API complete", type: :request, openapi_spec: "judge/v1.yam
   let(:id) { job.id }
   let(:lease) { job.lease_token }
   let(:body) { { lease: lease, outcome: 'done' } }
+
+  before { Judge::V1::BaseController::RATE_STORE.clear }
 
   # compiled ok and a result for the first `upto` testcases of the snapshot
   def run_job(upto: nil)
@@ -109,6 +112,34 @@ RSpec.describe "Judge API complete", type: :request, openapi_spec: "judge/v1.yam
             expect(reply["error"]).to eq("results missing")
             expect(reply["missing"]).to eq(job.envelope.dig("dataset", "testcases").map { |t| t["id"] }.drop(1))
             expect(job.reload.status).to eq("process")
+          end
+        end
+      end
+
+      response "413", "the body is over 2 MB (refused before it is read)" do
+        schema "$ref" => "#/components/schemas/TooLarge"
+        let(:body) { { lease: lease, outcome: "infrastructure_error", failure: { class: "disk_full", phase: "run", message: "x" * (Judge::V1::BaseController::MAX_BODY_BYTES + 1) } } }
+        run_test! do
+          expect(JSON.parse(response.body)).to eq("error" => "request body too large", "limit_bytes" => Judge::V1::BaseController::MAX_BODY_BYTES)
+          expect(job.reload.process?).to be true
+        end
+      end
+
+      response "429", "more than 100 completes of one worker in a second" do
+        schema "$ref" => "#/components/schemas/Error"
+        let(:lease) { "x" * 32 }
+
+        it "refuses the 101st within one second" do |example|
+          job
+          travel_to(Time.current.change(usec: 0) + 0.1.seconds) do
+            headers = judge_headers(token).merge("Content-Type" => "application/json")
+            Judge::V1::JobsController::COMPLETE_PER_SECOND.times do
+              post "/judge/v1/jobs/#{id}/complete", params: body.to_json, headers: headers # a wrong lease: 409, counted all the same
+              expect(response).to have_http_status(:conflict)
+            end
+            submit_request(example.metadata)
+            assert_response_matches_metadata(example.metadata)
+            expect(JSON.parse(response.body)).to eq("error" => "too many requests")
           end
         end
       end

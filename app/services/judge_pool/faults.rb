@@ -29,7 +29,7 @@ module JudgePool
       raise Invalid.new('invalid failure report', problems) if problems.any?
 
       out = { 'class' => f['class'], 'phase' => f['phase'] }
-      out['testcase_id'] = f['testcase_id'] if f['testcase_id'].is_a?(Integer) && f['testcase_id'].between?(0, 2_147_483_647)
+      out['testcase_id'] = f['testcase_id'] if f['testcase_id'].is_a?(Integer) && f['testcase_id'].between?(0, INT_MAX)
       LIMITS.each { |k, n| out[k] = f[k][0, n] if f[k].is_a?(String) }
       if f['agent_log_tail'].is_a?(String)
         out['agent_log_tail'] = f['agent_log_tail'].byteslice(0, LOG_TAIL_BYTES).scrub('')

@@ -626,7 +626,7 @@ class ShadowGradingTest < ActiveSupport::TestCase
 
   test 'the sweep ends a shadow job nobody took in an hour: job error, row failed' do
     row, job, = shadowed
-    job.update_columns(created_at: 2.hours.ago)
+    job.update_columns(created_at: 2.hours.ago, updated_at: 2.hours.ago)
     before = live_state(job.id)
     JudgePool::Sweep.run!
     assert job.reload.error?
@@ -666,13 +666,15 @@ class ShadowGradingTest < ActiveSupport::TestCase
     assert_equal 1, ShadowGrading.where(live_job_id: new_live.id).count
   end
 
-  test 'the one-hour rule ends only a shadow job nobody ever claimed' do
+  test 'the one-hour rule counts from the last time the shadow job was queued' do
     row, job, = shadowed
-    job.update_columns(created_at: 2.hours.ago, attempts: 1) # claimed once, then requeued
+    # claimed once, requeued ten minutes ago: not an hour in the queue yet
+    job.update_columns(created_at: 2.hours.ago, updated_at: 10.minutes.ago, attempts: 1)
     JudgePool::Sweep.run!
     assert job.reload.wait?
     assert row.reload.pending?
-    job.update_columns(attempts: 0)
+    # an hour since the requeue: over, like a job never claimed (it used to wait forever)
+    job.update_columns(updated_at: 61.minutes.ago)
     JudgePool::Sweep.run!
     assert job.reload.error?
     assert_equal 'not_claimed', row.reload.failure['class']

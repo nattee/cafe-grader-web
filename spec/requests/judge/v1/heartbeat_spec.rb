@@ -14,6 +14,8 @@ RSpec.describe "Judge API heartbeat", type: :request, openapi_spec: "judge/v1.ya
   let(:'X-Judge-Agent') { 'spec/0' }
   let(:beat) { { capabilities: %w[cpp python], runners_total: 4, runners_busy: 1, disk_free_mb: 5000, auto_paused: nil, jobs: [] } }
 
+  before { Judge::V1::BaseController::RATE_STORE.clear }
+
   path "/judge/v1/heartbeat" do
     post "A worker reports itself and receives its policy" do
       tags "Heartbeat"
@@ -118,6 +120,31 @@ RSpec.describe "Judge API heartbeat", type: :request, openapi_spec: "judge/v1.ya
         schema "$ref" => "#/components/schemas/Error"
         before { allow(Job).to receive(:pool_schema?).and_return(false) }
         run_test!
+      end
+
+      response "413", "the body is over 2 MB (refused before it is read)" do
+        schema "$ref" => "#/components/schemas/TooLarge"
+        let(:body) { beat.merge(capabilities: ["x" * (Judge::V1::BaseController::MAX_BODY_BYTES + 1)]) }
+        run_test! do
+          expect(JSON.parse(response.body)).to eq("error" => "request body too large", "limit_bytes" => Judge::V1::BaseController::MAX_BODY_BYTES)
+          expect(worker.reload.last_heartbeat).to be_nil
+        end
+      end
+
+      response "429", "more than 5 heartbeats in a second" do
+        schema "$ref" => "#/components/schemas/Error"
+
+        it "refuses the 6th within one second" do |example|
+          travel_to(Time.current.change(usec: 0) + 0.1.seconds) do
+            Judge::V1::HeartbeatsController::RATE_PER_SECOND.times do
+              post "/judge/v1/heartbeat", params: beat.to_json, headers: judge_headers(token).merge("Content-Type" => "application/json")
+              expect(response).to have_http_status(:ok)
+            end
+            submit_request(example.metadata)
+            assert_response_matches_metadata(example.metadata)
+            expect(JSON.parse(response.body)).to eq("error" => "too many requests")
+          end
+        end
       end
 
       response "426", "the protocol version is not supported" do

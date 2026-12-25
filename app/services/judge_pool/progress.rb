@@ -14,7 +14,10 @@ module JudgePool
     SHORT_TEXT = 64
     TYPES = %w[claimed compiled run_started testcase note].freeze
     RESULTS = (Evaluation.results.keys - ['waiting']).freeze
-    INT_MAX = 2_147_483_647
+    # Events one attempt may store: testcases x 3 + 100 (a correct agent sends
+    # about one per testcase and a handful more).
+    EVENTS_PER_TESTCASE = 3
+    EVENTS_EXTRA = 100
     # Numeric fields an agent may add; kept on the timeline only.
     EXTRA_INTS = %w[elapsed_ms cpu_ms wall_ms].freeze
 
@@ -36,6 +39,7 @@ module JudgePool
           next :lost
         end
         check_snapshot!(job, events)
+        check_event_cap!(job, events)
         writer = JudgePool.writer_for(job)
         events.each { |ev| apply(job, writer, ev) }
         Lease.extend!(job)
@@ -93,7 +97,7 @@ module JudgePool
     def testcase_payload(ev, i, problems)
       p = {}
       id = ev['testcase_id']
-      problems << "events[#{i}].testcase_id must be an integer" unless id.is_a?(Integer)
+      problems << "events[#{i}].testcase_id must be a positive integer" unless id.is_a?(Integer) && id.between?(1, INT_MAX)
       problems << "events[#{i}].result must be one of #{RESULTS.join(', ')}" unless ev['result'].is_a?(String) && RESULTS.include?(ev['result'])
       p['testcase_id'] = id
       p['result'] = ev['result']
@@ -129,18 +133,44 @@ module JudgePool
       raise Invalid.new('testcase outside the snapshot', bad.map { |e| "seq #{e[:seq]}: testcase #{e[:payload]['testcase_id']} is not in the snapshot" })
     end
 
+    # The attempt's stored events plus this request's must stay within the cap
+    # (a resent event counts here though it is not stored again: a correct
+    # agent is nowhere near the cap). Raises Invalid (422); nothing written.
+    def check_event_cap!(job, events)
+      cap = Array(job.envelope.dig('dataset', 'testcases')).size * EVENTS_PER_TESTCASE + EVENTS_EXTRA
+      stored = JudgeJobEvent.where(job_id: job.id, attempt: job.attempts).count
+      return if stored + events.size <= cap
+      raise Invalid.new("too many events for this attempt: at most #{cap}",
+                        ["events: #{stored} stored for attempt #{job.attempts}, #{events.size} sent, at most #{cap}"])
+    end
+
     def apply(job, writer, ev)
       return unless store(job, ev) # a duplicate: nothing written twice
       pl = ev[:payload]
       case ev[:type]
       when 'compiled'
         writer.compiled(ok: pl['ok'], compiler_message: pl['compiler_message'])
-        job.update_columns(deadline_at: Time.current + Ceiling::WAIT_S)
+        move_deadline(job, Time.current + Ceiling::WAIT_S)
       when 'run_started'
-        job.update_columns(deadline_at: Time.current + Ceiling.run_s(job.envelope))
+        move_deadline(job, Time.current + Ceiling.run_s(job.envelope))
       when 'testcase'
         writer.testcase(testcase_id: pl['testcase_id'], fields: testcase_fields(pl))
       end
+    end
+
+    # deadline_at moves to `to`, never past the attempt's hard cap. The cap
+    # counts from the server's own `claimed` event of this attempt (the one with
+    # no seq: an agent's `claimed` event always has one, and its time is the
+    # agent's word). Without that event the deadline stays where it is.
+    def move_deadline(job, to)
+      cap = attempt_cap(job)
+      job.update_columns(deadline_at: [to, cap].min) if cap
+    end
+
+    def attempt_cap(job)
+      return @attempt_cap if defined?(@attempt_cap)
+      claimed_at = JudgeJobEvent.where(job_id: job.id, attempt: job.attempts, event_type: 'claimed', seq: nil).order(:id).pick(:at)
+      @attempt_cap = claimed_at && Ceiling.cap(claimed_at, job.envelope)
     end
 
     def testcase_fields(pl)

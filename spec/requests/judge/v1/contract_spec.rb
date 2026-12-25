@@ -13,12 +13,12 @@ RSpec.describe "Judge API contract", type: :request do
 
   # method, path, and the statuses of its own (beyond 200, 401, 426)
   endpoints = [
-    ["post", "/judge/v1/heartbeat", []],
-    ["post", "/judge/v1/claim", %w[429]],
+    ["post", "/judge/v1/heartbeat", %w[413 429]],
+    ["post", "/judge/v1/claim", %w[413 429]],
     ["get", "/judge/v1/files/{sha256}", %w[410]],
-    ["post", "/judge/v1/jobs/{id}/progress", %w[409 422]],
-    ["post", "/judge/v1/jobs/{id}/complete", %w[409 422]],
-    ["post", "/judge/v1/jobs/{id}/release", %w[409]]
+    ["post", "/judge/v1/jobs/{id}/progress", %w[409 413 422 429]],
+    ["post", "/judge/v1/jobs/{id}/complete", %w[409 413 422 429]],
+    ["post", "/judge/v1/jobs/{id}/release", %w[409 413]]
   ].freeze
 
   it "documents every endpoint of spec 6.2, and no other" do

@@ -18,21 +18,83 @@ module JudgePool
     SHADOW_WAIT_LIMIT = 1.hour
     SHADOW_BATCH = 100
 
-    # The job work, then the shadow housekeeping (after it, outside any job
-    # transaction). The returned counts are the job work's only.
+    # At most this many waiting jobs the dial no longer routes are sent to the
+    # legacy path per run (oldest first).
+    UNROUTED_BATCH = 100
+
+    # Names the sweep in the audit rows it causes (a quarantine by escalation).
+    ACTOR_NOTE = 'Job: judge_lease_sweep'.freeze
+
+    # The job work, then the waiting jobs the dial no longer routes, then the
+    # shadow housekeeping (each after the other, outside any job transaction).
+    # The returned counts are the job work's plus `unrouted` (waiting jobs sent
+    # to the legacy path by this run).
     def self.run!(now: Time.current, limit: MAX_PER_RUN)
-      counts = sweep_jobs(now: now, limit: limit)
-      shadow_housekeeping(now)
-      counts
+      return { requeued: 0, failed: 0, converted: 0, ceiling: 0, errors: 0, more: false, unrouted: 0 } unless Job.pool_schema?
+      Current.set(actor_note: ACTOR_NOTE) do
+        counts = sweep_jobs(now: now, limit: limit)
+        counts[:unrouted] = convert_unrouted
+        shadow_housekeeping(now)
+        counts
+      end
     end
 
-    # A shadow job no worker took for an hour is over (job `error`, row
-    # `failed` with class not_claimed), and graded rows whose diff trigger was
-    # missed are diffed. Each part is bounded and rescued.
+    # A waiting non-shadow `grade` job whose submission the dial no longer
+    # selects goes to the legacy path (spec 7.2): a Retry at dial 0, a submit
+    # that read the dial just before a change committed, a dial written by
+    # hand, a reconcile that failed. JudgeRouting.reconcile! does this at once
+    # when the setting is saved; this is the backstop. Each job is rescued.
+    # Returns the number converted.
+    def self.convert_unrouted(limit: UNROUTED_BATCH)
+      settings = JudgeRouting.settings
+      converted = 0
+      unrouted_candidates(settings, limit).each do |job|
+        submission = Submission.find_by(id: job.arg)
+        next if submission && JudgeRouting.pool?(submission, nil, settings: settings)
+        converted += 1 if JudgeRouting.convert_to_legacy!(job, reason: 'dial')
+      rescue StandardError => e
+        Rails.logger.warn("[JudgePool::Sweep] unrouted job #{job.id}: #{e.class}: #{e.message.to_s.truncate(200)}")
+      end
+      converted
+    rescue StandardError => e
+      Rails.logger.warn("[JudgePool::Sweep] unrouted jobs: #{e.class}: #{e.message.to_s.truncate(200)}")
+      0
+    end
+
+    # Ids (with arg) of waiting non-shadow grade jobs the settings may no longer
+    # select, oldest first: at share 0 every one; above it, the SQL form of
+    # JudgeRouting.pool?'s three tests (each candidate is tested again in Ruby
+    # before it is converted). Plain read, no lock.
+    def self.unrouted_candidates(settings, limit)
+      rel = Job.where(status: :wait, job_type: :grade, shadow: false)
+      if settings.pool_share.positive?
+        rel = rel.joins('LEFT JOIN submissions ON submissions.id = jobs.arg')
+                 .joins('LEFT JOIN languages ON languages.id = submissions.language_id')
+        conds = ['submissions.id IS NULL', 'MOD(jobs.arg, 100) >= ?']
+        binds = [settings.pool_share]
+        if settings.languages.any?
+          conds << '(languages.name IS NULL OR languages.name NOT IN (?))'
+          binds << settings.languages
+        end
+        if settings.problem_ids.any?
+          conds << '(submissions.problem_id IS NULL OR submissions.problem_id NOT IN (?))'
+          binds << settings.problem_ids
+        end
+        rel = rel.where(conds.join(' OR '), *binds)
+      end
+      rel.order('jobs.id').limit(limit).select('jobs.id', 'jobs.arg').to_a
+    end
+    private_class_method :unrouted_candidates
+
+    # A shadow job no worker took for an hour since it was queued (or queued
+    # again after a claim) is over (job `error`, row `failed` with class
+    # not_claimed), and graded rows whose diff trigger was missed are diffed.
+    # Each part is bounded and rescued. A waiting job's updated_at is the time
+    # it entered `wait`: nothing else writes a waiting row with callbacks.
     def self.shadow_housekeeping(now)
       return unless ShadowGrading.usable?
       begin
-        Job.where(status: :wait, job_type: :grade, shadow: true, attempts: 0).where('created_at < ?', now - SHADOW_WAIT_LIMIT)
+        Job.where(status: :wait, job_type: :grade, shadow: true).where('updated_at < ?', now - SHADOW_WAIT_LIMIT)
            .order(:id).limit(SHADOW_BATCH).pluck(:id).each { |id| end_unclaimed_shadow(id, now) }
       rescue StandardError => e
         Rails.logger.warn("[JudgePool::Sweep] unclaimed shadow jobs: #{e.class}: #{e.message.to_s.truncate(200)}")
@@ -47,7 +109,7 @@ module JudgePool
     def self.end_unclaimed_shadow(id, now)
       Job.transaction do
         job = Job.lock('FOR UPDATE SKIP LOCKED').find_by(id: id)
-        next unless job && job.wait? && job.shadow? && job.jt_grade? && job.attempts.zero? && job.created_at < now - SHADOW_WAIT_LIMIT
+        next unless job && job.wait? && job.shadow? && job.jt_grade? && job.updated_at < now - SHADOW_WAIT_LIMIT
         job.update!(status: :error, result: 'not claimed within 1 hour')
         ShadowGrading.fail_for_job!(job, { 'class' => 'not_claimed', 'result' => job.result })
         JudgeJobEvent.append!(job, type: 'swept', payload: { reason: 'not_claimed' })
@@ -108,8 +170,7 @@ module JudgePool
           converted = false
           # the dial: a job back in wait that is no longer routed to the pool goes to the legacy path
           if !ended && !job.shadow? && job.wait? && !routed_to_pool?(job, settings)
-            converted = JudgeRouting.convert_to_legacy!(job, locked: true)
-            JudgeJobEvent.append!(job, type: 'converted', worker: worker, payload: { reason: 'ceiling' }) if converted
+            converted = JudgeRouting.convert_to_legacy!(job, locked: true, reason: 'ceiling', worker: worker)
           end
           [converted ? %i[ceiling converted] : %i[ceiling], ended, (job.shadow? ? nil : [job.id, job.dataset_id, 'timeout'])]
         elsif job.lease_expires_at && job.lease_expires_at < now
@@ -118,9 +179,10 @@ module JudgePool
             JudgeJobEvent.append!(job, type: 'swept', worker: worker, payload: { reason: 'lease' })
             [%i[requeued], ended]
           else # T13: back to wait without spending, then to the legacy path
-            Attempt.requeue!(job, spend: false)
-            if JudgeRouting.convert_to_legacy!(job, locked: true)
-              JudgeJobEvent.append!(job, type: 'converted', worker: worker, payload: { reason: 'lease' })
+            if Attempt.requeue!(job, spend: false) == :error # claimed MAX_CLAIMS times: that spent the last try
+              JudgeJobEvent.append!(job, type: 'swept', worker: worker, payload: { reason: 'lease' })
+              [%i[requeued], true]
+            elsif JudgeRouting.convert_to_legacy!(job, locked: true, reason: 'lease', worker: worker)
               [%i[converted], false]
             else
               [[], false] # back in wait, nothing spent, not converted: counted nowhere

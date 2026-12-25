@@ -19,10 +19,16 @@ module JudgeRouting
                  shadow_share: share(values['judge.shadow_share']))
   end
 
-  # A missing key, or a value that is not a whole number from 0 to 100, is 0.
+  # A whole number from 0 to 100, written plainly: one or two digits, or 100
+  # (surrounding spaces allowed).
+  SHARE_FORMAT = /\A(100|\d{1,2})\z/
+
+  def self.valid_share?(raw) = SHARE_FORMAT.match?(raw.to_s.strip)
+
+  # A missing key, or a value that is not valid_share?, is 0 ("007", "+5" and
+  # "1_0" too: the settings page warns about exactly the values read as 0).
   def self.share(raw)
-    n = Integer(raw.to_s.strip, 10, exception: false)
-    n && n.between?(0, 100) ? n : 0
+    valid_share?(raw) ? raw.to_s.strip.to_i : 0
   end
 
   def self.list(raw)
@@ -46,29 +52,35 @@ module JudgeRouting
     Job.pool_schema? && settings.shadow_share > 0 && submission.id % 100 < settings.shadow_share
   end
 
+  NO_DATASET_FOR_USER = 'This problem has no dataset to grade against; please ask the staff.'.freeze
+
   # T15 / T15a: a waiting `grade` job goes back to the legacy path. With
   # `locked: true` the caller already holds the row lock inside a transaction
   # (Task 10's T13); otherwise the row is locked here, skipping a row someone
-  # else holds. Returns false unless the job is still `wait`, not shadow and
-  # of kind `grade`. Every check comes before any write.
-  def self.convert_to_legacy!(job, result: CONVERTED_RESULT, locked: false)
+  # else holds (and read without its envelope). Returns false unless the job is
+  # still `wait`, not shadow and of kind `grade`. Every check comes before any
+  # write. A job it ends gets a `converted` event (`reason` and `worker` go on
+  # it) in the same transaction.
+  def self.convert_to_legacy!(job, result: CONVERTED_RESULT, locked: false, reason: 'dial', worker: nil)
     Job.transaction do
-      row = locked ? job : Job.lock('FOR UPDATE SKIP LOCKED').find_by(id: job.id)
+      row = locked ? job : Job.lock('FOR UPDATE SKIP LOCKED').select(Job.column_names - %w[envelope]).find_by(id: job.id)
       next false unless row && row.wait? && !row.shadow && row.jt_grade?
 
       submission = Submission.find_by(id: row.arg)
-      unless submission
+      dataset = submission && (Dataset.find_by(id: row.dataset_id) || submission.problem&.live_dataset)
+      payload = { reason: reason }
+      if submission.nil?
         row.update!(status: :error, result: 'submission no longer exists')
-        next true
-      end
-      dataset = Dataset.find_by(id: row.dataset_id) || submission.problem&.live_dataset
-      unless dataset
+        payload[:result] = row.result
+      elsif dataset.nil?
         row.update!(status: :error, result: 'no dataset to grade against')
-        next true
+        submission.set_grading_error(NO_DATASET_FOR_USER)
+        payload[:result] = row.result
+      else
+        row.update!(status: :error, result: result)
+        submission.add_judge_job(dataset, row.priority, route: :legacy)
       end
-
-      row.update!(status: :error, result: result)
-      submission.add_judge_job(dataset, row.priority, route: :legacy)
+      JudgeJobEvent.append!(row, type: 'converted', worker: worker, payload: payload) if JudgeJobEvent.table_present?
       true
     end
   end
@@ -85,7 +97,7 @@ module JudgeRouting
       submission = Submission.find_by(id: job.arg)
       next if submission && pool?(submission, nil, settings: current)
 
-      counts[:converted] += 1 if convert_to_legacy!(job)
+      counts[:converted] += 1 if convert_to_legacy!(job, reason: 'dial')
     rescue StandardError => e
       counts[:failed] += 1
       Rails.logger.warn "judge pool: reconcile could not convert job #{job.id}: #{e.class}: #{e.message}"
@@ -135,10 +147,12 @@ module JudgeRouting
     converted = []
     requires = []
     failed = 0
+    first = nil
     # ids and `requires` only: convert_to_legacy! re-locks and re-reads the row
     Job.where(id: ids).order(:id).select(:id, :requires).each do |job|
+      first ||= job
       req = Array(job.requires).map(&:to_s)
-      if convert_to_legacy!(job)
+      if convert_to_legacy!(job, reason: 'send_to_legacy')
         converted << job
         requires |= req
       end
@@ -153,8 +167,9 @@ module JudgeRouting
     changes['truncated_from'] = [nil, all.size] if all.size > ids.size
     changes['actor'] = [nil, 'console'] unless Current.user
     # `auditable:` must respond to #id; a console call has no Current.user, so
-    # the first converted job stands in (AuditLog.record! cannot take nil).
-    auditable = Current.user || converted.first || Job.find_by(id: ids.first)
+    # the first converted job, else the first job looked at, stands in
+    # (AuditLog.record! cannot take nil).
+    auditable = Current.user || converted.first || first
     AuditLog.record!(auditable: auditable, action: 'send_to_legacy', object_changes: changes) if auditable
     converted.size
   end

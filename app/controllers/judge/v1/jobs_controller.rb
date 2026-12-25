@@ -1,7 +1,18 @@
 class Judge::V1::JobsController < Judge::V1::BaseController
-  before_action :find_grade_job
+  # A correct agent flushes a job's events at most every 500 ms or 20 events,
+  # and posts one complete per job: these hold a host of about 100 jobs at once.
+  PROGRESS_PER_SECOND = 200
+  COMPLETE_PER_SECOND = 100
 
-  # Body: {lease, events: [...]}. 200 {ok: true}; 409 {error: "lost"}; 422.
+  before_action :find_grade_job
+  rate_limit to: PROGRESS_PER_SECOND, within: 1.second, by: -> { @judge_worker.id }, store: RATE_STORE, name: 'progress',
+             with: -> { too_many_requests }, only: :progress
+  rate_limit to: COMPLETE_PER_SECOND, within: 1.second, by: -> { @judge_worker.id }, store: RATE_STORE, name: 'complete',
+             with: -> { too_many_requests }, only: :complete
+
+  # Body: {lease, events: [...]}. 200 {ok: true}; 409 {error: "lost"}; 422 (a
+  # malformed body, or more events than the attempt may have); 503 as for
+  # complete.
   def progress
     events = params[:events]
     events = events.map { |e| e.respond_to?(:to_unsafe_h) ? e.to_unsafe_h : e } if events.is_a?(Array)
@@ -14,6 +25,8 @@ class Judge::V1::JobsController < Judge::V1::BaseController
     end
   rescue JudgePool::Invalid => e
     render json: { error: e.message, details: e.details }, status: :unprocessable_content
+  rescue ActiveRecord::Deadlocked, ActiveRecord::LockWaitTimeout
+    busy
   end
 
   # Body: {lease, outcome, max_runtime_ms, peak_memory_kb, failure?}.
