@@ -19,7 +19,10 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
   lines and what to do for each, the failure classes, quarantine, shadow grading, the
   two job counters, the deploy order (migrate the web host first, restart every
   process, run `judge:backfill_digests` once), the rollback (dial to 0), and the table
-  that maps each `worker.yml` key to its future `agent.yml` key.
+  that maps each `worker.yml` key to its future `agent.yml` key. It now also names the
+  command that restarts each kind of process, says what to watch after the deploy,
+  how to roll the code back (keep the schema; never `db:rollback` under the new code),
+  that the digest backfill is optional in phase 1, and the judge API's bounds (rev 2461).
 
 - **"Judge API v1" at `/api-docs`** (judge pool phase 1, rev 2454). The Swagger page now
   offers a second document, the contract a judge worker uses against `/judge/v1`
@@ -75,6 +78,14 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
   reports (200) and completes (100) as it limits claims (429), and stores at most
   (testcases x 3 + 100) progress events per attempt (422) (rev 2458).
 
+- **Four `judge.*` settings, the dial for judge workers** (judge pool phase 1, rev 2434).
+  `judge.pool_share` and `judge.shadow_share` (0 to 100), `judge.pool_languages`
+  and `judge.pool_problems` (comma-separated lists, empty means no narrowing)
+  say which submissions a judge worker will grade. All are 0 or empty, so
+  nothing changes: leave them at 0 until a judge worker is installed. Do not
+  change them during a contest or on an exam day. Lowering the share hands
+  the submissions still waiting for a worker back to the grader processes.
+
 - **`bin/rails judge:backfill_digests`** (judge pool phase 1, rev 2431). Stores the
   SHA-256 of every dataset and testcase file in a new `blob_digests` table, so a
   later job description can name files by hash. It prints the count, the bytes
@@ -89,14 +100,6 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
   shown once; only its digest is stored. Creating, rotating and revoking are
   in the audit log. There is no worker program yet, so this changes nothing
   about grading.
-
-- **Four `judge.*` settings, the dial for judge workers** (judge pool phase 1, rev 2434).
-  `judge.pool_share` and `judge.shadow_share` (0 to 100), `judge.pool_languages`
-  and `judge.pool_problems` (comma-separated lists, empty means no narrowing)
-  say which submissions a judge worker will grade. All are 0 or empty, so
-  nothing changes: leave them at 0 until a judge worker is installed. Do not
-  change them during a contest or on an exam day. Lowering the share hands
-  the submissions still waiting for a worker back to the grader processes.
 
 ### Changed
 

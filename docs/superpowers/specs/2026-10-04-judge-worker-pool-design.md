@@ -384,6 +384,11 @@ without the protocol knowing. The compiled binary stays on the worker's disk.
   was below what isolate itself allows since rev 2342 (wall clock 2 × limit
   + 1 s, more than 3 × limit when the limit is under 1 s), left out the
   checker, and counted the wait for a run-lane runner against the job.
+- **A hard cap per attempt**: `compiled` and `run_started` restart
+  `deadline_at`, but never past the claim time + the three stage ceilings
+  (from the claim + 10 minutes + the run). The cap counts from the server's
+  own `claimed` event of the attempt; a worker that keeps sending those
+  events cannot hold a job longer (final review C1, 2026-12-25).
 - Every `progress` that passes the lease check, and every `heartbeat` pair
   `{job_id, lease}` whose token is the job's current one, extends the lease
   by 120 s. The heartbeat never renews by job id alone: a pair from an
@@ -396,6 +401,9 @@ without the protocol knowing. The compiled binary stays on the worker's disk.
     sweep converts it to a legacy generation through
     `Submission#add_judge_job`. Three attempts spent (`spent_attempts`) →
     `error`, and the submission → `grader_error` as today.
+  - *waiting, no longer routed* (a backstop for §7.2's reconcile): up to 100
+    waiting non-shadow `grade` jobs per run whose submission the dial no
+    longer selects are converted as T15 does (final review C3, 2026-12-25).
   - *ceiling passed* (`deadline_at` of the current stage passed, however
     recently renewed): the same, counted as a job fault of class `timeout`; the job id goes into
     that worker's next heartbeat reply as `lost`, so the agent kills the
@@ -580,8 +588,11 @@ and no worker was left. Now saving any of the four keys runs
 `JudgeRouting.reconcile!` after commit: every waiting, non-shadow `grade`
 job whose submission the dial no longer routes to the pool is converted
 through `Submission#add_judge_job`, which supersedes it and starts a legacy
-generation (§7.8 T15). Leased jobs finish on their worker; if a lease
-expires instead, the sweep converts the job the same way (T13). Waiting
+generation (§7.8 T15). The sweep does the same every minute for up to 100
+waiting jobs, as a backstop for what the save cannot see: a Retry at dial 0,
+a submit that read the dial just before the change committed, a setting
+written by hand, a reconcile that failed. Leased jobs finish on their worker;
+if a lease expires instead, the sweep converts the job the same way (T13). Waiting
 legacy chains are never converted to the pool: the legacy boxes serve them
 until phase 4. Setting the share to 0 is therefore the whole rollback.
 
@@ -744,14 +755,18 @@ and an event's identity `(job, attempt, seq)` must stay unique over the
 job's life. `jobs.spent_attempts` counts the attempts that count against the
 limit of three; the rows below say which transitions spend one. (Revision 3
 said "`attempts` − 1" for the transitions that spend nothing; that would
-have repeated an event key, found while building Task 9.)
+have repeated an event key, found while building Task 9.) **The claims cap:**
+once a job has been claimed `MAX_CLAIMS` = 10 times, every transition below
+that "spends nothing" (T10, T10a, T11, T13, T17, a `fetch_failed`) spends
+one instead, so a worker that keeps taking a job back cannot loop on it
+(final review C2, 2026-12-25).
 
 | # | From → to | Trigger | Guard | Effects |
 |---|---|---|---|---|
 | T1 | — → `wait` | `add_judge_job`, dial routes to pool | — | in one transaction: `Job.supersede!` (4.7.2) moves the submission's older `wait` / `process` jobs to `error`; evaluations deleted; submission `submitted`; envelope built and stored; `current_job_id` := this job; `attempts` 0 |
 | T2 | — → `wait` (shadow) | `ShadowGrading.enqueue` after a legacy T1 | submission selected by `judge.shadow_share` | own envelope; `shadow_gradings` row `pending` with `live_job_id`; submission untouched; the row is not a chain start (§7.3) |
 | T3 | `wait` → `process` | claim | `requires` ⊆ capabilities; worker not paused (manual or automatic); dataset not quarantined; worker not in `excluded_worker_ids`, or the job has waited 60 s since its last attempt (so a pool of one worker still retries); policy limits (§7.6) | `attempts` + 1; new `lease_token`; `lease_expires_at` = now + 120 s; `deadline_at` = now + the first stage's ceiling (§6.4); `judge_worker_id`; event `claimed` |
-| T4 | `process` → `process` | progress, or a heartbeat pair | lease check | lease extended; events written once per `(job, attempt, seq)`; `compiled` sets the submission's compile fields; `compiled` and `run_started` restart `deadline_at` for the next stage (§6.4); `testcase` upserts an evaluation (shadow: the shadow row) |
+| T4 | `process` → `process` | progress, or a heartbeat pair | lease check | lease extended; events written once per `(job, attempt, seq)`; `compiled` sets the submission's compile fields; `compiled` and `run_started` restart `deadline_at` for the next stage, up to the attempt's hard cap (§6.4); `testcase` upserts an evaluation (shadow: the shadow row) |
 | T5 | `process` → unchanged | any request that fails the lease check | — | `409 lost`; nothing written; logged; the agent kills the runner |
 | T6 | `process` → `success` | `complete(done)` | lease check; every snapshot testcase has a result; live testcase ids = snapshot ids | score from the snapshot; `set_grading_complete`; lease token kept so a repeated complete is a 200 no-op. Shadow: results into the shadow row, `graded`, diff if the live generation is final |
 | T6b | `process` → `error` | `complete(done)` | lease check; guards of T6 hold; the scorer raises (for example every testcase weight is zero) | `result` = the scorer's message; submission `grader_error` with that message; answered 200, so the agent does not retry a request that can never succeed. A snapshot with no testcases is not this case: it is scored as the legacy path does it, `done`, 0 points, "No testcase" (T6) |
@@ -765,7 +780,7 @@ have repeated an event key, found while building Task 9.)
 | T12 | `process` → `wait` / `error` | sweep: lease expired | dial still routes the submission to the pool (shadow: always) | clear the attempt; `spent_attempts` + 1; at the third spent attempt → `error`, submission `grader_error` (shadow: row `failed`) |
 | T13 | `process` → `error` | sweep: lease expired | dial no longer routes to the pool | `result` "converted to legacy"; `add_judge_job` starts a legacy generation; spends nothing (a shadow job is never converted: T12 applies to it) |
 | T14 | `process` → `wait` / `error` | sweep: ceiling passed | — | as T9 with class `timeout` (a shadow job's timeout is not counted toward the three-fault quarantine of §6.7); if the dial no longer routes the submission to the pool, the job that went back to `wait` is converted to legacy as in T13; job id listed `lost` in that worker's next heartbeat reply |
-| T15 | `wait` → `error` | `JudgeRouting.reconcile!` after a dial change | row locked with `SKIP LOCKED` and still `wait` (a job claimed meanwhile is left to finish); non-shadow; dial no longer routes to the pool | `result` "converted to legacy"; `add_judge_job` starts a legacy generation |
+| T15 | `wait` → `error` | `JudgeRouting.reconcile!` after a dial change; the sweep, every minute, for up to 100 jobs | row locked with `SKIP LOCKED` and still `wait` (a job claimed meanwhile is left to finish); non-shadow; dial no longer routes to the pool | `result` "converted to legacy"; `add_judge_job` starts a legacy generation |
 | T15a | `wait` → `error` | *Send to legacy* on the health line (§7.2) | row locked with `SKIP LOCKED` and still `wait`; non-shadow | `result` "converted to legacy"; `add_judge_job` with the pool route switched off for this call starts a legacy generation; audited |
 | T16 | `wait` / `process` → `error` | rejudge: `add_judge_job` for the same submission | — | `Job.supersede!` (4.7.2) moves every waiting or processing job of the submission — pool, legacy and shadow — to `error`, "superseded by rejudge"; a `process` job's next request fails the lease check (T5); `shadow_gradings` rows of the old generation → `superseded` |
 | T17 | `process` → `wait` | `release` | lease check | spends nothing; clear the attempt |
@@ -1137,7 +1152,11 @@ the smoke step (replaces `engine:smoke` on worker-only hosts). The per-host
 - The server validates every progress / complete against the job's lease
   token and worker id; a stale lease is 409 and logged.
 - Per-worker claim rate limit (default 20/s) protects Passenger from a
-  misconfigured agent.
+  misconfigured agent; so do the limits on heartbeat (5/s), progress (200/s)
+  and complete (100/s), each per web process (429 beyond). A request body
+  over 2 MB is refused (413) before it is parsed, and one attempt stores at
+  most (testcases × 3 + 100) progress events (422) (final review D1,
+  2026-12-25).
 - Student code runs in isolate exactly as today; per-server separation on
   the worker is by directory, and runners of different servers share the
   host, as today's boxes share it.
@@ -1597,3 +1616,27 @@ re-queues them).
       Advice for phase 3 (written into `doc/Judge-Worker-Pool.md`): keep
       `judge.shadow_share` low while `judge.pool_share` is above 0, or lower
       the shadow priority in a later phase. *For dae to decide.*
+
+  Choices made in the final fix wave (after the whole-branch review):
+  39. **A hard cap on a job's deadline** (§6.4): progress moves `deadline_at`
+      only up to the claim time + the three stage ceilings, counted from the
+      server's own `claimed` event (no new column); without that event the
+      deadline stays. *Why:* every new `compiled` / `run_started` reset the
+      ceiling, so a worker could hold a job forever (review C1). *Claude's
+      choice, awaiting dae's approval.*
+  40. **`MAX_CLAIMS` = 10** (§7.8): an unspent requeue of a job already
+      claimed 10 times spends a try. *Cost:* a job released 10 times by
+      graceful shutdowns ends as a grading error after three more. *Claude's
+      choice, awaiting dae's approval.*
+  41. **The sweep converts waiting jobs the dial no longer routes** (§6.4,
+      §7.2, T15), up to 100 a run. *Why:* Retry at dial 0 and a submit racing
+      the reconcile left a waiting grade job no one would claim (review C3).
+      *Claude's choice, awaiting dae's approval.*
+  42. **Bounds on the judge API** (§10): 2 MB body (413, before parsing);
+      heartbeat 5/s, progress 200/s, complete 100/s per worker and process
+      (429); (testcases × 3 + 100) events per attempt (422), counted per
+      attempt so a job retried legitimately is not refused. *Claude's choice,
+      awaiting dae's approval.*
+  43. **Entry 37 amended:** the one-hour rule for an unclaimed shadow job
+      counts from the time it was last queued, so a shadow requeued after a
+      claim also ends (it waited forever before; review C6).

@@ -70,11 +70,6 @@ Nothing below changes what runs while `judge.pool_share` and
   that job row is lost (queue database reset) the blob stays for good. A
   nightly sweep of blobs that have a digest row and no attachment would close
   it. Small.
-- **Repair-assist copies can be shadow-graded.** `Llm::SubmissionRepairAssist`
-  makes a copy of a submission and sends it through `add_judge_job`, so with
-  `judge.shadow_share` above 0 a copy can get a shadow job and a row on the
-  shadow card. Harmless but noise; exclude copies in `ShadowGrading.enqueue`.
-  Small.
 - **`JudgePool::Quarantine.list` runs one query per quarantined dataset** (the
   last three failure reports), at most 100 datasets. Fine at the sizes seen;
   fold into one query if the list ever grows.
@@ -83,8 +78,61 @@ Nothing below changes what runs while `judge.pool_share` and
   slots. Keep `judge.shadow_share` low while `judge.pool_share` is above 0, or
   lower the shadow priority in a later phase. For dae to decide (decision log
   2026-12-25, entry 38).
-- **The claim rate limit counts per web process** (20 a second), not per
-  deployment. Enough to stop a loop; revisit if a shared cache store arrives.
+- **The judge API rate limits count per web process** (claims 20, heartbeats
+  5, progress 200, completes 100 a second), not per deployment. Enough to stop
+  a loop; revisit if a shared cache store arrives.
+
+Found by the final review of phase 1 (2026-12-25) and left for later:
+
+- **Finished Solid Queue jobs are never cleared** (Solid Queue 1.1.5 needs a
+  recurring `SolidQueue::Job.clear_finished_in_batches`). Older than the pool,
+  but the one-minute sweep adds 1,440 rows a day on every host, about four
+  times today's growth. dae picks the retention, because the Solid Queue page
+  shows that history. `config/recurring.yml`.
+- **A legacy grader not restarted after the migration is invisible.** It keeps
+  `Job.pool_schema?` false, so once grade jobs exist it ignores them when it
+  decides which grading of a submission is current (a rejudge sent to the pool
+  would not stop it). The deploy order says to restart every process; a health
+  line listing grader processes started before the migration, shown before
+  the dial leaves 0, would make it checkable. Needs a recorded start time per
+  grader process. `GraderProcess`, `JudgePool::Health`.
+- **No switch to turn the legacy timeline off.** The legacy claim and report
+  each insert a `judge_job_events` row, synchronously (rescued if it fails).
+  Nothing protects a grader if that insert is slow, for example while a future
+  `ALTER` of the table waits for a metadata lock. A setting that skips the
+  legacy `JudgeJobEvent.append` would. `Job#report`,
+  `Job.take_oldest_waiting_job`.
+- **"Shadow" names two things.** `Submission#shadow?` is a repair-assist copy;
+  a shadow job is the pool's second grading. Copies are no longer
+  shadow-graded (rev 2459), but the name still misleads; rename one (for
+  example `Submission#repair_copy?`) in a later phase.
+- **Migration 20261225120000 is not idempotent.** MySQL DDL is not
+  transactional: if one of its 17 statements fails, running it again fails on
+  the columns already added. Guard each with `column_exists?` /
+  `index_exists?` if it is ever rerun on a new deployment.
+- **`judge_workers.created_by_id` has no index.** The table holds a handful of
+  rows; add one if it grows.
+- **Creating a worker and rotating a token answer turbo_stream only**: with
+  JavaScript off the token (shown once) never appears. Add an HTML fallback
+  that renders the token page. `JudgeWorkersController#create`, `#rotate`.
+- **`Evaluator#input_redirect?` returns nil for an envelope without the
+  field** (the fallback to the language profile is gone). Only an envelope the
+  server did not validate lacks it; part of "the library trusts the job
+  description" above. Phase 2.
+- **`LiveWriter#testcase` does not check that the testcase belongs to the
+  job's dataset.** Progress already refuses a testcase id outside the job's
+  snapshot, so this is a second check only. `JudgePool::LiveWriter`.
+- **A dataset rejudge at `judge.shadow_share` above 0 builds one envelope per
+  shadowed submission inside the request** (the shadow enqueue runs after the
+  commit, in the same request). Move it to a background job if a large
+  rejudge gets slow. `ShadowGrading.enqueue`.
+- **An envelope that fails to build sends the submission to the legacy path
+  with only a warning in the log** (decision log 2026-12-25, entry 21). Count
+  these on the Graders page's health card so a pool-side bug is seen.
+  `Submission#pool_envelope`, `JudgePool::Health`.
+- **Retry writes no timeline event.** A conversion now does (`converted`, with
+  its reason); a Retry of an error job could add a `retried` event with the
+  admin. `Job#retry_from_error!`, `GradersController#retry_error_job`.
 
 ## Viva hidden from the problem list when the contest start moves after it began (found 2026-12-04)
 

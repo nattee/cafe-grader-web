@@ -92,33 +92,77 @@ of a rejudge or dataset regrade that went to the pool. Keep
 **Deploy order** (the first time, on each server):
 
 1. Migrate the web host's database (`bin/rails db:migrate`). The web host
-   goes first.
-2. **Restart every process that runs this code**: the web server, the Solid
-   Queue worker, and each legacy grader. These processes remember, from when
-   they started, whether the pool tables exist. A process started before the
-   migration keeps behaving as if they do not.
-3. Run `bin/rails judge:backfill_digests` once. It stores the SHA-256 of every
-   existing dataset and testcase file (the envelope names files by hash) and
-   prints how many files it handled. It is safe to run twice.
+   goes first. Do it outside busy hours: each change to the `jobs` table waits
+   for the transactions already open and holds up the queries that arrive
+   behind it.
+2. **Restart every process that runs this code**, on the web host and on
+   every judge host:
+   - the web server: `bin/rails restart` asks a Puma or Passenger server
+     started from this directory to restart (or restart it the way your host
+     runs it);
+   - the Solid Queue worker: restart its supervisor (`bin/jobs`, or the
+     service that runs it);
+   - each legacy grader process: on each judge host, `bin/rails runner
+     'Grader.restart'` stops that host's graders and starts the same number
+     again. The per-minute `Grader.watchdog` (`config/schedule.rb`) only
+     starts graders that are missing; it never restarts a running one.
+
+   Each of these processes remembers, from when it started, whether the pool
+   columns exist, and a process started before the migration keeps behaving
+   as if they do not. That is harmless while the dial is 0, but a legacy
+   grader that was not restarted does not see grade jobs when it decides
+   which grading of a submission is the current one. Restart all of them
+   before the dial ever leaves 0.
+3. `bin/rails judge:backfill_digests` is optional in phase 1. It stores the
+   SHA-256 of every existing dataset and testcase file (the envelope names
+   files by hash); nothing needs it while the dial is 0, because building an
+   envelope stores any digest that is missing. It reads every dataset and
+   testcase file, so run it outside busy hours. It is safe to stop and to run
+   again (it skips the files already done), and it prints how many files it
+   read, how many have no file in storage and how many failed.
 4. Check the Graders page: it should show the Judge Workers card and no red
    line.
 
 A legacy judge host can run the new code before its web host has migrated:
 the legacy path does not touch the new tables until they exist.
 
+**What to watch after the deploy:**
+
+- the log for `ActiveRecord::Deadlocked` on a submit. There should be none.
+  A submit that meets a deadlock is retried once by itself and logs
+  `add_judge_job: submission <id>: deadlock, retrying once`;
+- `[JudgeJobEvent]` warnings in the log: a timeline row that could not be
+  written (the grading itself goes on);
+- the size of the `judge_job_events` table: about two rows per legacy job
+  (its claim and its report), deleted with the jobs each night;
+- the health line on the Graders page.
+
 **A server with no Solid Queue worker must keep the dial at 0.** The sweep and
 the shadow cleanup are recurring Solid Queue tasks, in production only. The
 purge of a replaced dataset or testcase file is a delayed job
 (`JudgeFilePurgeJob`, 24 hours after the replacement) that runs wherever a
 Solid Queue worker runs, in any environment. Without the sweep a pool job
-whose worker vanished would never be taken back.
+whose worker vanished would never be taken back. Without any Solid Queue
+worker a replaced dataset or testcase file is never deleted from storage
+(before phase 1 it was deleted at once), so storage grows by each replaced
+file.
 
-**Rollback.** Set `judge.pool_share` and `judge.shadow_share` to 0 on the
-Configuration page. Waiting grade jobs are converted to legacy jobs at once.
-Jobs a worker holds finish, or are converted when their lease expires (about
-two minutes after the last renewal, plus up to one minute for the sweep).
-Shadow jobs already waiting are not converted: a shadow no worker takes within
-one hour ends by itself.
+**Rollback of the dial.** Set `judge.pool_share` and `judge.shadow_share` to 0
+on the Configuration page. Waiting grade jobs are converted to legacy jobs at
+once; one that this misses (a submit that read the dial just before the
+change, a Retry afterwards, a setting written outside the Configuration page)
+is converted by the sweep within a minute. Jobs a worker holds finish, or are
+converted when their lease expires (about two minutes after the last renewal,
+plus up to one minute for the sweep). Shadow jobs already waiting are not
+converted: a shadow no worker takes within one hour of being queued ends by
+itself.
+
+**Rollback of the code.** Going back to a release before phase 1 is safe with
+the dial at 0, and it keeps the new schema: the old code does not read the new
+columns and tables, and every new column allows NULL or has a default. Never
+run `bin/rails db:rollback` on these migrations while any process runs the new
+code: a process that has seen the pool columns keeps using them. If the schema
+must go, stop every process first.
 
 **Not in phase 1.** No worker program is shipped, so the dial stays at 0
 until phase 2.
@@ -182,7 +226,8 @@ Shown when there was a shadow grading in the last 7 days. See section 8.
 ### Errored jobs
 
 The list of errored jobs, with **Retry** and **Retry All**, applies to grade
-jobs too (section 6). **Clear All** also deletes their timelines.
+jobs too (section 6). **Clear All** also deletes their timelines; a job that
+someone retried while Clear All ran stays, with its timeline.
 
 ### The job page and its timeline
 
@@ -203,7 +248,9 @@ Every `job #<id>` link opens the job page. It shows:
   treat the file as private.
 
 Timelines are deleted with their job: finished jobs after a day, errored jobs
-after 30 days.
+after 30 days. The same nightly cleanup deletes timeline rows older than two
+days whose job is gone some other way (for example deleted by a host still on
+older code during a deploy).
 
 ## 6. Failure classes and what they stop
 
@@ -213,7 +260,7 @@ classes. The class decides what the server stops. Each class belongs to a
 
 | Class | Domain | What happens |
 |---|---|---|
-| `agent_exception`, `isolate_failed`, `timeout` | **job**: this submission against this dataset fails | The job goes back to waiting, tries used goes up by one, and this worker is kept off the job for 60 seconds (another worker gets it first; with one worker it may retry after that). When tries used reaches 3 the job ends in `error` and the student sees a grading error. Three job faults of one class from three different jobs of one dataset within 10 minutes quarantine the dataset. `timeout` is also what the sweep records when a job passes its ceiling. |
+| `agent_exception`, `isolate_failed`, `timeout` | **job**: this submission against this dataset fails | The job goes back to waiting, tries used goes up by one, and this worker is kept off the job for 60 seconds (another worker gets it first; with only one worker, that worker gets the job again after the 60 seconds). When tries used reaches 3 the job ends in `error` and the student sees a grading error. Three job faults of one class from three different jobs of one dataset within 10 minutes quarantine the dataset. `timeout` is also what the sweep records when a job passes its ceiling. |
 | `initializer_failed`, `hash_mismatch`, `bad_envelope` | **dataset**: every job of this dataset would fail | The dataset is quarantined. The job goes back to waiting; tries used does not change. |
 | `file_gone` | **dataset** | The server no longer holds a file the job names. The first time, the job ends and a new job is made from the files held now (tries used does not change, nothing is quarantined). If that new job reports `file_gone` too, the dataset is quarantined. A shadow job that reports `file_gone` just ends: its shadow result is marked failed and no new job is made. |
 | `missing_compiler`, `disk_full` | **worker**: this host is broken | The job goes back to waiting, tries used does not change, and the worker's last failure is recorded. By design the worker then pauses itself (automatic pause). |
@@ -237,11 +284,17 @@ only two names:
   nothing. A lease that ran out is the exception to the exception: if the dial
   no longer routes the submission to the pool, the job adds nothing and goes to
   the legacy graders. A shadow job's lease that ran out always adds one.
+  Once the claim count has reached 10, each of these that would add nothing
+  adds one all the same, so a worker that keeps taking a job and handing it
+  back ends it: after its tenth claim, three more such hand-backs end the job
+  in `error`.
 
 The job page shows both: `Claimed 4 times; 2 of 3 tries used`. **Retry** (on
 an errored job that is its submission's current grading and whose submission is
-not settled) sets tries used back to 0, clears the worker exclusions, and
-leaves the claim count as it is.
+not settled) sets tries used back to 0, clears the worker exclusions, deletes
+the results the failed attempt left, and leaves the claim count as it is. With
+the dial at 0 the retried job then goes to the legacy graders within a minute
+(the sweep).
 
 **Ceiling.** The ceiling is set per stage:
 
@@ -253,6 +306,11 @@ leaves the claim count as it is.
 
 The server uses the default checker (30 s) and initializer (120 s) timeouts
 here, because it cannot see a worker's own settings.
+
+Each stage's ceiling starts when the stage starts, but no event moves a job's
+deadline past its **hard cap**: the time of the claim plus all three ceilings
+above. A worker that keeps sending `compiled` or `run_started` cannot hold a
+job longer than that.
 
 ## 7. Quarantine
 
@@ -330,6 +388,15 @@ carries `Authorization: Bearer <token>`, `X-Judge-Protocol: 1` and
 A request about a job the worker no longer holds (lease expired, another
 worker, ceiling passed, the submission was rejudged) gets **409** and changes
 nothing; a worker must stop working on that job.
+
+**Bounds.** A request body over 2 MB gets **413** before the server reads it.
+Per worker and per web process, at most 5 heartbeats, 200 progress requests
+and 100 completes a second (and 20 claims) are answered; beyond that **429**.
+One claim of a job stores at most (testcases × 3 + 100) progress events; a
+progress request that would go past that is refused whole with **422**. A
+correct worker stays far below all of these. A progress, complete or release
+that meets a database deadlock or lock timeout gets **503** with
+`Retry-After: 1` and has written nothing; the worker sends it again.
 
 The full contract, with every field, is the Swagger document **Judge API v1**
 at `/api-docs` on the server (generated from the specs in
