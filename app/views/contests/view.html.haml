@@ -14,4 +14,5 @@
 
 .card.card-shadow
   .card-body
+    = render 'contests/help_window_note', contest: @contest
     = render partial: 'report/score_table', locals: {problems: @problems, link_for_data: view_query_contest_path(@contest), contest_id: @contest.id  }

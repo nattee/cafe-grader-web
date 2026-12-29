@@ -97,6 +97,12 @@ student nothing (since 2026-09-09).
 
 ## Entries
 
+### 2026-12-29 — AI help asked after a contest no longer lowers the contest score
+**platform code (price / access policy)** · master 2464
+- **Problem observed:** a contest's Watch page showed a student 100 points of AI help on one problem while that student's contest stat page showed 9 requests (90 points). The Watch page (`Contest#score_report`) summed every comment on a submission made inside the contest window, whenever the comment was created; the stat page counted requests by request time. The tenth request was made in normal mode 20 days after the exam, on an exam submission, and moved the score from 10 to 0. In that contest 4 students had made such a late request; one score changed.
+- **Change:** `Contest#score_report` counts AI help only when the request was made inside the student's own window (contest start minus their start offset to stop plus their extra time), the rule hint reveals already followed, and only `llm_assist` rows (a staff comment on a submission was deducted too if it carried a cost; `Comment.llm_assists_for_submissions`, used by the plain Best Score report, got the same kind filter). The deduction cap is applied to that in-window total, as before. The student's contest stat page uses the same window and the contest's problems, and its "Subs" row counts submissions. The Watch page, the contest-scoped Best Score report and the contest stat page carry a note: deductions count only help used during the contest. The price, the spending limit and what a student sees during a contest are unchanged (while a contest runs, every request on an in-window submission is inside the window already).
+- **Outcome / status:** tests pass; on a copy of production the affected score reads 10 again. Committed on the 4.11.0 line (rev 2464) and merged into master and chula_cp, so chula_cp gets this fix without judge pool phase 1; not yet deployed.
+
 ### 2026-11-24 — An AI answer opened in a new tab shows as a page
 **platform code (display only)** · master 2337
 - **Problem observed:** "View" on an AI answer opens a popup. Opened in a new tab (or clicked before the page finished loading) it was a plain page request, which had no view: a server error, 9 times on cedt during the 2026-11-21 exam.

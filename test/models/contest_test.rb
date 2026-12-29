@@ -388,6 +388,35 @@ class ContestTest < ActiveSupport::TestCase
     assert_equal 150, row["total_cost_#{pid}"].to_f
   end
 
+  test "score_report counts AI help asked inside the student's window, not help asked after the contest" do
+    c = contests(:contest_a)
+    c.update_columns(start: 2.hours.ago, stop: 5.minutes.ago)
+    contests_users(:james_in_contest_a).update!(extra_time_second: 660)
+    pid = problems(:prob_add).id
+    sub = scored_sub(users(:james), problems(:prob_add), c.start + 5.minutes, 20)
+    9.times { charge_ai(sub, 10).update_columns(created_at: c.start + 10.minutes) }
+    charge_ai(sub, 10).update_columns(created_at: 2.minutes.ago)       # inside james's extra time
+    row = c.score_report[:score]['james']
+    assert_equal 10, row["llm_count_#{pid}"]
+    assert_equal 0, row["final_score_#{pid}"].to_f
+
+    Comment.where(commentable: sub).order(:id).last.update_columns(created_at: c.stop + 20.days)
+    row = c.score_report[:score]['james']
+    assert_equal 9, row["llm_count_#{pid}"]
+    assert_equal 90, row["llm_cost_#{pid}"].to_f
+    assert_equal 10, row["final_score_#{pid}"].to_f, 'full score 100 - 90 = 10; the late request changes nothing'
+  end
+
+  test "score_report does not deduct a staff comment on a submission" do
+    c = contests(:contest_a)
+    pid = problems(:prob_add).id
+    sub = scored_sub(users(:james), problems(:prob_add), c.start + 5.minutes, 80)
+    sub.comments.create!(user: users(:admin), kind: 'comment', status: 'ok', cost: 30, title: 't', body: 'b')
+    row = c.score_report[:score]['james']
+    assert_nil row["llm_cost_#{pid}"]
+    assert_equal 80, row["final_score_#{pid}"].to_f
+  end
+
   test "score_report counts a hint revealed in the student's extra time but not one before the start" do
     c = contests(:contest_a)
     c.update_columns(start: 2.hours.ago, stop: 5.minutes.ago)

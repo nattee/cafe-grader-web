@@ -30,7 +30,7 @@
           .col-6.text-secondary.text-end
             Subs
           .col-6
-            = @summary[:count]
+            = @summary[:subs]
         .row
           .col-6.text-secondary.text-end
             Solved/Attempted Problem
@@ -50,6 +50,10 @@
           .row.mt-2
             .col
               = render partial: 'comments/llm_usage_by_model', locals: {rows: @llm_usage}
+        - if @contest
+          .row.mt-2
+            .col
+              = render 'contests/help_window_note', contest: @contest
 
 
         -# contest info (if exists)
