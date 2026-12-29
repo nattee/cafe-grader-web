@@ -1,0 +1,12 @@
+-# Which help a contest's deduction counts — shown wherever a contest's
+-# deducted scores are (Watch, contest-scoped Best Score, a student's contest
+-# stat page), because normal mode lets a student ask for AI help on a contest
+-# submission long after the contest. Local: contest.
+.small.text-secondary.mb-2.d-flex.align-items-start.gap-1.help-window-note
+  %span.mi.md-18 info
+  %span
+    Deductions count only hints revealed and AI help asked
+    %strong during the contest
+    (#{contest.start.strftime('%Y-%m-%d %H:%M')}–#{contest.stop.strftime('%Y-%m-%d %H:%M')}#{', plus each student\'s own start offset and extra time' if contest.per_user_windows?}),
+    on this contest's problems. Help used before or after it does not change these scores.
+    = contest.deduction_cap ? "The deduction cap (#{contest.deduction_cap} per problem) applies to that total." : 'This contest has no deduction cap.'

@@ -34,14 +34,33 @@ class UserAdminStatControllerTest < ActionDispatch::IntegrationTest
   test "the contest variant keeps only requests made inside the contest window" do
     james   = users(:james)
     contest = contests(:contest_a)                       # 1 hour ago → 3 hours from now; james is a member
-    assist(submissions(:add1_by_james), 'm1', user: james, created_at: Time.zone.now)
-    assist(submissions(:add1_by_james), 'm1', user: james, created_at: 2.days.ago)
+    in_contest = submissions(:add1_by_james).dup
+    in_contest.assign_attributes(submitted_at: 10.minutes.ago, number: nil)
+    in_contest.save!(validate: false)
+    assist(in_contest, 'm1', user: james, created_at: Time.zone.now)
+    assist(in_contest, 'm1', user: james, created_at: 4.hours.from_now)   # asked after the contest, on a contest submission
+    assist(submissions(:add1_by_james), 'm1', user: james, created_at: Time.zone.now)  # asked now, on a 2019 submission
     sign_in_as("admin", "admin")
     get stat_contest_user_admin_path(james, contest_id: contest.id)
     assert_response :success
     assert_select ".llm-usage-table tbody tr", count: 1
     assert_select ".llm-usage-table tbody tr td", text: "1"
     assert_select ".row", text: /AI Assist\s+1\s*$/m
+    assert_select ".help-window-note", text: /during the contest/
+  end
+
+  test "Subs counts submissions, Attempted counts problems" do
+    james = users(:james)
+    2.times do
+      s = submissions(:add1_by_james).dup
+      s.assign_attributes(submitted_at: 10.minutes.ago, number: nil)
+      s.save!(validate: false)
+    end
+    sign_in_as("admin", "admin")
+    get stat_contest_user_admin_path(james, contest_id: contests(:contest_a).id)
+    assert_response :success
+    assert_select ".row", text: /Subs\s+2\s*$/m
+    assert_select ".row", text: %r{Solved/Attempted Problem\s+0/1}m
   end
 
   # --- Hints row: what the user revealed, not what they wrote ---

@@ -224,12 +224,19 @@ class Contest < ApplicationRecord
   end
 
   def user_submissions(user)
-    cu = contests_users.where(user: user).take
-    actual_start = start - cu.start_offset_second.second
-    actual_stop = stop + cu.extra_time_second.second
+    window = window_for(user)
     Submission.regular.where(user: user, problem: problems)
-      .where('submitted_at >= ?', actual_start)
-      .where('submitted_at <= ?', actual_stop)
+      .where('submitted_at >= ?', window.begin)
+      .where('submitted_at <= ?', window.end)
+  end
+
+  # One member's own window: start minus their start offset to stop plus
+  # their extra time. Submissions, hint reveals and AI-help requests count
+  # for the contest only inside it (#submissions and #score_report apply the
+  # same bounds per row in SQL).
+  def window_for(user)
+    cu = contests_users.where(user: user).take
+    (start - cu.start_offset_second.to_i.second)..(stop + cu.extra_time_second.to_i.second)
   end
 
   # Open viva sessions of this contest: still :submitted, not archived, on
@@ -290,7 +297,15 @@ class Contest < ApplicationRecord
       .group('submissions.user_id,submissions.problem_id')
       .select('MAX(submissions.points) as max_score, submissions.user_id, submissions.problem_id')
 
-    llm_assist_count = subs.joins(:comments).group(:user_id, :problem_id)
+    # AI help counts only when it was ASKED inside the student's own window,
+    # like a hint reveal: a request made after the contest on a contest
+    # submission (normal mode allows it) must not change the contest score —
+    # one such request, 20 days after DS Quiz 3, took a score from 10 to 0.
+    # Only llm_assist rows: a staff comment on a submission is not help bought.
+    llm_assist_count = subs.joins(:comments).where(comments: { kind: 'llm_assist' })
+      .where('comments.created_at >= DATE_SUB(?, INTERVAL start_offset_second SECOND)', start)
+      .where('comments.created_at <= DATE_ADD(?, INTERVAL extra_time_second SECOND)', stop)
+      .group(:user_id, :problem_id)
       .select('SUM(comments.cost) as llm_cost')
       .select('COUNT(comments.id) as llm_count')
       .select('user_id', 'problem_id')
