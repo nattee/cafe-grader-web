@@ -49,7 +49,7 @@ class Comment < ApplicationRecord
   scope :hints, -> { where(kind: HINT_KIND.keys) }
 
   scope :llm_assists_for_submissions, ->(submissions) {
-    Comment.where(commentable: submissions, commentable_type: 'Submission').group(:commentable_id)
+    Comment.where(kind: 'llm_assist', commentable: submissions, commentable_type: 'Submission').group(:commentable_id)
   }
 
   # AI-assist requests made on `submissions` (a relation), attributed to the

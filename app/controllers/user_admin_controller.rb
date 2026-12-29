@@ -547,25 +547,30 @@ class UserAdminController < ApplicationController
 
     # for action stat and user_stat
     def build_stat
-      range = (@contest.start)..(@contest.stop) if @contest
+      # In a contest the page counts exactly what the Watch page deducts
+      # (Contest#score_report): help on the contest's problems, used inside
+      # this student's own window (start offset and extra time included).
+      range = @contest.window_for(@user) if @contest
 
       # Hints the user REVEALED (comment_reveals), not hints they authored: the
       # old `Comment.chargeable_for` count went by comments.user_id — the hint's
-      # author — so this row was blank on every student's page. In a contest,
-      # only reveals inside its window.
+      # author — so this row was blank on every student's page.
       reveals = CommentReveal.joins(:comment).where(user_id: @user.id, comments: {kind: Comment::HINT_KIND.keys})
-      reveals = reveals.where(created_at: range) if @contest
+      if @contest
+        reveals = reveals.where(created_at: range,
+                                comments: {commentable_type: 'Problem', commentable_id: @contest.problems.select(:id)})
+      end
 
       # AI-assist requests on this user's submissions, by model — attributed to
-      # the submission owner (who is charged), not to whoever pressed Get; in a
-      # contest, only requests made inside its window.
-      assists = Comment.llm_assists_on(Submission.where(user_id: @user.id))
+      # the submission owner (who is charged), not to whoever pressed Get.
+      assists = Comment.llm_assists_on(@contest ? @submission : Submission.where(user_id: @user.id))
       assists = assists.where(created_at: range) if @contest
       @llm_usage = assists.usage_by_model
 
       # count solve / attempted
       max_score = @submission.group(:problem_id).pluck('problem_id, max(points) as max_point')
-      @summary = {count: max_score.count,
+      @summary = {subs: @submission.count,
+                  count: max_score.count,
                   solve: max_score.select { |x| x[1] == 100 }.count,
                   hint: reveals.count,
                   llm_assist: @llm_usage.sum(&:requests)}

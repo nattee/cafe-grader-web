@@ -19,6 +19,8 @@
       = link_to path, class: 'btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1' do
         %span.mi.md-18 close
         Clear contest
+  - if local_assigns[:show_deduction_cap]
+    = render 'contests/help_window_note', contest: c
 - elsif @report_contest_ignored
   .alert.alert-warning.border-0.shadow-sm.mb-3.d-flex.align-items-start.gap-2{role: 'alert'}
     %span.mi.text-warning warning

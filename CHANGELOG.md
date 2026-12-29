@@ -10,6 +10,25 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ## [Unreleased]
 
+### Fixed
+
+- **AI help asked after a contest no longer lowers the contest score** (rev 2464).
+  The Watch page and the contest-scoped Best Score report deducted every comment
+  on a submission made inside the contest, whenever the comment was written.
+  Normal mode lets a student ask for AI help on an old contest submission, so a
+  request made weeks later lowered the exam score (one student of a 2026-10
+  quiz went from 10 to 0). Both now count AI help only when it was asked inside
+  the student's own window (start offset and extra time included), as hints
+  already were, and only AI-help rows: a staff comment on a submission is never
+  deducted (the plain Best Score report had the same gap). The deduction cap
+  applies to that in-window total. A note under the contest name on those
+  pages states the rule.
+- **A student's contest stat page agrees with the Watch page** (rev 2464).
+  "Subs" showed the number of problems attempted, not submissions; it now shows
+  submissions. Hints and AI Assist count help on the contest's problems inside
+  the student's own window; before, they used the contest's plain start and stop
+  and help on any problem.
+
 ## [4.11.0] — 2026-12-25
 
 ### Security
