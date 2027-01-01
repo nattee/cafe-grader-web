@@ -162,6 +162,19 @@ design on 2027-01-01 (the spec's decision log has the entry of that date):
    the phase-3 plan lowers it below every live job (decided 2027-01-01).
 5. **The legacy job pick forces its index** (rev 2457).
 
+## Deployed 2027-01-01
+
+Pushed and deployed by the pipeline to all 11 hosts the same evening (the
+`chula_cp` hosts at the merge of that day, the `master` hosts at the commit
+before it). Checked read-only on each afterwards: the expected commit, no
+local change, no pending migration, the pool columns present, both dials 0,
+no worker registered, graders and Solid Queue restarted after the migration,
+the lease sweep and the legacy reclaim recorded within the last ten minutes
+on every host that runs Solid Queue, and no error line in the judge logs or
+the main web host's server log since the restart. No student had submitted
+on any host by then, so the first real submission after the deploy was still
+to be watched.
+
 ## Not proven on this machine
 
 
