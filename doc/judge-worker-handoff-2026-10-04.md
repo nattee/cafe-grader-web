@@ -42,6 +42,21 @@ cold: one for the pre-phase-0 hardening fixes (§3), one for the spec revision
   Uploaded checkers and dataset initializers run in the sandbox. The job
   chain, the `jobs` table and the worker's HTTP calls are unchanged; there
   is still no agent, no judge API and no `grade` job kind.
+- **Phase 1 is built (2026-12-25), approved by dae, pushed and running on
+  every host of the deploy matrix since 2027-01-01; not yet in a release.**
+  It is the server side of the pool: the `grade` job kind, the judge API
+  (`/judge/v1`), leases and the sweep, fault handling, quarantine, the
+  Graders page cards, and shadow grading. Both dials
+  (`judge.pool_share`, `judge.shadow_share`) are 0 and there is still no
+  agent, so every submission is graded by the legacy path. The commits are
+  `hg log -r 'desc("judge pool phase 1")'` on `master`. Plan:
+  `docs/superpowers/plans/2026-12-25-judge-pool-phase-1.md`; its ledger
+  (`…-phase-1-ledger.md`) holds the replay table, the decisions dae approved,
+  the deploy record, what was not proven, and the open points for phase 2.
+  Operator reference: `doc/Judge-Worker-Pool.md`. Leftovers:
+  `doc/backlog.md`, section "Judge pool phase 1". **Next: the phase-2 plan
+  (the agent).** Before its initializer task: count the initializer exits
+  again over a teaching week (ledger, "Initializer census").
 - **Deploying phase 0 is done on this fleet** (2026-12-23/24). A host that
   joins later, or another deployment, needs the same steps on each judge
   host: `engine:namecheck` on the server first, then `engine:detect
