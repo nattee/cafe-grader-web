@@ -55,13 +55,14 @@ module Replay
                                         new_status: 'exception', new_gc: e.message }
           ensure
             # Judge Job rows reference the submission by integer `arg` (no FK), so
-            # they are NOT cascade-destroyed with the problem — delete them here.
-            Job.where(arg: fresh.id).delete_all if fresh
+            # they are NOT cascade-destroyed with the problem — delete them here,
+            # with their timeline rows.
+            JudgeJobEvent.delete_jobs_with_events(Job.where(arg: fresh.id)) if fresh
             report[:replayed] += 1
           end
         end
       ensure
-        clone&.destroy   # cascades datasets/testcases/submissions/evaluations + purges blobs
+        clone&.destroy   # cascades datasets/testcases/submissions/evaluations; dataset and testcase files are purged 24 h later (JudgeFilePurgeJob)
         GraderProcess.where(box_id: ReplayGrader::REPLAY_BOX_ID,
                             worker_id: ReplayGrader::REPLAY_WORKER_ID).delete_all
       end
@@ -130,7 +131,7 @@ module Replay
     # Destroy every throwaway artifact (backstop for interrupted runs).
     def purge!
       Submission.joins(:user).where(users: { login: 'replay_bot' }).find_each do |s|
-        Job.where(arg: s.id).delete_all   # judge jobs have no FK to the submission
+        JudgeJobEvent.delete_jobs_with_events(Job.where(arg: s.id)) # judge jobs have no FK to the submission
         s.destroy
       end
       # the dedicated replay grader_process row (created by ReplayGrader)

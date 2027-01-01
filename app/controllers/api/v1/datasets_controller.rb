@@ -84,7 +84,7 @@ class Api::V1::DatasetsController < Api::V1::BaseController
     att = ActiveStorage::Attachment.where(record: @dataset, id: params[:attachment_id]).first
     render_not_found("File") and return unless att
 
-    att.purge
+    att.destroy   # not purge: the file stays 24 h (JudgePool::FileRetention)
     @dataset.reload
     @dataset.save if @dataset.update_main_filename
     @dataset.invalidate_worker

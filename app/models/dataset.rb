@@ -2,7 +2,8 @@ class Dataset < ApplicationRecord
   include Auditable
   audited only: %i[problem_id name time_limit memory_limit
                    score_type evaluation_type score_param
-                   main_filename initializer_filename network_access]
+                   main_filename initializer_filename network_access
+                   judge_quarantined_at judge_quarantine_reason]
 
   belongs_to :problem
 
@@ -51,7 +52,7 @@ class Dataset < ApplicationRecord
   end
 
   # How per-testcase scores aggregate into the submission's final grade.
-  # Computed in app/engine/scorer.rb (sum_of_all_testcases, group_min, raw_sum).
+  # Computed in app/models/score_math.rb (sum_of_all_testcases, group_min, raw_sum).
   # Quick reference:
   #   sum         weighted sum / total weight × 100 (default)
   #   group_min   IOI/ICPC subtask style — a group earns only as much as its weakest case
@@ -61,10 +62,10 @@ class Dataset < ApplicationRecord
                            raw_sum: 2
                          }, prefix: :st
 
-  has_one_attached :checker
-  has_many_attached :managers       # additional files for compile process (these files are VISIBLE to the user's submission)
-  has_many_attached :initializers   # additional files for initialization of testcases
-  has_many_attached :data_files     # additional files when running
+  has_one_attached :checker, dependent: false   # the blob is purged 24 h after it is detached (config/initializers/judge_file_retention.rb)
+  has_many_attached :managers, dependent: false       # additional files for compile process (these files are VISIBLE to the user's submission)
+  has_many_attached :initializers, dependent: false   # additional files for initialization of testcases
+  has_many_attached :data_files, dependent: false     # additional files when running
 
   # Runs BEFORE validation so the presence check below sees the
   # auto-picked main_filename. update_main_filename: when managers

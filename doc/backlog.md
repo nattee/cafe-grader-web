@@ -22,6 +22,147 @@ Conventions:
 
 ---
 
+## Judge pool phase 1 — open points for phase 2 and later (2026-12-25)
+
+Phase 1 (the server side of the judge worker pool) is built; the design is
+`docs/superpowers/specs/2026-10-04-judge-worker-pool-design.md`, the operator
+reference `doc/Judge-Worker-Pool.md`, the plan and ledger next to the design.
+Nothing below changes what runs while `judge.pool_share` and
+`judge.shadow_share` are 0.
+
+- **A submission whose job description cannot be built goes to the legacy
+  path** (a testcase with no attached file, an unusable file name, a manager
+  problem with no submission filename). Before phase 4 retires the legacy
+  path each case needs its own answer on the pool. `Submission#add_judge_job`,
+  `JudgePool::EnvelopeStore`.
+- **The ceiling assumes the default checker and initializer timeouts** (30 s,
+  120 s), because the server cannot see a worker's `agent.yml`. Phase 2:
+  `cafe-judge check` refuses larger values, or the heartbeat reports them and
+  `JudgePool::Ceiling` uses them.
+- **A source above 256 KB is still inline** (up to the model's 1,000,000
+  bytes). Reopen if claim replies of that size show up in the stress run.
+- **A host with no Solid Queue worker** never runs the lease sweep and never
+  purges detached dataset files; it must keep the dial at 0. The health line
+  says so when the sweep has not run.
+- **Initializer exit status is not judged** on the legacy path. On the pool
+  path a non-zero exit will be `initializer_failed` (a dataset fault) when
+  the agent lands in phase 2, only if the census of `init finished` lines
+  (ledger) explains the non-zero exits it finds.
+- **The library trusts the job description** (`CafeJudge::Envelope`): the
+  server validates it before storing, but the library's own check of names
+  and limits, and using the option list without re-splitting it, wait for
+  phase 2. The rest of the phase-0 points (a whole-job driver, built-in
+  comparisons outside the box, no `checker_sandbox: false` in the agent, the
+  directory layout passed in, one output directory per grading) are listed in
+  "Judge sandboxes — follow-ups" and "Uploaded checkers in the sandbox".
+- **Found by the re-review of the final fixes (2026-12-25), none of it reachable
+  while both dials are 0:**
+  - A lease that ran out on a job the dial no longer routes is normally handed
+    to the legacy graders; once its claim count is 10 or more the claims cap
+    spends a try first, and the third such expiry ends the job in a grading
+    error. That expiry path should skip the claims cap. `JudgePool::Sweep`.
+  - Two rejudges of one submission at the same instant can leave a waiting
+    `grade` job that is not the submission's current job. The claim refuses it
+    for ever, so it stays in `wait`. End such a row as superseded where it is
+    met under its lock (`JudgePool::Claim#take`, `JudgeRouting.convert_to_legacy!`).
+  - A request body sent in chunks is read whole before the 2 MB check answers
+    413. Put a body limit for `/judge` in the web server in front of the app.
+  - The nightly removal of timeline rows whose job is gone stops at the first
+    batch with no old row and trusts the time a worker sent; clamp that time
+    when it is stored, or compare on the server's own time. `JudgeJobEvent`.
+  - The legacy job pick forces `index_jobs_on_status_priority_id`. A grader
+    process that saw the index and then loses it (dropped or renamed while it
+    runs) fails every pick until it restarts. Never drop that index while
+    graders run.
+  - A submit whose transaction deadlocks twice in a row is saved with no job,
+    and nothing picks it up afterwards (before this phase every failure of
+    job creation had the same end). A sweep for submissions in `submitted`
+    with no waiting job would close it.
+  - No test pins the primary-key form of the evaluations delete, of
+    `JudgePool::Attempt.clear!` and of `ShadowGrading.supersede_for!`; the
+    two-thread test only fails if `Job.supersede!` goes back to a range update.
+  - The sweep's search for waiting jobs the dial no longer routes compares
+    language names in SQL without regard to letter case and in Ruby exactly;
+    `JudgeRouting.reconcile!` covers the difference.
+- **No rate limit on failed bearer tokens.** `/judge/v1` answers 401 as fast as
+  it is asked; the token is 32 random bytes, so guessing is not a risk, but a
+  flood of bad requests costs one indexed lookup each. Add a per-IP limit
+  with the first deployment on an open network.
+  `Judge::V1::BaseController#authenticate_worker!`.
+- **The files endpoint serves any blob that has a digest row to any valid
+  worker**, not only hashes named by a job that worker holds (spec §14).
+  Dataset and testcase files and submission sources are in that set. Reopen
+  when workers are no longer all trusted alike. `Judge::V1::FilesController`,
+  `BlobDigest`.
+- **A lost file-purge job is never reclaimed.** A detached dataset or testcase
+  file is purged by a job scheduled 24 hours ahead (`JudgeFilePurgeJob`); if
+  that job row is lost (queue database reset) the blob stays for good. A
+  nightly sweep of blobs that have a digest row and no attachment would close
+  it. Small.
+- **`JudgePool::Quarantine.list` runs one query per quarantined dataset** (the
+  last three failure reports), at most 100 datasets. Fine at the sizes seen;
+  fold into one query if the list ever grows.
+- **Shadow priority** is one below its live job's, so a fresh submission's
+  shadow runs ahead of live pool rejudges and dataset regrades and takes worker
+  slots. Keep `judge.shadow_share` low while `judge.pool_share` is above 0, or
+  lower the shadow priority in a later phase. For dae to decide (decision log
+  2026-12-25, entry 38).
+- **The judge API rate limits count per web process** (claims 20, heartbeats
+  5, progress 200, completes 100 a second), not per deployment. Enough to stop
+  a loop; revisit if a shared cache store arrives.
+
+Found by the final review of phase 1 (2026-12-25) and left for later:
+
+- **Finished Solid Queue jobs are never cleared** (Solid Queue 1.1.5 needs a
+  recurring `SolidQueue::Job.clear_finished_in_batches`). Older than the pool,
+  but the one-minute sweep adds 1,440 rows a day on every host, about four
+  times today's growth. dae picks the retention, because the Solid Queue page
+  shows that history. `config/recurring.yml`.
+- **A legacy grader not restarted after the migration is invisible.** It keeps
+  `Job.pool_schema?` false, so once grade jobs exist it ignores them when it
+  decides which grading of a submission is current (a rejudge sent to the pool
+  would not stop it). The deploy order says to restart every process; a health
+  line listing grader processes started before the migration, shown before
+  the dial leaves 0, would make it checkable. Needs a recorded start time per
+  grader process. `GraderProcess`, `JudgePool::Health`.
+- **No switch to turn the legacy timeline off.** The legacy claim and report
+  each insert a `judge_job_events` row, synchronously (rescued if it fails).
+  Nothing protects a grader if that insert is slow, for example while a future
+  `ALTER` of the table waits for a metadata lock. A setting that skips the
+  legacy `JudgeJobEvent.append` would. `Job#report`,
+  `Job.take_oldest_waiting_job`.
+- **"Shadow" names two things.** `Submission#shadow?` is a repair-assist copy;
+  a shadow job is the pool's second grading. Copies are no longer
+  shadow-graded (rev 2459), but the name still misleads; rename one (for
+  example `Submission#repair_copy?`) in a later phase.
+- **Migration 20261225120000 is not idempotent.** MySQL DDL is not
+  transactional: if one of its 17 statements fails, running it again fails on
+  the columns already added. Guard each with `column_exists?` /
+  `index_exists?` if it is ever rerun on a new deployment.
+- **`judge_workers.created_by_id` has no index.** The table holds a handful of
+  rows; add one if it grows.
+- **Creating a worker and rotating a token answer turbo_stream only**: with
+  JavaScript off the token (shown once) never appears. Add an HTML fallback
+  that renders the token page. `JudgeWorkersController#create`, `#rotate`.
+- **`Evaluator#input_redirect?` returns nil for an envelope without the
+  field** (the fallback to the language profile is gone). Only an envelope the
+  server did not validate lacks it; part of "the library trusts the job
+  description" above. Phase 2.
+- **`LiveWriter#testcase` does not check that the testcase belongs to the
+  job's dataset.** Progress already refuses a testcase id outside the job's
+  snapshot, so this is a second check only. `JudgePool::LiveWriter`.
+- **A dataset rejudge at `judge.shadow_share` above 0 builds one envelope per
+  shadowed submission inside the request** (the shadow enqueue runs after the
+  commit, in the same request). Move it to a background job if a large
+  rejudge gets slow. `ShadowGrading.enqueue`.
+- **An envelope that fails to build sends the submission to the legacy path
+  with only a warning in the log** (decision log 2026-12-25, entry 21). Count
+  these on the Graders page's health card so a pool-side bug is seen.
+  `Submission#pool_envelope`, `JudgePool::Health`.
+- **Retry writes no timeline event.** A conversion now does (`converted`, with
+  its reason); a Retry of an error job could add a `retried` event with the
+  admin. `Job#retry_from_error!`, `GradersController#retry_error_job`.
+
 ## Viva hidden from the problem list when the contest start moves after it began (found 2026-12-04)
 
 **What happened.** In the 2110328 grader final (contest 52, viva problem 2040),
@@ -976,6 +1117,11 @@ envelope carries the per-language values (§6.3, §9.4); phase 0 collects
 today's constants into a `LanguageProfile` registry (slice 0.4) and the
 `languages` columns are slice 1.8, optional within phase 1.
 
+**Phase 1 built 2026-12-25 without slice 1.8** (the plan left it out: it
+changes nothing on the wire). Reopen it with phase 2, or after: the envelope
+already carries the per-language values, so the `languages` columns can be
+filled from `CafeJudge::LanguageProfile` without a protocol change.
+
 
 Decided, not deprioritized: each of these stays closed until its **Reopen
 when** condition is met. Reviewed 2026-09-02 with dae.
@@ -1522,3 +1668,7 @@ submissions "Go" button replaced by the select2 chooser; users-page drift
 Two tests skipped on hunches were both wrong diagnoses and are un-skipped. All
 lessons live in CLAUDE.md "Testing Notes". Leftover UI question: the user-edit
 page's second submit button outside the form via `form=`.
+
+### Scoring: dataset with no testcase group
+
+Scoring: a dataset whose testcases all have no group, or whose groups are all 0 or below with a no-group testcase sorting first, ends in a grading error (legacy: NoMethodError, three tries, then the generic error; pool: ScoreMath::NoGroup, ends at once; both kept from the legacy scorer, pinned 2026-12-25); decide whether to score it as one group.

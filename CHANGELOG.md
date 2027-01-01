@@ -10,7 +10,109 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ## [Unreleased]
 
+### Added
+
+- **Judge worker pool operator reference** (judge pool phase 1, rev 2454).
+  `doc/Judge-Worker-Pool.md` explains, for an operator who has not read the design, what
+  phase 1 ships (the server side only: no worker program yet, so the dial stays at 0),
+  the four `judge.*` settings, every card and control of the Graders page, the health
+  lines and what to do for each, the failure classes, quarantine, shadow grading, the
+  two job counters, the deploy order (migrate the web host first, restart every
+  process, run `judge:backfill_digests` once), the rollback (dial to 0), and the table
+  that maps each `worker.yml` key to its future `agent.yml` key. It now also names the
+  command that restarts each kind of process, says what to watch after the deploy,
+  how to roll the code back (keep the schema; never `db:rollback` under the new code),
+  that the digest backfill is optional in phase 1, and the judge API's bounds (rev 2461).
+
+- **"Judge API v1" at `/api-docs`** (judge pool phase 1, rev 2454). The Swagger page now
+  offers a second document, the contract a judge worker uses against `/judge/v1`
+  (heartbeat, claim, files, progress, complete, release), generated from the specs in
+  `spec/requests/judge/v1/`. The existing student API document is unchanged.
+
+- **Shadow grading** (judge pool phase 1, rev 2451). With the new setting
+  `judge.shadow_share` (0 to 100, default 0) that share of the submissions the legacy
+  graders grade for real is also graded by the judge worker pool in the background. The
+  pool's result is stored apart (table `shadow_gradings`, kept 90 days), compared with
+  the live result when both are final, and never touches the submission, its
+  evaluations or its jobs; a rejudge drops the old shadow. The Graders page gets a
+  Shadow Grading card (counts per comparison and state for 7 days, and the mismatches
+  with links to the submission and to the shadow result page, live against shadow per testcase; rev 2452). At 0 nothing changes.
+  A repair-assist copy of a submission is never shadow-graded (rev 2459).
+
+- **Judge pool on the Graders page** (judge pool phase 1, rev 2449). A health line
+  at the top (the lease sweep and the legacy reclaim last run, waiting jobs with no
+  worker connected, jobs that need a capability no worker has with a *Send to legacy*
+  button, a worker that lost its network gate, datasets held out of the pool); a Judge
+  Workers card per worker with its versions, capabilities, runners, free disk,
+  heartbeat, current jobs and last failure, and a menu to pause (with a reason),
+  resume, edit limits, rotate the token or revoke, which now updates the card without
+  a reload; the quarantined datasets with their reason, waiting jobs and *Release*;
+  a fourth "Grade" tile in Queue Status; and a timeline page for any job (legacy jobs
+  too) with a download of the stored job envelope. On a database that has not been
+  migrated the page is unchanged.
+
+- **One-minute lease sweep for judge worker jobs** (judge pool phase 1, rev 2445). The
+  new recurring task `judge_lease_sweep` takes back `grade` jobs whose lease expired or
+  whose ceiling passed (returned to the queue, or a grading error on the third try), and
+  the new table `judge_task_runs` records when each recurring task last finished (it
+  also wraps `grader_job_reclaim`). It needs a Solid Queue worker on the web host; a host
+  without one must keep the dial at 0. Each run also sends up to 100 waiting `grade` jobs
+  the dial no longer selects to the grader processes (a Retry after the dial went to 0, a
+  setting written by hand), so none is left waiting for a worker that will never come;
+  a job's deadline can never be moved past a cap fixed when it was claimed; and from a
+  job's 10th claim on, each hand-back uses one of its 3 tries, so a worker that keeps
+  handing a job back ends it at the 12th claim (rev 2458).
+
+- **Judge workers can claim `grade` jobs** (judge pool phase 1, rev 2438). The judge API
+  gains `POST /judge/v1/claim`: a worker takes up to 16 waiting `grade` jobs it is able
+  to run, each held under a 120-second lease that a heartbeat renews, with a per-stage
+  ceiling on how long the job may run. Nothing changes at dial 0, where no `grade` job
+  is ever created.
+
+- **Judge API, `/judge/v1`** (judge pool phase 1, rev 2436). The server now answers
+  the HTTP API a remote judge worker will use: a heartbeat that returns the
+  worker's policy, and a file download by SHA-256, each behind the worker's own
+  bearer token and a protocol-version check. Its Swagger document is at
+  `/api-docs`, "Judge API V1 Docs". No worker program uses it yet, and nothing
+  changes for a deployment that issues no token. It refuses a request body over 2 MB
+  (413) before reading it, limits each worker's heartbeats (5 a second), progress
+  reports (200) and completes (100) as it limits claims (429), and stores at most
+  (testcases x 3 + 100) progress events per attempt (422) (rev 2458).
+
+- **Four `judge.*` settings, the dial for judge workers** (judge pool phase 1, rev 2434).
+  `judge.pool_share` and `judge.shadow_share` (0 to 100), `judge.pool_languages`
+  and `judge.pool_problems` (comma-separated lists, empty means no narrowing)
+  say which submissions a judge worker will grade. All are 0 or empty, so
+  nothing changes: leave them at 0 until a judge worker is installed. Do not
+  change them during a contest or on an exam day. Lowering the share hands
+  the submissions still waiting for a worker back to the grader processes.
+
+- **`bin/rails judge:backfill_digests`** (judge pool phase 1, rev 2431). Stores the
+  SHA-256 of every dataset and testcase file in a new `blob_digests` table, so a
+  later job description can name files by hash. It prints the count, the bytes
+  read and the seconds; a file missing from storage is counted and skipped, and
+  it is safe to run twice. Run it once after deploying (optional while the dial is 0:
+  an envelope stores a missing digest itself). A file that fails to read for another
+  reason is counted as `blobs that failed` and the run goes on (rev 2459).
+
+- **Judge workers and their tokens on the Graders page** (judge pool phase 1, rev 2428).
+  An admin can register a judge worker, rotate its token (the old one keeps
+  working for 10 minutes), revoke it, and pause or resume it. A token is
+  shown once; only its digest is stored. Creating, rotating and revoking are
+  in the audit log. There is no worker program yet, so this changes nothing
+  about grading.
+
 ### Fixed
+
+- **Graders page, Judge Workers card: a worker that stopped reporting is no longer
+  shown as active** (judge pool phase 1, rev 2467). A worker with no heartbeat in the
+  last 60 seconds has a grey *not connected* badge; only a connected worker that is
+  neither paused nor revoked is *active*. Also: a worker paused by an admin and by
+  itself shows both reasons on one line (the whole text on hover), the free-disk and
+  version figures no longer wrap, a worker that never reported a version shows a dash
+  instead of `agent ? protocol ?`, and the line `<n> datasets are held out of the
+  pool` is amber, not red, because its card on the same page lists each dataset with
+  *Release*.
 
 - **AI help asked after a contest no longer lowers the contest score** (rev 2464).
   The Watch page and the contest-scoped Best Score report deducted every comment
@@ -28,6 +130,14 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
   submissions. Hints and AI Assist count help on the contest's problems inside
   the student's own window; before, they used the contest's plain start and stop
   and help on any problem.
+
+### Changed
+
+- **A replaced or deleted dataset or testcase file is removed from storage 24
+  hours later, not at once** (judge pool phase 1, rev 2431). This covers a
+  dataset's checker, managers, initializers and data files and a testcase's
+  input and answer files. The removal is a background job, so a host with no
+  Solid Queue worker never removes them.
 
 ## [4.11.0] — 2026-12-25
 

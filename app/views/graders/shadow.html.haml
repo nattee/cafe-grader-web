@@ -1,0 +1,79 @@
+= render 'application/breadcrumb', steps: [ { label: 'Grader Processes', path: grader_processes_path, icon: resource_icon_name(Grader) }, { label: "Shadow grading ##{@row.id}" } ]
+
+-# The pool's result of a submission beside the live one. Numbers, fixed words and
+-# ids only (no login, no name); everything escaped by HAML.
+- cell = ->(live, shadow) { live.to_s == shadow.to_s ? '' : 'table-warning fw-semibold' }
+.grader-management-wrapper
+  .d-flex.flex-wrap.justify-content-between.align-items-center.gap-2.mb-3
+    %h2.fw-bold.text-dark.mb-0.font-monospace= "Shadow grading ##{@row.id}"
+    = link_to mdi(:arrow_back, 'me-1') + 'Graders', grader_processes_path, class: 'btn btn-outline-secondary btn-flex'
+
+  .card.shadow-sm.mb-4#shadow-summary
+    .card-body
+      %table.table.table-condense.align-middle.mb-0
+        %thead
+          %tr.text-secondary.small
+            %th
+            %th Live
+            %th Shadow (pool)
+        %tbody
+          %tr
+            %th State
+            %td= @sub ? @sub.status : 'submission gone'
+            %td= @row.status
+          %tr
+            %th Points
+            %td= @sub&.points
+            %td{class: cell.call(@sub&.points&.to_d, @row.points&.to_d)}= @row.points
+          %tr
+            %th Grading text
+            %td.font-monospace= @sub&.grader_comment
+            %td.font-monospace{class: cell.call(@sub&.grader_comment, @row.grader_comment)}= @row.grader_comment
+          %tr
+            %th Comparison
+            %td{colspan: 2}= @row.diff_verdict || 'not compared yet'
+      .mt-3
+        - if @sub
+          = link_to "Submission ##{@sub.id}", submission_path(@sub.id), data: {turbo: 'false'}
+        - if @job_exists
+          %span.ms-3= link_to "Shadow job ##{@row.job_id} timeline", job_grader_processes_path(id: @row.job_id), data: {turbo: 'false'}
+        - else
+          %span.ms-3.text-secondary the shadow job row has been cleaned away
+      - if @row.failure.present?
+        .mt-2.small
+          %span.text-secondary Failure:
+          = @row.failure['class']
+          = @row.failure['result'].presence || @row.failure['message']
+
+  .card.shadow-sm.mb-4#shadow-testcases
+    .card-body
+      %h5.fw-bold.text-dark Per testcase
+      .table-responsive
+        %table.table.table-hover.table-condense.align-middle.mb-0
+          %thead
+            %tr.text-secondary.small
+              %th Testcase
+              %th Live result
+              %th Shadow result
+              %th Live score
+              %th Shadow score
+              %th Live time
+              %th Shadow time
+              %th Live memory
+              %th Shadow memory
+          %tbody
+            - rows = @testcases.map { |id, code_name, group, num| [id, code_name.presence || "##{id} (group #{group}, #{num})"] }
+            - rows += @deleted_ids.sort.map { |id| [id, "testcase #{id} (deleted)"] }
+            - rows.each do |id, label|
+              - l = @live[id] || {}
+              - s = @shadow_evals[id] || {}
+              %tr
+                %td= label
+                %td{class: cell.call(l['result'], s['result'])}= l['result']
+                %td{class: cell.call(l['result'], s['result'])}= s['result']
+                %td{class: cell.call(l['score']&.to_d, s['score']&.to_d)}= l['score']
+                %td{class: cell.call(l['score']&.to_d, s['score']&.to_d)}= s['score']
+                %td.text-secondary= l['time']
+                %td.text-secondary= s['time']
+                %td.text-secondary= l['memory']
+                %td.text-secondary= s['memory']

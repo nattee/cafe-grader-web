@@ -19,6 +19,8 @@ module AuditLogsHelper
       label_for(log, fallback) { |cp| "#{cp.contest&.name} / #{cp.problem&.name}" }
     when 'ContestUser'
       label_for(log, fallback) { |cu| "#{cu.contest&.name} / #{cu.user&.login}" }
+    when 'JudgeWorker'
+      label_for(log, fallback) { |w| w.name }
     else
       fallback
     end
@@ -52,6 +54,12 @@ module AuditLogsHelper
       bulk_badge 'person_remove', 'remove user'
     when 'remove_problem'
       bulk_badge 'library_books', 'remove problem'
+    when 'judge_quarantine'
+      bulk_badge 'block', 'judge quarantine'
+    when 'judge_quarantine_release'
+      bulk_badge 'lock_open', 'judge quarantine release'
+    when 'send_to_legacy'
+      bulk_badge 'undo', 'send to legacy'
     when 'move_up'
       bulk_badge 'arrow_upward', 'move up'
     when 'move_down'
@@ -82,6 +90,12 @@ module AuditLogsHelper
       icon_badge 'published_with_changes', 'viva grade made current', 'bg-warning-subtle text-warning-emphasis'
     when 'viva_retake_grant'
       icon_badge 'restart_alt', 'viva attempt allowed', 'bg-warning-subtle text-warning-emphasis'
+    when 'create_worker'
+      icon_badge 'add_circle', 'judge worker created', 'bg-success-subtle text-success-emphasis'
+    when 'rotate_token'
+      icon_badge 'key', 'token rotated', 'bg-warning-subtle text-warning-emphasis'
+    when 'revoke_token'
+      icon_badge 'key_off', 'token revoked', 'bg-danger-subtle text-danger-emphasis'
     else
       badge action, 'bg-secondary-subtle text-secondary-emphasis'
     end

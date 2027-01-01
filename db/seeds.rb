@@ -239,6 +239,34 @@ CONFIGURATIONS =
    },
 
    {
+     key: 'judge.pool_share',
+     value_type: 'integer',
+     default_value: '0',
+     description: "The share, from 0 to 100, of submissions graded by a judge worker instead of a grader process (chosen by submission number, so the same submission always goes the same way). Leave it at 0 until a judge worker is installed. Do not change this during a contest or on an exam day."
+   },
+
+   {
+     key: 'judge.pool_languages',
+     value_type: 'string',
+     default_value: '',
+     description: "Comma-separated language names; when not empty, only submissions in these languages can go to a judge worker. Do not change this during a contest or on an exam day."
+   },
+
+   {
+     key: 'judge.pool_problems',
+     value_type: 'string',
+     default_value: '',
+     description: "Comma-separated problem ids; when not empty, only submissions to these problems can go to a judge worker. Do not change this during a contest or on an exam day."
+   },
+
+   {
+     key: 'judge.shadow_share',
+     value_type: 'integer',
+     default_value: '0',
+     description: "The share, from 0 to 100, of submissions that a judge worker also grades as a silent second copy, kept only to compare with the real result. Do not change this during a contest or on an exam day."
+   },
+
+   {
      key: 'viva.practice_daily_start_limit',
      value_type: 'integer',
      default_value: '3',

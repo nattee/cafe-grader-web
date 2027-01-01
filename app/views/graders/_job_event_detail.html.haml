@@ -1,0 +1,40 @@
+-# The payload of one timeline event, per type. Payload text comes from a
+-# worker: printed with `=` or inside content_tag(:pre), never as markup.
+- p = e.payload.is_a?(Hash) ? e.payload : {}
+- case e.event_type
+- when 'testcase'
+  .small
+    = "testcase #{p['testcase_id']}: #{p['result']}"
+    = " | cpu #{p['cpu_ms'] || p['time_ms']} ms" if p['cpu_ms'] || p['time_ms']
+    = " | wall #{p['wall_ms']} ms" if p['wall_ms']
+    = " | #{p['memory_kb']} KB" if p['memory_kb']
+    = " | score #{p['score']}" if p['score']
+  - %w[result_text isolate_message].each do |k|
+    - if p[k].present?
+      .small.text-secondary= "#{k.tr('_', ' ')}: #{p[k]}"
+- when 'failed'
+  .small
+    %strong= "#{p['class']}"
+    = "(phase #{p['phase']})" if p['phase']
+    = "testcase #{p['testcase_id']}" if p['testcase_id']
+  - if p['message'].present?
+    = content_tag(:pre, p['message'].to_s, class: 'small mb-1')
+  - if p['exception'].present?
+    = content_tag(:pre, p['exception'].to_s, class: 'small mb-1')
+  - if p['isolate_meta'].is_a?(Hash)
+    .small.text-secondary= "isolate: #{p['isolate_meta']['status']} #{p['isolate_meta']['message']}"
+  - if p['agent_log_tail'].present?
+    %details.small
+      %summary Agent log tail
+      = content_tag(:pre, p['agent_log_tail'].to_s, class: 'small mb-1')
+- when 'compiled'
+  .small= "compiled#{" in #{p['elapsed_ms']} ms" if p['elapsed_ms']}"
+  - if p['compiler_message'].present?
+    = content_tag(:pre, p['compiler_message'].to_s, class: 'small mb-1')
+- when 'run_started'
+  .small= "#{p['runners']} runners" if p['runners']
+- when 'note'
+  = content_tag(:pre, p['text'].to_s, class: 'small mb-1')
+- else
+  - p.each do |k, v|
+    .small= "#{k}: #{v}"

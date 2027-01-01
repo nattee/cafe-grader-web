@@ -1,0 +1,79 @@
+= render 'application/breadcrumb', steps: [ { label: 'Grader Processes', path: grader_processes_path, icon: resource_icon_name(Grader) }, { label: "Job ##{@job.id}" } ]
+
+.grader-management-wrapper
+  .d-flex.flex-wrap.justify-content-between.align-items-center.gap-2.mb-3
+    %h2.fw-bold.text-dark.mb-0.font-monospace= "Job ##{@job.id}"
+    .d-flex.gap-2
+      - if @pool && @job.has_envelope.to_i == 1
+        = link_to mdi(:download, 'me-1') + 'Envelope (JSON)', job_envelope_grader_processes_path(id: @job.id), class: 'btn btn-outline-primary btn-flex', data: {turbo: 'false'}
+      = link_to mdi(:arrow_back, 'me-1') + 'Graders', grader_processes_path, class: 'btn btn-outline-secondary btn-flex'
+
+  .card.shadow-sm.mb-4#job-summary
+    .card-body
+      %dl.row.mb-0
+        %dt.col-sm-3 Kind
+        %dd.col-sm-9= @job.job_type
+        %dt.col-sm-3 State
+        %dd.col-sm-9= @job.status
+        - if @job.result.present?
+          %dt.col-sm-3 Result
+          %dd.col-sm-9= @job.result
+        - if @job.arg
+          %dt.col-sm-3 Submission
+          %dd.col-sm-9= link_to "##{@job.arg}", submission_path(@job.arg), data: {turbo: 'false'}
+        - if @pool
+          %dt.col-sm-3 Attempts
+          %dd.col-sm-9
+            = "Claimed #{pluralize(@job.attempts, 'time')}; #{@job.spent_attempts} of #{JudgePool::MAX_ATTEMPTS} tries used"
+          %dt.col-sm-3 Generation
+          %dd.col-sm-9= @current_generation ? 'current' : 'superseded by a newer grading of this submission'
+          - if @dataset
+            %dt.col-sm-3 Dataset
+            %dd.col-sm-9
+              = link_to (@dataset.name.presence || "dataset #{@dataset.id}"), edit_dataset_path(@dataset), data: {turbo: 'false'}
+              - if @dataset.judge_quarantined_at
+                %span.badge.text-bg-warning quarantined
+          - if @job.judge_worker_id
+            %dt.col-sm-3 Worker
+            %dd.col-sm-9= @event_workers[@job.judge_worker_id] || "worker #{@job.judge_worker_id}"
+        - if @job.grader_process_id
+          %dt.col-sm-3 Grader process
+          %dd.col-sm-9= "##{@job.grader_process_id}"
+        %dt.col-sm-3 Created
+        %dd.col-sm-9= l(@job.created_at, format: :long)
+
+  .card.shadow-sm.mb-4#job-timeline
+    .card-body
+      %h5.fw-bold.text-dark.mb-3 Timeline
+      - if !@pool
+        .text-secondary This database has no job timeline yet (run the migrations)
+      - elsif @events.empty?
+        .text-secondary No events recorded for this job.
+      - else
+        .table-responsive
+          %table.table.table-hover.table-condense.align-middle.mb-0
+            %thead
+              %tr.text-secondary.small
+                %th Time
+                %th Claim
+                %th Worker
+                %th Type
+                %th Detail
+            %tbody
+              - shown_day = nil
+              - gap_done = false
+              - @events.each do |e|
+                - if @events_hidden > 0 && e.id > @events_gap_after && !gap_done
+                  - gap_done = true
+                  %tr#events-gap
+                    %td.text-secondary.small.text-center{colspan: 5}= "#{@events_hidden} events not shown"
+                %tr{id: "event-#{e.id}"}
+                  %td.text-nowrap.small
+                    - day = e.at.to_date
+                    = l(e.at, format: (day == shown_day ? '%H:%M:%S' : '%Y-%m-%d %H:%M:%S'))
+                    - shown_day = day
+                  %td.small= e.attempt
+                  %td.small= @event_workers[e.judge_worker_id]
+                  %td
+                    %span.badge{class: (%w[failed swept].include?(e.event_type) ? 'text-bg-danger' : 'text-bg-secondary')}= e.event_type
+                  %td= render 'job_event_detail', e: e

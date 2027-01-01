@@ -266,7 +266,7 @@ class ProblemImporter
       @log << "Found the main file [#{fn}]"
       @got << fn
       # delete existing
-      @dataset.managers.each { |f| f.purge if f.filename == Pathname.new(fn).basename }
+      @dataset.managers.each { |f| f.destroy if f.filename == Pathname.new(fn).basename }
       @dataset.reload
 
       # add new file
@@ -291,7 +291,7 @@ class ProblemImporter
       else
         managers_fn[basename] = true
         # delete existing
-        @dataset.managers.each { |f| f.purge if f.filename == basename }
+        @dataset.managers.each { |f| f.destroy if f.filename == basename }
         @dataset.reload
 
         @dataset.managers.attach(io: File.open(fn), filename: basename)
@@ -328,7 +328,7 @@ class ProblemImporter
       else
         initializers_fn[basename] = true
         # delete existing
-        @dataset.initializers.each { |f| f.purge if f.filename == basename }
+        @dataset.initializers.each { |f| f.destroy if f.filename == basename }
         @dataset.reload
 
         @dataset.initializers.attach(io: File.open(fn), filename: basename)
@@ -359,7 +359,7 @@ class ProblemImporter
         @log << "  ERROR: multiple data files of the same name #{basename}"
       else
         seen[basename] = true
-        @dataset.data_files.each { |f| f.purge if f.filename == basename }
+        @dataset.data_files.each { |f| f.destroy if f.filename == basename }
         @dataset.reload
         @dataset.data_files.attach(io: File.open(fn), filename: basename)
       end

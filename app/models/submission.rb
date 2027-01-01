@@ -75,6 +75,8 @@ class Submission < ApplicationRecord
 
   before_validation :assign_language
   before_save :assign_latest_number_if_new_recond
+  # shadow grading: the live result just became final, so a shadow graded earlier can be compared
+  after_commit :diff_shadow_gradings, if: -> { saved_change_to_status? && GRADING_FINAL_STATUSES.include?(status) && ShadowGrading.usable? }
 
   validates_length_of :source, maximum: 1_000_000, allow_blank: true, message: 'code too long, the limit is 1,000,000 bytes'
   validate :must_have_valid_problem
@@ -200,12 +202,87 @@ class Submission < ApplicationRecord
 
   def shadow? = repaired_from_id.present?
 
-  def add_judge_job(dataset = problem.live_dataset, priority = 0)
-    Job.supersede!(self)
-    evaluations.delete_all
-    self.update(status: 'submitted', points: nil, grader_comment: nil, graded_at: nil)
-    Job.add_grade_submission_job(self, dataset, priority)
+  # Starts a new grading generation and returns its Job. One transaction:
+  # supersede, delete evaluations, reset the submission, create the job, point
+  # current_job_id at it (only once the pool columns exist; a legacy host may
+  # run this before its web host has migrated). `route:` is nil (ask the dial)
+  # or :legacy (never asks the dial); `resnapshot_of:` is the pool job this
+  # generation renews the snapshot of (spec 7.8 T11). Returns the new job: a `grade` job when
+  # the dial selects the submission, else the legacy compile job.
+  #
+  # LOCKS: every write in the transaction names its rows by primary key (or is
+  # an insert), so it holds no gap lock: under REPEATABLE READ a range write on
+  # a secondary index (supersede by `arg`, the evaluations delete by
+  # `submission_id`) held to the commit made two submits at the same moment
+  # deadlock on each other's job insert. The envelope (reads, and digest rows
+  # that are facts whatever happens next) is built before the transaction.
+  # When this is the outermost transaction a deadlock is retried once; inside
+  # a caller's transaction it is raised (that transaction is gone).
+  def add_judge_job(dataset = problem.live_dataset, priority = 0, route: nil, resnapshot_of: nil)
+    # the dial, read once: the route decision and the shadow decision both use it
+    settings = (route.nil? && dataset && Job.pool_schema?) ? JudgeRouting.settings : nil
+    pool = settings && JudgeRouting.pool?(self, dataset, settings: settings)
+    outermost = !self.class.connection.transaction_open?
+    built = false
+    envelope = nil
+    tries = 0
+    begin
+      tries += 1
+      unless built
+        envelope = pool ? pool_envelope(dataset, priority) : nil
+        built = true
+      end
+      job = transaction do
+        Job.supersede!(self)
+        eval_ids = Evaluation.where(submission_id: id).pluck(:id)
+        Evaluation.where(id: eval_ids).delete_all if eval_ids.any?
+        self.update(status: 'submitted', points: nil, grader_comment: nil, graded_at: nil)
+        job = nil
+        if envelope
+          begin
+            job = Job.add_grade_job(self, dataset, priority, envelope: envelope, resnapshot_of: resnapshot_of)
+          rescue ActiveRecord::TransactionRollbackError
+            raise # the transaction is gone (deadlock, lock wait)
+          rescue StandardError => e
+            Rails.logger.warn "judge pool: submission #{id} goes to the legacy path: #{e.class}: #{e.message}"
+          end
+        end
+        job ||= Job.add_grade_submission_job(self, dataset, priority)
+        update_column(:current_job_id, job.id) if Job.pool_schema? && job.persisted?
+        job
+      end
+    rescue ActiveRecord::Deadlocked
+      raise unless outermost && tries == 1
+      Rails.logger.warn "add_judge_job: submission #{id}: deadlock, retrying once"
+      retry
+    end
+    # T16 and T2, after the live transaction (and any outer one) has committed,
+    # so the live transaction holds no shadow statement: the shadow rows of the
+    # generation being replaced are over (by primary key), and a share of legacy
+    # submissions gets a shadow job. Both rescued: a shadow never stops or delays
+    # the live grading. At share 0 neither is issued (no query on the legacy
+    # path; the recurring cleanup settles rows left by an earlier share).
+    if settings.nil? || settings.shadow_share > 0
+      ActiveRecord.after_all_transactions_commit do
+        ShadowGrading.after_live_generation(self, dataset, job, settings: settings)
+      end
+    end
+    job
   end
+
+  # The envelope of a `grade` job for this submission, or nil: ruling 4,
+  # whatever the dial says, a submission the envelope cannot be built for
+  # (NotPoolable, a file missing from storage, ...) is graded (and reported to
+  # the student) by the legacy path.
+  def pool_envelope(dataset, priority)
+    JudgePool::EnvelopeStore.build(self, dataset, priority: priority)
+  rescue ActiveRecord::TransactionRollbackError
+    raise # a caller's transaction is gone (deadlock, lock wait)
+  rescue StandardError => e
+    Rails.logger.warn "judge pool: submission #{id} goes to the legacy path: #{e.class}: #{e.message}"
+    nil
+  end
+  private :pool_envelope
 
   # nil viva_archived_at means this is the canonical/active viva submission
   # for its (user, problem); a non-nil timestamp means an admin has set the
@@ -657,4 +734,11 @@ class Submission < ApplicationRecord
   end
 
   public
+
+  private
+
+  # after_commit callback; never raises (diff_pending_for rescues); one indexed query
+  def diff_shadow_gradings
+    ShadowGrading.diff_pending_for(id)
+  end
 end

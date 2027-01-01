@@ -27,23 +27,24 @@ task :check do
 end
 
 namespace :swagger do
-  desc "Fail if swagger/v1/swagger.yaml is stale (API specs changed without rswag:specs:swaggerize)"
+  desc "Fail if swagger/v1/swagger.yaml or swagger/judge/v1.yaml is stale (API specs changed without rswag:specs:swaggerize)"
   task :verify do
-    path = Rails.root.join("swagger/v1/swagger.yaml")
-    before = File.read(path)
+    paths = %w[swagger/v1/swagger.yaml swagger/judge/v1.yaml].map { |f| Rails.root.join(f) }
+    before = paths.map { |path| File.exist?(path) ? File.read(path) : nil }
 
     puts "(regenerating via rswag:specs:swaggerize to compare...)"
     unless system("bin/rails", "rswag:specs:swaggerize", out: File::NULL)
       abort "swagger:verify FAILED: rswag:specs:swaggerize itself failed — are the API specs failing?"
     end
 
-    if File.read(path) == before
-      puts "swagger:verify: #{path.relative_path_from(Rails.root)} is up to date"
+    stale = paths.each_index.reject { |i| File.exist?(paths[i]) && File.read(paths[i]) == before[i] }
+    if stale.empty?
+      paths.each { |path| puts "swagger:verify: #{path.relative_path_from(Rails.root)} is up to date" }
     else
-      # the regenerated (correct) file is left in place on purpose: to fix
-      # the failure, just review and commit it
-      abort "swagger:verify FAILED: swagger/v1/swagger.yaml was stale. " \
-            "It has now been regenerated — review and commit it."
+      # the regenerated (correct) files are left in place on purpose: to fix
+      # the failure, just review and commit them
+      abort "swagger:verify FAILED: #{stale.map { |i| paths[i].relative_path_from(Rails.root) }.join(', ')} was stale. " \
+            "Regenerated — review and commit."
     end
   end
 end

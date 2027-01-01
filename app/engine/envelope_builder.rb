@@ -48,12 +48,13 @@ class EnvelopeBuilder
 
   UNUSABLE_NAME_MESSAGE_FOR_USER = "This problem's dataset has a file name the grader cannot use; ask the staff to fix it."
 
-  def initialize(submission, dataset, testcases: nil, files: false, digest: BLOB_SHA256)
+  def initialize(submission, dataset, testcases: nil, files: false, digest: BLOB_SHA256, priority: 0)
     @sub = submission
     @dataset = dataset
     @testcases = testcases
     @files = files
     @digest = digest
+    @priority = priority
   end
 
   # The language section of a built-in program of engine:langcheck
@@ -67,6 +68,7 @@ class EnvelopeBuilder
   end
 
   def build
+    preload_files if @files
     check_names!
     {
       'protocol' => PROTOCOL,
@@ -130,7 +132,26 @@ class EnvelopeBuilder
 
   def language = @sub.language
 
-  def testcase_list = @testcases || @dataset.testcases.display_order.to_a
+  def testcase_list = (@testcase_list ||= @testcases || @dataset.testcases.display_order.to_a)
+
+  # Files form only (the legacy form's queries stay as they were): load every
+  # attachment and blob once, and the stored digests in one query, instead of
+  # a handful of queries per testcase.
+  def preload_files
+    preloader = ActiveRecord::Associations::Preloader
+    preloader.new(records: testcase_list, associations: { inp_file_attachment: :blob, ans_file_attachment: :blob }).call
+    preloader.new(records: [@dataset], associations: {
+      checker_attachment: :blob, managers_attachments: :blob,
+      initializers_attachments: :blob, data_files_attachments: :blob
+    }).call
+    return unless @digest == BlobDigest.method(:sha256_for)
+
+    blobs = testcase_list.flat_map { |tc| [tc.inp_file_attachment, tc.ans_file_attachment] }
+    blobs += [@dataset.checker_attachment, *@dataset.managers_attachments,
+              *@dataset.initializers_attachments, *@dataset.data_files_attachments]
+    ids = blobs.compact.map(&:blob_id)
+    @known_digests = BlobDigest.where(blob_id: ids).pluck(:blob_id, :sha256).to_h
+  end
 
   # As Evaluator#execute reads it: a judge host running this code on a
   # database not yet migrated to the column (2026-12-02) must still grade.
@@ -138,8 +159,9 @@ class EnvelopeBuilder
 
   def job_section
     {
-      'kind' => 'grade', 'shadow' => false,
-      'cost' => { 'testcases' => testcase_list.size, 'time_limit' => time_limit },
+      'kind' => 'grade', 'shadow' => false, 'priority' => @priority,
+      'cost' => { 'testcases' => testcase_list.size, 'time_limit' => time_limit,
+                  'estimate_s' => testcase_list.size * time_limit },
       'requires' => requires
     }
   end
@@ -185,7 +207,8 @@ class EnvelopeBuilder
       'name' => name, 'pretty_name' => pretty_name,
       'exec_filename' => profile.exec_filename,
       'need_cg' => profile.need_cg,
-      'isolate_options' => profile.isolate_options,
+      'isolate_options' => profile.isolate_options.split,
+      'input_redirect' => profile.input_redirect,
       'process_limit' => profile.process_limit,
       'compile_process_limit' => profile.compile_process_limit,
       'compile_timeout_s' => compile_limit,
@@ -224,7 +247,7 @@ class EnvelopeBuilder
 
   def file_ref(attachment)
     blob = attachment.blob
-    { 'sha256' => @digest.call(blob), 'bytes' => blob.byte_size }
+    { 'sha256' => (@known_digests&.[](blob.id) || @digest.call(blob)), 'bytes' => blob.byte_size }
   end
 
   def testcase_section(tc)

@@ -15,6 +15,10 @@
       = link_to mdi(:queue, 'me-1') + 'Solid Queue', queues_grader_processes_path, class: 'btn btn-outline-primary btn-flex'
       = link_to mdi(:refresh, 'me-1') + 'Refresh', grader_processes_path(limit: (@submission_limit unless @submission_limit == 20)), class: 'btn btn-primary btn-flex'
 
+  - if @judge_pool
+    #judge-health-slot
+      = render 'judge_health'
+
   .row.gx-3
     -# ==========================================
     -# ---------- Left Column -------------------
@@ -31,19 +35,25 @@
               %h5.fw-bold.text-dark.mb-0 Queue Status
               .text-secondary.small Jobs waiting to be processed
 
+          - tile = @judge_pool ? 'col-3' : 'col-4'
           .row.g-3
-            .col-4
+            %div{class: tile}
               .card.border-0.bg-info-subtle.text-center.p-3.rounded-3
                 .fw-bold.h3.mb-1.text-info-emphasis= @wait_count['compile'] || 0
                 .text-secondary.small Compile
-            .col-4
+            %div{class: tile}
               .card.border-0.bg-warning-subtle.text-center.p-3.rounded-3
                 .fw-bold.h3.mb-1.text-warning-emphasis= @wait_count['evaluate'] || 0
                 .text-secondary.small Evaluate
-            .col-4
+            %div{class: tile}
               .card.border-0.bg-success-subtle.text-center.p-3.rounded-3
                 .fw-bold.h3.mb-1.text-success-emphasis= @wait_count['score'] || 0
                 .text-secondary.small Score
+            - if @judge_pool
+              %div{class: tile}
+                .card.border-0.bg-primary-subtle.text-center.p-3.rounded-3#grade-tile
+                  .fw-bold.h3.mb-1.text-primary-emphasis= @wait_count['grade'] || 0
+                  .text-secondary.small Grade
 
       -# Background-Workers Card: single landing for "is anything else
       -# broken right now?" Surfaces Solid Queue failures, stuck viva
@@ -119,7 +129,11 @@
                 %tbody
                   - @error_jobs.each do |job|
                     %tr
-                      %td= job.id
+                      %td
+                        - if @judge_pool
+                          = link_to job.id, job_grader_process_path_for(job.id), data: {turbo: 'false'}
+                        - else
+                          = job.id
                       %td
                         %span.badge.text-bg-secondary= job.job_type
                       %td
@@ -213,6 +227,14 @@
     -# ---------- Right Column ------------------
     -# ==========================================
     .col-md-6
+      - if @judge_pool
+        = render 'judge_workers', card: @judge_card
+        #judge-quarantine-slot
+          - if @quarantined.any?
+            = render 'judge_quarantine', quarantined: @quarantined
+        - if @shadow_card
+          = render 'judge_shadow', card: @shadow_card
+
       -# Recent Submissions Card
       .card.shadow-sm.mb-4
         .card-body

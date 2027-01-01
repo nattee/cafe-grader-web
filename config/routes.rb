@@ -417,9 +417,36 @@ Rails.application.routes.draw do
       post 'clear_all_error_jobs'
       get 'stuck_viva_turns'
       get 'viva_alerts'
+      # judge pool (phase 1): job timeline, envelope download, the two bulk actions
+      get 'jobs/:id', action: :job, as: :job
+      get 'shadow/:id', action: :shadow, as: :shadow
+      get 'jobs/:id/envelope', action: :envelope, as: :job_envelope
+      post 'send_to_legacy'
+      post 'release_dataset/:dataset_id', action: :release_dataset, as: :release_dataset
     end
   end
 
+
+  # ---- Judge API (remote judge workers; its own bearer token, not the JWT user API) ----
+  namespace :judge do
+    namespace :v1 do
+      post 'heartbeat', to: 'heartbeats#create'
+      post 'claim', to: 'claims#create'
+      post 'jobs/:id/progress', to: 'jobs#progress', as: :job_progress
+      post 'jobs/:id/complete', to: 'jobs#complete', as: :job_complete
+      post 'jobs/:id/release', to: 'jobs#release', as: :job_release
+      get 'files/:sha256', to: 'files#show', as: :file, constraints: { sha256: /[^\/]+/ }
+    end
+  end
+
+  resources :judge_workers, only: %i[create update] do
+    member do
+      post :rotate
+      post :revoke
+      post :pause
+      post :resume
+    end
+  end
 
   # See how all your routes lay out with "rake routes"
 

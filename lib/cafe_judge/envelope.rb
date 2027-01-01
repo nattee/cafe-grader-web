@@ -22,8 +22,21 @@ module CafeJudge
       end
     end
 
-    LanguageInfo = Data.define(:name, :pretty_name, :exec_filename, :need_cg, :isolate_options,
-                               :process_limit, :compile_process_limit, :compile_timeout_s, :compile_wall_s)
+    LanguageInfo = Data.define(:name, :pretty_name, :exec_filename, :need_cg, :isolate_options, :input_redirect,
+                               :process_limit, :compile_process_limit, :compile_timeout_s, :compile_wall_s) do
+      # The language's isolate options as the one string the command line
+      # is built from: the wire list's elements joined by a single space.
+      def isolate_options
+        value = to_h.fetch(:isolate_options)
+        value.is_a?(Array) ? value.join(' ') : value
+      end
+
+      # The wire form: one option per element.
+      def isolate_option_list
+        value = to_h.fetch(:isolate_options)
+        value.is_a?(Array) ? value : value.to_s.split
+      end
+    end
 
     TestcaseInfo = Data.define(:id, :num, :code_name, :group, :weight, :input, :answer) do
       # The directory name of the testcase; the same rule as Testcase#get_name_for_dir
@@ -42,7 +55,12 @@ module CafeJudge
     # Raises Invalid, listing every schema error. Uses the json-schema gem
     # when it can be loaded; the agent has none in phase 0, so otherwise a
     # small built-in walk of the same schema (required, type, enum, items,
-    # $ref, allOf) does the check.
+    # $ref, allOf, anyOf, bounds, pattern, string lengths) does the check.
+    #
+    # A schema pattern is ECMA-262, where ^ and $ anchor the whole string; a
+    # Ruby Regexp (the gem's too) anchors a line, so "<hash>\n" would match
+    # "^[0-9a-f]{64}$". The schema therefore also gives each hash its exact
+    # length, and the walker reads a leading ^ and a trailing $ as \A and \z.
     def self.validate!(hash, files: false)
       hash = stringify(hash)
       fragment = files ? '#/definitions/envelope_files' : '#/definitions/envelope'
@@ -115,6 +133,10 @@ module CafeJudge
         if (types = schema['type'])
           return out + ["#{path}: expected #{Array(types).join(' or ')}"] unless Array(types).any? { |t| match?(value, t) }
         end
+        if schema['pattern'] && value.is_a?(String) && !value.match?(pattern(schema['pattern']))
+          out << "#{path}: #{value.inspect} does not match #{schema['pattern']}"
+        end
+        out.concat(length_errors(value, schema, path)) if value.is_a?(String)
         out << "#{path}: #{value.inspect} is not one of #{schema['enum'].inspect}" if schema['enum'] && !schema['enum'].include?(value)
         out.concat(object_errors(value, schema, path)) if value.is_a?(Hash)
         if value.is_a?(Array) && schema['items']
@@ -124,6 +146,19 @@ module CafeJudge
       end
 
       private
+
+      # ECMA-262 anchors: a leading ^ is the start of the string, a trailing
+      # (unescaped) $ its end.
+      def pattern(src)
+        (@patterns ||= {})[src] ||= Regexp.new(src.sub(/\A\^/) { '\A' }.sub(/(?<!\\)\$\z/) { '\z' })
+      end
+
+      def length_errors(value, schema, path)
+        out = []
+        out << "#{path}: shorter than #{schema['minLength']}" if schema['minLength'] && value.length < schema['minLength']
+        out << "#{path}: longer than #{schema['maxLength']}" if schema['maxLength'] && value.length > schema['maxLength']
+        out
+      end
 
       def any_of_errors(value, schema, path)
         alts = schema['anyOf']

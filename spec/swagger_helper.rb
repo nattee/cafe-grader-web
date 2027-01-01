@@ -235,5 +235,163 @@ RSpec.configure do |config|
     }
   }
 
+  config.openapi_specs["judge/v1.yaml"] = {
+    openapi: "3.0.1",
+    info: {
+      title: "Cafe Grader Judge API",
+      version: "v1",
+      description: "API a remote judge worker uses to report itself and fetch files. Authenticated by a per-worker bearer token."
+    },
+    paths: {},
+    servers: [
+      { url: "{server}", variables: { server: { default: "https://your-server.example.com", description: "Server URL" } } }
+    ],
+    components: {
+      securitySchemes: { bearer: { type: :http, scheme: :bearer } },
+      parameters: {
+        JudgeProtocol: { name: "X-Judge-Protocol", in: :header, required: true, schema: { type: :string, enum: %w[1] },
+                         description: "Protocol version the worker speaks" },
+        JudgeAgent: { name: "X-Judge-Agent", in: :header, required: false, schema: { type: :string },
+                      description: "Version of the worker program" }
+      },
+      schemas: {
+        Error: {
+          type: :object, additionalProperties: false,
+          properties: { error: { type: :string } }, required: %w[error]
+        },
+        TooLarge: {
+          type: :object, additionalProperties: false,
+          description: "A request body over limit_bytes (2 MB) is refused before it is read",
+          properties: { error: { type: :string }, limit_bytes: { type: :integer } }, required: %w[error limit_bytes]
+        },
+        Invalid: {
+          type: :object, additionalProperties: false,
+          properties: { error: { type: :string }, details: { type: :array, items: { type: :string } } },
+          required: %w[error details]
+        },
+        Ok: {
+          type: :object, additionalProperties: false,
+          properties: { ok: { type: :boolean } }, required: %w[ok]
+        },
+        ProgressRequest: {
+          type: :object,
+          properties: {
+            lease: { type: :string, description: "The job's lease token from the claim" },
+            events: {
+              type: :array, minItems: 1, maxItems: 500,
+              description: "Events, in any order; one with a (job, attempt, seq) already stored is skipped. An attempt stores at most (testcases x 3 + 100) events: a request that would pass that is refused (422)",
+              items: {
+                type: :object,
+                properties: {
+                  seq: { type: :integer, minimum: 1, description: "Unique per (job, attempt); a new attempt starts again at 1" },
+                  type: { type: :string, enum: %w[claimed compiled run_started testcase note] },
+                  at: { type: :string, format: "date-time" },
+                  lane: { type: :string, description: "claimed" },
+                  runner: { type: :string, description: "claimed" },
+                  ok: { type: :boolean, description: "compiled" },
+                  compiler_message: { type: :string, description: "compiled; kept to 15,000 characters" },
+                  elapsed_ms: { type: :integer, description: "compiled" },
+                  runners: { type: :integer, description: "run_started" },
+                  testcase_id: { type: :integer, minimum: 1, description: "testcase; must be in the job's snapshot" },
+                  result: { type: :string, enum: %w[correct wrong partial time_limit memory_limit crash unknown_error grader_error], description: "testcase" },
+                  time_ms: { type: :integer, description: "testcase" },
+                  memory_kb: { type: :integer, description: "testcase" },
+                  score: { type: :number, description: "testcase" },
+                  result_text: { type: :string, description: "testcase; cut to 250" },
+                  isolate_message: { type: :string, description: "testcase; cut to 255" },
+                  cpu_ms: { type: :integer, description: "testcase, timeline only" },
+                  wall_ms: { type: :integer, description: "testcase, timeline only" },
+                  text: { type: :string, description: "note; cut to 1 KB" }
+                },
+                required: %w[seq type]
+              }
+            }
+          },
+          required: %w[lease events]
+        },
+        FailureReport: {
+          type: :object,
+          description: "What an agent reports when a job could not be graded (spec 6.6). The class decides what the server does: a job fault is spent on the job and excludes the worker; a worker or capability fault returns the job unspent; a dataset fault quarantines the dataset (a first file_gone renews the snapshot instead); fetch_failed returns the job unspent.",
+          properties: {
+            class: { type: :string, enum: CafeJudge::Failure::CLASSES },
+            phase: { type: :string, enum: CafeJudge::Failure::PHASES },
+            testcase_id: { type: :integer },
+            message: { type: :string, description: "For staff; cut to 2,000 characters" },
+            message_for_user: { type: :string, description: "What the student sees if the job ends as a grading error; cut to 250" },
+            exception: { type: :string, description: "Cut to 1,000 characters" },
+            isolate_meta: { type: :object, properties: { status: { type: :string }, message: { type: :string } } },
+            agent_log_tail: { type: :string, description: "The last 8 KB of the job's log" },
+            job_dir: { type: :string }
+          },
+          required: %w[class phase]
+        },
+        CompleteRequest: {
+          type: :object,
+          properties: {
+            lease: { type: :string, description: "The job's lease token from the claim" },
+            outcome: { type: :string, enum: %w[done compilation_error infrastructure_error],
+                       description: "done: every testcase has a result (the server scores from the job's snapshot; the worker never sends points). compilation_error: after a compiled event with ok false. infrastructure_error: with a failure report." },
+            max_runtime_ms: { type: :integer, description: "Kept on the timeline only" },
+            peak_memory_kb: { type: :integer, description: "Kept on the timeline only" },
+            failure: { "$ref" => "#/components/schemas/FailureReport" }
+          },
+          required: %w[lease outcome]
+        },
+        CompleteOk: {
+          type: :object, additionalProperties: false,
+          properties: {
+            ok: { type: :boolean },
+            regraded: { type: :boolean, description: "done only: the dataset's testcases changed during grading, so a new generation was started (T7)" },
+            transition: { type: :string, enum: %w[T9 T10 T10a T11 T11_resnapshot server], description: "infrastructure_error only: the transition the failure report caused" }
+          },
+          required: %w[ok]
+        },
+        ResultsMissing: {
+          type: :object, additionalProperties: false,
+          properties: {
+            error: { type: :string, enum: ["results missing"] },
+            missing: { type: :array, maxItems: 100, items: { type: :integer }, description: "Snapshot testcase ids with no result (at most 100); nothing was changed" }
+          },
+          required: %w[error missing]
+        },
+        ReleaseRequest: {
+          type: :object,
+          properties: { lease: { type: :string, description: "The job's lease token from the claim" } },
+          required: %w[lease]
+        },
+        UnsupportedProtocol: {
+          type: :object, additionalProperties: false,
+          properties: {
+            error: { type: :string },
+            supported: { type: :object, properties: { min: { type: :integer }, max: { type: :integer } }, required: %w[min max] }
+          },
+          required: %w[error supported]
+        },
+        ClaimReply: {
+          type: :object, additionalProperties: false,
+          properties: {
+            jobs: { type: :array, items: { type: :object, description: "A job envelope as in lib/cafe_judge/envelope_schema.json (files form, with lease): job.id, job.attempt, job.lease and server are filled in" } },
+            retry_after_ms: { type: :integer, description: "0 when jobs are returned, else the poll interval" }
+          },
+          required: %w[jobs retry_after_ms]
+        },
+        Policy: {
+          type: :object, additionalProperties: false,
+          properties: {
+            paused: { type: :boolean },
+            pause_reason: { type: :string, nullable: true },
+            max_concurrency: { type: :integer, nullable: true },
+            max_runners_per_job: { type: :integer, nullable: true },
+            allowed_kinds: { type: :array, items: { type: :string } },
+            lease_seconds: { type: :integer },
+            poll_ms: { type: :integer },
+            lost: { type: :array, items: { type: :integer }, description: "Jobs whose lease the worker no longer holds" }
+          },
+          required: %w[paused pause_reason max_concurrency max_runners_per_job allowed_kinds lease_seconds poll_ms lost]
+        }
+      }
+    }
+  }
+
   config.openapi_format = :yaml
 end

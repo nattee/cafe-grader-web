@@ -4,131 +4,28 @@ class Scorer
   include JudgeBase
   include Rails.application.routes.url_helpers
 
-  FALLBACK_POINTS_MAX = 9999.9999.to_d
-
+  # In MySQL's order (the column collation decides how code names compare);
+  # ScoreMath takes its rows in this order and never sorts.
   def sorted_evaluation
     @sub.evaluations.joins(:testcase).includes(:testcase)
           .order(:group, :code_name, 'testcases.id ASC')
   end
 
-  # Three score-aggregation strategies live below: sum_of_all_testcases,
-  # group_min, raw_sum. They're dispatched on Dataset#score_type at line
-  # 135. Semantics documented in doc/dataset-scoring-and-evaluation.md —
-  # keep that file in sync when modifying these.
-
-  # score_type :sum — weighted sum / total weight × 100. Full score is
-  # always 100 regardless of testcase weights. Default for most problems.
-  def sum_of_all_testcases
-    sum_user_score, sum_total_weight = 0.to_d, 0.to_d
-    @sub.evaluations.each do |ev|
-      score = ev.score || 0
-      weight = ev.testcase.weight || 0
-      sum_user_score += score * weight
-      sum_total_weight += weight
+  # The evaluations of the submission as ScoreMath rows (plain values), in
+  # sorted_evaluation's order. Only evaluations of an existing testcase, as the
+  # joins always did.
+  def score_rows
+    sorted_evaluation.map do |ev|
+      tc = ev.testcase
+      { testcase_id: tc.id, group: tc.group, code_name: tc.code_name, weight: tc.weight, score: ev.score, result: ev.result }
     end
-    raise GraderError.new("All testcase weights are zero for Sub ##{@sub.id}", submission_id: @sub.id) if sum_total_weight.zero?
-    score = sum_user_score / sum_total_weight * 100.to_d
-    return score
   end
 
-  # score_type :group_min — IOI/ICPC subtask style. For each group take
-  # the minimum testcase score, multiply by the group's weight, then
-  # normalize to 100. One failure in a group drags the whole group to
-  # its min. A group has ONE weight by convention (CMS semantics); if
-  # weights inside a group differ, the minimum weight is used — the
-  # importer warns about such packages.
-  def group_min
-    # evs = evaluations sorted by group
-    evs = sorted_evaluation.select(:group, :group_name, :score, :weight, :testcase_id).map { |r| r.attributes.symbolize_keys }
-    return 0.to_d if evs.empty?
-    max_group = evs.max_by { |x| x[:group] || 0 }
-    evs << {group: max_group[:group]+1} # this is sentinel, the after final group
-
-    last_group = max_group[:group]+2
-    sum_user_score, sum_total_weight = 0.to_d, 0.to_d
-    min_score = 0
-    group_weight = 0
-    evs.each.with_index do |ev, idx|
-      group = ev[:group]
-      score = ev[:score] || 0
-      weight = ev[:weight] || 0
-
-      # process group
-      if last_group != group
-        # found new group, save old group result
-        # the nil group has min_score, group_weight as 0
-        sum_user_score += min_score * group_weight
-        sum_total_weight += group_weight
-
-        # reset group tally
-        min_score = score
-        group_weight = weight
-      else
-        min_score = [min_score, score].min
-        group_weight = [group_weight, weight].min
-      end
-      last_group = group
-    end
-
-    raise GraderError.new("All testcase weights are zero for Sub ##{@sub.id}", submission_id: @sub.id) if sum_total_weight.zero?
-    score = sum_user_score / sum_total_weight * 100.to_d
-    return score
-  end
-
-  # score_type :raw_sum — literal Σ of per-testcase scores. No weighting,
-  # no scaling. Designed to pair with evaluation_type :custom_testlib_raw,
-  # where the custom checker emits the score it wants summed directly.
-  def raw_sum
-    sum_user_score = 0.to_d
-    @sub.evaluations.each do |ev|
-      score = ev.score || 0
-      sum_user_score += score
-    end
-    score = sum_user_score
-    return score
-  end
-
-  # build a combined short string that represent evaluation results of the entire dataset
-  def build_grading_text
-    result = ''
-
-    # gen group info
-    evs = sorted_evaluation.select(:group, :group_name, :result, :testcase_id).map { |r| r.attributes.symbolize_keys }
-    return '' if evs.empty?
-    max_group = evs.max_by { |x| x[:group] || 0 }
-    evs << {group: max_group[:group]+1, result: ''} # this is sentinel
-
-    last_group = max_group[:group]+2 # some group number that is not in the data and not sentinel
-    group_result = ''
-    current_group_count = 0
-    # build the string
-    evs.each do |ev|
-      group = ev[:group]
-      result_code = Evaluation.result_enum_to_code(ev[:result])
-
-      # process end of group
-      if last_group != group
-        # found new group, save old group result
-        if last_group != nil
-          if current_group_count <= 1
-            result += group_result
-          else
-            # multiple testcase in group
-            result += '[' +  group_result + ']'
-          end
-        end
-
-        # reset group tally
-        group_result = ''
-        current_group_count = 0
-      end
-
-      group_result += result_code
-      current_group_count += 1
-      last_group = group
-    end
-    return result
-  end
+  # The three score-aggregation strategies (sum, group_min, raw_sum) and the
+  # grading text are in ScoreMath, shared with the judge pool; they are
+  # dispatched on Dataset#score_type. Semantics documented in
+  # doc/dataset-scoring-and-evaluation.md — keep that file in sync when
+  # modifying them.
 
   # main run function
   # calculate the score, assuming all required evaluation is completed
@@ -150,18 +47,16 @@ class Scorer
     end
 
     # calculate score
-    point = nil
-    case @working_dataset.score_type
-    when 'sum'
-      point = sum_of_all_testcases
-    when 'group_min'
-      point = group_min
-    when 'raw_sum'
-      point = raw_sum
-    else
+    rows = score_rows
+    begin
+      point = ScoreMath.points(@working_dataset.score_type, rows)
+      grading_text = ScoreMath.grading_text(rows)
+    rescue ScoreMath::ZeroWeight
+      raise GraderError.new("All testcase weights are zero for Sub ##{@sub.id}", submission_id: @sub.id)
+      # ScoreMath::NoGroup is not rescued: as the NoMethodError it replaces, it
+      # reaches the grader's generic rescue (three tries, then the generic
+      # grading error).
     end
-
-    grading_text = build_grading_text
 
     # calculate time
     max_time = @sub.evaluations.pluck(:time).map { |x| x || 0 }.max
@@ -183,29 +78,7 @@ class Scorer
   private
 
   def normalize_point_for_storage(point)
-    return nil if point.nil?
-
-    numeric_point = point.to_d
-    max_point = max_points_supported_by_column
-    min_point = -max_point
-    return max_point if numeric_point > max_point
-    return min_point if numeric_point < min_point
-
-    numeric_point
-  end
-
-  def max_points_supported_by_column
-    @max_points_supported_by_column ||= begin
-      col = Submission.columns_hash['points']
-      precision = col&.precision
-      scale = col&.scale || 0
-
-      if precision.present? && precision > scale
-        digits_before_decimal = precision - scale
-        (10.to_d**digits_before_decimal) - (1.to_d / (10.to_d**scale))
-      else
-        FALLBACK_POINTS_MAX
-      end
-    end
+    col = Submission.columns_hash['points']
+    ScoreMath.normalize_point_for_storage(point, ScoreMath.max_points(precision: col&.precision, scale: col&.scale))
   end
 end

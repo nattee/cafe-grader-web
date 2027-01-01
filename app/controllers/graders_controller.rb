@@ -5,10 +5,20 @@ class GradersController < ApplicationController
   before_action :admin_authorization
 
   def index
+    # a token may be on this page after "New worker" / "Rotate token": Back or the
+    # bfcache must not restore it
+    response.headers['Cache-Control'] = 'no-store'
     @graders = GraderProcess.all
+    # The judge pool cards need the pool's tables and columns: a database that is
+    # not migrated (code upgraded first, or a legacy-only host) gets the page as
+    # it was before the pool, with no query naming a new table or column.
+    @judge_pool = JudgePool::Health.available?
+    load_judge_pool if @judge_pool
+    @shadow_card = ShadowGrading.card if @judge_pool && ShadowGrading.table_present?
     @wait_count = Job.where(status: :wait).group(:job_type).count
     @error_count = Job.where(status: :error).count
-    @error_jobs = Job.where(status: :error).order(updated_at: :desc).limit(50) if @error_count > 0
+    # a job row without its envelope (a large JSON column the list never shows)
+    @error_jobs = Job.select(Job.column_names - %w[envelope]).where(status: :error).order(updated_at: :desc).limit(50) if @error_count > 0
 
     # "External signals" — surfaced here so admins have a single
     # landing page for "anything broken right now?" The deep-links
@@ -57,6 +67,78 @@ class GradersController < ApplicationController
 
     @wait_compile_job_count = Job.where(job_type: :compile, status: :wait).count
     @wait_eval_job_count = Job.where(job_type: :evaluate, status: :wait).count
+  end
+
+  # The timeline of one job (legacy jobs too). Admin only (the controller's
+  # before_action). The envelope column is never loaded here: `has_envelope`
+  # is computed in SQL.
+  def job
+    @pool = JudgePool::Health.available?
+    scope = Job.select(Job.column_names - %w[envelope])
+    scope = scope.select('(jobs.envelope IS NOT NULL) AS has_envelope') if @pool # no new column on an unmigrated database
+    @job = scope.find(params[:id])
+    return unless @pool
+    # the first EVENTS_HEAD and the last EVENTS_TAIL events: the end of a long job
+    # (its failed / completed / swept row) must not be hidden. Two bounded queries.
+    events = JudgeJobEvent.where(job_id: @job.id)
+    total = events.count
+    if total > JOB_EVENT_LIMIT
+      head = events.order(:id).limit(EVENTS_HEAD).to_a
+      tail = events.order(id: :desc).limit(EVENTS_TAIL).to_a.reverse
+      @events = head + tail
+      @events_hidden = total - JOB_EVENT_LIMIT
+      @events_gap_after = head.last.id
+    else
+      @events = events.order(:id).to_a
+      @events_hidden = 0
+    end
+    @event_workers = JudgeWorker.where(id: @events.filter_map(&:judge_worker_id).uniq + [@job.judge_worker_id].compact).pluck(:id, :name).to_h
+    @dataset = Dataset.find_by(id: @job.dataset_id) if @job.dataset_id
+    @current_generation = @job.arg ? Job.chain_current?(@job.arg, @job.chain_id) : true
+  end
+
+  # One shadow grading next to the live result (the stored shadow result outlives
+  # the job row, which Job.clean_old_job deletes after a day). Admin only.
+  def shadow
+    return head(:not_found) unless JudgePool::Health.available? && ShadowGrading.table_present?
+    @row = ShadowGrading.find_by(id: params[:id])
+    return head(:not_found) unless @row
+    @sub = Submission.select(:id, :status, :points, :grader_comment, :current_job_id).find_by(id: @row.submission_id)
+    @live = Evaluation.where(submission_id: @row.submission_id).pluck(:testcase_id, :result, :score, :time, :memory)
+                      .to_h { |id, r, s, t, m| [id, { 'result' => r, 'score' => s, 'time' => t, 'memory' => m }] }
+    @shadow_evals = (@row.evaluations || {}).transform_keys(&:to_i)
+    @testcases = Testcase.where(id: @live.keys | @shadow_evals.keys).display_order.pluck(:id, :code_name, :group, :num)
+    @deleted_ids = (@live.keys | @shadow_evals.keys) - @testcases.map(&:first)
+    @job_exists = Job.where(id: @row.job_id).exists?
+  end
+
+  # The stored envelope as a download. It holds file hashes and the
+  # submission's source reference but no lease (the stored copy has none).
+  def envelope
+    envelope = Job.where(id: params[:id]).pick(:envelope) if JudgePool::Health.available?
+    return head(:not_found) if envelope.nil?
+    send_data JSON.pretty_generate(envelope), type: 'application/json', disposition: 'attachment',
+                                              filename: "job-#{params[:id].to_i}-envelope.json"
+  end
+
+  # Only the jobs JudgeRouting.unclaimable lists right now are converted; any
+  # other id in the request is ignored.
+  def send_to_legacy
+    asked = Array.wrap(params[:job_ids]).grep(String).first(JudgeRouting::SEND_TO_LEGACY_MAX).map(&:to_i)
+    allowed = JudgeRouting.unclaimable.flat_map { |g| g[:job_ids] } & asked
+    count = allowed.empty? ? 0 : JudgeRouting.send_to_legacy!(allowed)
+    @toast = { title: 'Judge pool', body: "#{count} #{'job'.pluralize(count)} sent to the legacy path." }
+    respond_pool_toast
+  end
+
+  def release_dataset
+    dataset = Dataset.find(params[:dataset_id])
+    if JudgePool::Quarantine.release!(dataset)
+      @toast = { title: 'Judge pool', body: "Dataset #{dataset.name.presence || dataset.id} released." }
+    else
+      @toast = { title: 'Judge pool', type: :warning, body: 'That dataset is not held out of the pool.' }
+    end
+    respond_pool_toast
   end
 
   def stuck_viva_turns
@@ -136,8 +218,13 @@ class GradersController < ApplicationController
   # whose submission was deleted, rejudged or graded since stays an error.
   def retry_error_job
     job = Job.find(params[:job_id])
-    if Job.split_retryable([job]).first.any?
-      job.update(status: :wait, result: nil)
+    requeued =
+      if job.jt_grade?
+        job.retry_from_error!
+      elsif Job.split_retryable([job]).first.any?
+        job.update(status: :wait, result: nil)
+      end
+    if requeued
       @toast = { title: "Grader", body: "Job ##{job.id} re-queued." }
     else
       @toast = { title: "Grader", type: :warning,
@@ -151,7 +238,11 @@ class GradersController < ApplicationController
 
   def retry_all_error_jobs
     retryable, skipped = Job.split_retryable(Job.where(status: :error).select(:id, :arg, :job_type, :parent_job_id).to_a)
-    count = Job.where(id: retryable.map(&:id), status: :error).update_all(status: :wait, result: nil)
+    grade_rows, legacy_rows = retryable.partition(&:jt_grade?)
+    count = Job.where(id: legacy_rows.map(&:id), status: :error, job_type: Job::LEGACY_TYPES)
+               .update_all(status: :wait, result: nil)
+    # a grade row changes state in its own locked transaction, checks repeated
+    grade_rows.each { |row| row.retry_from_error! ? count += 1 : skipped << row }
     body = "#{count} error #{'job'.pluralize(count)} re-queued."
     body += " #{skipped.size} skipped: their submission was deleted, rejudged or graded since." if skipped.any?
     @toast = { title: "Grader", body: body }
@@ -162,7 +253,7 @@ class GradersController < ApplicationController
   end
 
   def clear_all_error_jobs
-    count = Job.where(status: :error).delete_all
+    count = JudgeJobEvent.delete_jobs_with_events(Job.where(status: :error))
     @toast = { title: "Grader", body: "#{count} error #{'job'.pluralize(count)} cleared." }
     respond_to do |format|
       format.turbo_stream { render "turbo_toast" }
@@ -193,7 +284,35 @@ class GradersController < ApplicationController
     @jobs = raw_jobs.map { |job| Llm::RequestJobPresenter.new(job) }
   end
 
+  EVENTS_HEAD = 200
+  EVENTS_TAIL = 800
+  JOB_EVENT_LIMIT = EVENTS_HEAD + EVENTS_TAIL
+
   private
+
+    # The cards and the health line: a bounded number of queries, whatever the
+    # number of workers (see JudgePool::Health).
+    def load_judge_pool
+      @judge_card = JudgePool::Health.card
+      @judge_health = JudgePool::Health.lines(workers: @judge_card.workers)
+      @quarantined = JudgePool::Quarantine.list
+    end
+
+    # The toast, and the health line and the quarantine card drawn again (the
+    # action changed what they list).
+    def respond_pool_toast
+      respond_to do |format|
+        format.turbo_stream do
+          if JudgePool::Health.available?
+            load_judge_pool
+            render 'pool_toast'
+          else
+            render 'turbo_toast'
+          end
+        end
+        format.html { redirect_to grader_processes_path, flash: { notice: @toast[:body] } }
+      end
+    end
 
     def set_problem
       @grader = GraderProcess.find(params[:id])

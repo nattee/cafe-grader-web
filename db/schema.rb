@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_02_100000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_25_190000) do
   create_table "active_storage_attachments", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
     t.string "name", null: false
     t.string "record_type", null: false
@@ -66,6 +66,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_100000) do
     t.index ["auditable_type", "auditable_id"], name: "index_audit_logs_on_auditable_type_and_auditable_id"
     t.index ["created_at"], name: "index_audit_logs_on_created_at"
     t.index ["user_id"], name: "index_audit_logs_on_user_id"
+  end
+
+  create_table "blob_digests", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
+    t.bigint "blob_id", null: false
+    t.string "sha256", limit: 64, null: false
+    t.bigint "byte_size", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["blob_id"], name: "index_blob_digests_on_blob_id", unique: true
+    t.index ["sha256"], name: "index_blob_digests_on_sha256"
   end
 
   create_table "comment_reveals", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
@@ -166,6 +176,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_100000) do
     t.datetime "updated_at", null: false
     t.string "initializer_filename"
     t.boolean "network_access", default: false, null: false
+    t.datetime "judge_quarantined_at"
+    t.string "judge_quarantine_reason"
     t.index ["problem_id"], name: "index_datasets_on_problem_id"
   end
 
@@ -282,9 +294,71 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_100000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.integer "priority", default: 0
+    t.bigint "judge_worker_id"
+    t.string "lease_token"
+    t.datetime "lease_expires_at"
+    t.datetime "deadline_at"
+    t.integer "attempts", default: 0, null: false
+    t.boolean "shadow", default: false, null: false
+    t.json "envelope"
+    t.json "requires"
+    t.bigint "dataset_id"
+    t.json "excluded_worker_ids"
+    t.bigint "resnapshot_of_id"
+    t.integer "spent_attempts", default: 0, null: false
     t.index ["arg"], name: "index_jobs_on_arg"
     t.index ["parent_job_id"], name: "index_jobs_on_parent_job_id"
+    t.index ["status", "deadline_at"], name: "index_jobs_on_status_and_deadline_at"
+    t.index ["status", "job_type", "priority", "id"], name: "index_jobs_on_claim_order", order: { priority: :desc }
+    t.index ["status", "lease_expires_at"], name: "index_jobs_on_status_and_lease_expires_at"
     t.index ["status", "priority", "id"], name: "index_jobs_on_status_priority_id", order: { priority: :desc }
+  end
+
+  create_table "judge_job_events", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
+    t.bigint "job_id", null: false
+    t.integer "attempt", default: 0, null: false
+    t.bigint "judge_worker_id"
+    t.integer "seq"
+    t.string "event_type", null: false
+    t.datetime "at", null: false
+    t.json "payload"
+    t.index ["event_type", "at"], name: "index_judge_job_events_on_event_type_and_at"
+    t.index ["job_id", "attempt", "seq"], name: "index_judge_job_events_on_job_attempt_seq", unique: true
+    t.index ["job_id", "id"], name: "index_judge_job_events_on_job_id_and_id"
+  end
+
+  create_table "judge_task_runs", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
+    t.string "name", null: false
+    t.datetime "last_run_at", null: false
+    t.json "last_result"
+    t.index ["name"], name: "index_judge_task_runs_on_name", unique: true
+  end
+
+  create_table "judge_workers", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
+    t.string "name", null: false
+    t.string "token_digest"
+    t.string "previous_token_digest"
+    t.datetime "previous_valid_until"
+    t.integer "protocol_version"
+    t.string "agent_version"
+    t.json "capabilities"
+    t.integer "runners_total"
+    t.integer "runners_busy"
+    t.integer "disk_free_mb"
+    t.datetime "last_heartbeat"
+    t.boolean "paused", default: false, null: false
+    t.string "pause_reason"
+    t.datetime "auto_paused_at"
+    t.string "auto_pause_reason"
+    t.integer "max_concurrency"
+    t.integer "max_runners_per_job"
+    t.string "allowed_kinds"
+    t.json "last_failure"
+    t.bigint "created_by_id"
+    t.datetime "revoked_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["name"], name: "index_judge_workers_on_name", unique: true
   end
 
   create_table "languages", id: :integer, charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
@@ -395,6 +469,26 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_100000) do
     t.index ["updated_at"], name: "index_sessions_on_updated_at"
   end
 
+  create_table "shadow_gradings", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
+    t.bigint "submission_id", null: false
+    t.bigint "job_id", null: false
+    t.bigint "live_job_id", null: false
+    t.bigint "judge_worker_id"
+    t.decimal "points", precision: 16, scale: 6
+    t.text "grader_comment"
+    t.boolean "compile_ok"
+    t.json "evaluations"
+    t.string "status", default: "pending", null: false
+    t.string "diff_verdict"
+    t.json "failure"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["created_at"], name: "index_shadow_gradings_on_created_at"
+    t.index ["job_id"], name: "index_shadow_gradings_on_job_id", unique: true
+    t.index ["status", "diff_verdict"], name: "index_shadow_gradings_on_status_and_diff_verdict"
+    t.index ["submission_id", "status"], name: "index_shadow_gradings_on_submission_id_and_status"
+  end
+
   create_table "sites", id: :integer, charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
     t.string "name"
     t.boolean "started"
@@ -468,6 +562,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_100000) do
     t.boolean "test_drive", default: false, null: false
     t.datetime "viva_retake_granted_at"
     t.integer "viva_retake_granted_by_id"
+    t.bigint "current_job_id"
     t.index ["graded_at"], name: "index_submissions_on_graded_at"
     t.index ["problem_id"], name: "index_submissions_on_problem_id"
     t.index ["repaired_from_id"], name: "index_submissions_on_repaired_from_id"
@@ -630,6 +725,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_100000) do
   add_foreign_key "active_storage_attachments", "active_storage_blobs", column: "blob_id"
   add_foreign_key "active_storage_variant_records", "active_storage_blobs", column: "blob_id"
   add_foreign_key "audit_logs", "users", on_delete: :nullify
+  add_foreign_key "blob_digests", "active_storage_blobs", column: "blob_id", on_delete: :cascade
   add_foreign_key "grounding_materials_problems", "grounding_materials"
   add_foreign_key "grounding_materials_problems", "problems"
   add_foreign_key "problem_stats", "problems"

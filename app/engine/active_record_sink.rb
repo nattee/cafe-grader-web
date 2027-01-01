@@ -52,39 +52,45 @@ class ActiveRecordSink
                           update_submission: error.update_submission)
   end
 
-  private
-
-  def normalize_score_for_storage(score)
+  # ONE normalisation of a testcase score, shared by the live write above and
+  # by the shadow writer: clamp to the dataset's bounds, then round to the
+  # column's scale (what the decimal column would hold), so a shadow score is
+  # exactly what the live row holds. nil stays nil.
+  def self.normalize_score(score, dataset)
     return nil if score.nil?
 
     numeric_score = score.to_d
-    min_score, max_score = score_bounds_for_dataset
-    return max_score if numeric_score > max_score
-    return min_score if numeric_score < min_score
-
-    numeric_score
+    min_score, max_score = score_bounds_for_dataset(dataset)
+    numeric_score = max_score if numeric_score > max_score
+    numeric_score = min_score if numeric_score < min_score
+    scale = Evaluation.columns_hash['score']&.scale
+    scale ? numeric_score.round(scale) : numeric_score
   end
 
-  def score_bounds_for_dataset
+  def self.score_bounds_for_dataset(dataset)
     # Keep all non-raw modes compatible with historical scoring semantics.
-    return [0.to_d, 1.to_d] unless @dataset&.custom_testlib_raw?
+    return [0.to_d, 1.to_d] unless dataset&.custom_testlib_raw?
 
     raw_max_score = [max_score_supported_by_column, TARGET_SCORE_ABS_LIMIT].min
     [-raw_max_score, raw_max_score]
   end
 
-  def max_score_supported_by_column
-    @max_score_supported_by_column ||= begin
-      col = Evaluation.columns_hash['score']
-      precision = col&.precision
-      scale = col&.scale || 0
+  def self.max_score_supported_by_column
+    col = Evaluation.columns_hash['score']
+    precision = col&.precision
+    scale = col&.scale || 0
 
-      if precision.present? && precision > scale
-        digits_before_decimal = precision - scale
-        (10.to_d**digits_before_decimal) - (1.to_d / (10.to_d**scale))
-      else
-        FALLBACK_STORED_SCORE_MAX
-      end
+    if precision.present? && precision > scale
+      digits_before_decimal = precision - scale
+      (10.to_d**digits_before_decimal) - (1.to_d / (10.to_d**scale))
+    else
+      FALLBACK_STORED_SCORE_MAX
     end
+  end
+
+  private
+
+  def normalize_score_for_storage(score)
+    self.class.normalize_score(score, @dataset)
   end
 end
