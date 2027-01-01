@@ -11,8 +11,9 @@ shadow grading; no agent). Plan and ledger:
 `docs/superpowers/plans/2026-12-25-judge-pool-phase-1.md` and `…-ledger.md`;
 operator reference: `doc/Judge-Worker-Pool.md`. Where the build differs from
 the text below, the text has been corrected and the decision log (§15,
-2026-12-25 entries) says why; those choices are Claude's, awaiting dae's
-approval. Next: the phase-2 plan (the agent).
+2026-12-25 entries) says why; dae approved the choices that change the
+design on 2027-01-01 (§15, entry of that date). Next: the phase-2 plan (the
+agent).
 **Revisions:** revision 1 = rev 2229. Revision 2 adds what review round 1
 decided (`doc/judge-worker-handoff-2026-10-04.md` §2), the server-side
 state-transition table (§7.8), the fault domains (§6.7), the interim trust
@@ -685,8 +686,9 @@ Clear All, and gains:
   `grade` jobs are waiting and no worker has sent a heartbeat for a minute;
   `grade` jobs have waited 5 minutes and no worker with a heartbeat in the
   last minute meets their `requires` (listed with what they require and
-  *Send to legacy*, §7.2); a worker reported `net_gate_missing`; a dataset
-  is quarantined.
+  *Send to legacy*, §7.2); a worker reported `net_gate_missing`. One line
+  is amber, not red: a dataset is quarantined (the list below it says what
+  to do; decision log, 2027-01-01).
 - **Quarantined datasets**: one row per dataset with its reason and the
   failure reports that caused it, a link to the dataset, and *Release*.
 - **Job timeline**: each job links to its events, in order, with worker,
@@ -1641,3 +1643,25 @@ re-queues them).
   43. **Entry 37 amended:** the one-hour rule for an unclaimed shadow job
       counts from the time it was last queued, so a shadow requeued after a
       claim also ends (it waited forever before; review C6).
+
+- **2027-01-01** — **dae approved the phase-1 choices that change the
+  design**, from a review page that gave each with its reason and its cost:
+  entries 14 (two counters), 39 and 40 (the hard cap on a deadline, and
+  `MAX_CLAIMS` = 10), 36 (a shadow job never quarantines), 35 (a live
+  grading error is not compared), 21 (a submission whose envelope cannot be
+  built goes to the legacy path), 34 (the reclaim line is never red for a run
+  never recorded), and 33 with 32 (pausing a paused worker; jobs of a
+  quarantined dataset are not listed as unclaimable). The other entries of
+  2026-12-25 were pointed to and not shown one by one; dae raised no objection.
+  **Entry 38 is decided:** the shadow priority stays one below its live job
+  in phase 1 (both dials are 0, so it has no effect yet), and the phase-3 plan
+  lowers it below every live job (a value such as −60, under the −50 of a
+  dataset regrade). *Cost:* at busy times shadows run late, and one that no
+  worker took for an hour is dropped (entry 37), so fewer comparisons at peak
+  load.
+  The same day dae approved the Graders page from screenshots, with five
+  changes (rev 2467): a worker with no heartbeat in the last 60 seconds has a
+  grey *not connected* badge and only a connected one is *active*; the two
+  pause reasons share one line; figures no longer wrap; a dash for an unknown
+  version; and the health line for held-out datasets is amber (§7.5
+  corrected).

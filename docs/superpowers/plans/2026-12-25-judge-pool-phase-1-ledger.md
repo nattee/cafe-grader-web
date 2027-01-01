@@ -68,6 +68,16 @@ that has the new code and the old schema.
   phase-0 ledger says so); today each of the 12 gives the result stored in
   production. `baseline-checkers.json` should be made again before it is used
   as a gate in phase 2.
+  **Done 2027-01-01 (dae's decision: replace only these records, keep the
+  sample).** The 13 `postgres` records of the working baseline were graded
+  again on this machine at rev 2465 (the local dev server must be running:
+  without it every one of them errors with a connection timeout). The 12
+  that differed were replaced, each only after its new result was checked
+  equal to the grade stored from production; the 13th was already exact. The
+  old file is kept beside it as `baseline-checkers.before-2027-01-01.json`;
+  `baseline-checkers-full.json` is untouched and still holds the old records.
+  The whole checkers replay against the repaired file, same day: 339
+  compared, exact 336, timing 3 (15 allowed), mismatch 0, structural 0.
 - **The one langs mismatch at rev 2453** (a Java submission, one testcase
   wrong answer → crash) did not repeat: the same submission is exact in the
   five runs before it and in the final gate. A full test run and a browser
@@ -123,10 +133,11 @@ Read-only, on each judge host, for the last 30 days of `log/judge.log*`:
   instant, on the path that runs with the feature off; it is fixed in rev
   2456 and pinned by a two-thread test.
 
-## Decisions waiting for dae
+## Decisions (approved by dae, 2027-01-01)
 
 The spec's decision log of 2026-12-25 lists every choice made during the
-build, each marked as Claude's choice. The ones that change the design:
+build, each marked as Claude's choice. dae approved the ones that change the
+design on 2027-01-01 (the spec's decision log has the entry of that date):
 
 1. **Two counters.** `jobs.attempts` counts claims and only goes up;
    `jobs.spent_attempts` counts toward the limit of 3. The plan's single
@@ -137,9 +148,9 @@ build, each marked as Claude's choice. The ones that change the design:
 3. **Shadow jobs never quarantine a dataset**, and a live grading error is
    not compared with a shadow result (marked `structural` after a day if the
    live side is still in error).
-4. **Shadow priority stays one below its live job** (the plan's value). It
-   runs ahead of pool rejudges and takes a worker slot: decide before
-   phase 3 whether to lower it.
+4. **Shadow priority stays one below its live job** (the plan's value) in
+   phase 1. It would run ahead of pool rejudges and take a worker slot, so
+   the phase-3 plan lowers it below every live job (decided 2027-01-01).
 5. **The legacy job pick forces its index** (rev 2457).
 
 ## Not proven on this machine
