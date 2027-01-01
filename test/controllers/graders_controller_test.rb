@@ -403,7 +403,19 @@ class GradersControllerTest < ActionDispatch::IntegrationTest
     assert_select '#judge-workers .badge', text: 'lang:cpp'
     assert_select '#judge-workers', /1 \/ 4 busy/
     assert_select '#judge-workers', /1[0-9] s ago/
-    assert_select '#judge-workers .text-danger', /1\.0 GB free/ # 1000 MB is under the low-disk line
+    assert_select '#judge-workers .text-danger.text-nowrap', /1\.0 GB free/ # 1000 MB is under the low-disk line
+    assert_select '#judge-workers .badge.text-bg-success', 'active'
+  end
+
+  test 'a worker with an old heartbeat is not connected, not active; one with no version shows a dash' do
+    jp_worker('old', last_heartbeat: 20.minutes.ago, agent_version: '0.1', protocol_version: 1)
+    never = jp_worker('never')
+    sign_in_as('admin', 'admin')
+    get grader_processes_path
+    assert_select '#judge-workers .badge.text-bg-success', 0
+    assert_select '#judge-workers .badge.text-bg-secondary', text: 'not connected', count: 2
+    assert_select "##{ActionView::RecordIdentifier.dom_id(never)} .judge-no-version", '—'
+    assert_select '#judge-workers', text: /agent \?/, count: 0
   end
 
   test 'a worker paused by hand and by itself shows both sentences' do
@@ -413,6 +425,8 @@ class GradersControllerTest < ActionDispatch::IntegrationTest
     get grader_processes_path
     assert_select '.judge-paused-manual', 'Paused by admin: maintenance'
     assert_select '.judge-paused-auto', 'Paused itself: disk full'
+    # one line for both, the whole text in its title
+    assert_select ".judge-paused.text-truncate[title='Paused by admin: maintenance · Paused itself: disk full']", 1
   end
 
   test 'a quarantined dataset is listed with its reason, waiting jobs and Release' do
@@ -424,7 +438,8 @@ class GradersControllerTest < ActionDispatch::IntegrationTest
     assert_select "#judge-quarantine-#{ds.id}", /initializer_failed: boom/
     assert_select "#judge-quarantine-#{ds.id} td.text-end", '2'
     assert_select "#judge-quarantine form[action='#{release_dataset_grader_processes_path(dataset_id: ds.id)}'] [type=submit]", /Release/
-    assert_select '.judge-health-quarantine', /1 dataset is held out/
+    assert_select '.judge-health-quarantine.alert-warning', /1 dataset is held out/
+    assert_select '.judge-health-quarantine.alert-danger', 0
   end
 
   test 'an unclaimable group shows Send to legacy with its job ids' do
@@ -432,7 +447,7 @@ class GradersControllerTest < ActionDispatch::IntegrationTest
     a = jp_job(requires: %w[lang:java])
     sign_in_as('admin', 'admin')
     get grader_processes_path
-    assert_select '.judge-health-unclaimable', /1 job needs lang:java/
+    assert_select '.judge-health-unclaimable.alert-danger', /1 job needs lang:java/
     assert_select ".judge-health-unclaimable form[action='#{send_to_legacy_grader_processes_path}'] input[name='job_ids[]'][value='#{a.id}']"
   end
 

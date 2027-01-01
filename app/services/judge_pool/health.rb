@@ -1,6 +1,7 @@
 module JudgePool
-  # The health line of the Graders page (spec 7.9): red lines, each only when
-  # its condition holds, or one :ok line. The page calls this on every load, so
+  # The health line of the Graders page (spec 7.9): red lines (and one amber
+  # line, for quarantined datasets), each only when its condition holds, or one
+  # :ok line. The page calls this on every load, so
   # the cost is a handful of queries that does not grow with the number of
   # workers, and no query reads a job's envelope.
   module Health
@@ -97,13 +98,14 @@ module JudgePool
       end
 
       held = Dataset.where.not(judge_quarantined_at: nil).count
-      red << line(:quarantine, "#{held} #{'dataset'.pluralize(held)} #{held == 1 ? 'is' : 'are'} held out of the pool.", held) if held > 0
+      # amber, not red: the Held Out of the Pool card below lists each one with Release
+      red << line(:quarantine, "#{held} #{'dataset'.pluralize(held)} #{held == 1 ? 'is' : 'are'} held out of the pool.", held, level: :amber) if held > 0
 
       red.empty? ? [Line.new(level: :ok, key: :ok, text: OK_TEXT, detail: nil)] : red
     end
 
-    def self.line(key, text, detail = nil)
-      Line.new(level: :red, key: key, text: text, detail: detail)
+    def self.line(key, text, detail = nil, level: :red)
+      Line.new(level: level, key: key, text: text, detail: detail)
     end
     private_class_method :line
 

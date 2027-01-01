@@ -43,16 +43,25 @@
                     %span.badge.text-bg-danger revoked
                   - elsif w.paused_any?
                     %span.badge.text-bg-warning paused
-                  - else
+                  - elsif live
                     %span.badge.text-bg-success active
+                  - else
+                    -# no heartbeat in the last JudgeWorker::LIVE_SECONDS: it takes no job
+                    %span.badge.text-bg-secondary not connected
                   .small.text-secondary= w.created_by&.login
-                  - if w.paused
-                    - who, = card.paused_by[w.id]
-                    .small.text-warning-emphasis.judge-paused-manual
-                      = "Paused by #{who || 'an admin'}#{": #{w.pause_reason}" if w.pause_reason.present?}"
-                  - if w.auto_paused_at.present?
-                    .small.text-warning-emphasis.judge-paused-auto
-                      = "Paused itself#{": #{w.auto_pause_reason}" if w.auto_pause_reason.present?}"
+                  -# both pause sentences on ONE line, cut with an ellipsis; the whole
+                  -# text is the line's title (a plain title: this card is replaced by
+                  -# turbo streams, so no Bootstrap tooltip to re-wire)
+                  - manual = w.paused ? "Paused by #{card.paused_by[w.id]&.first || 'an admin'}#{": #{w.pause_reason}" if w.pause_reason.present?}" : nil
+                  - auto = w.auto_paused_at.present? ? "Paused itself#{": #{w.auto_pause_reason}" if w.auto_pause_reason.present?}" : nil
+                  - if manual || auto
+                    .small.text-warning-emphasis.text-truncate.judge-paused{style: 'max-width: 14rem;', title: [manual, auto].compact.join(' · ')}
+                      - if manual
+                        %span.judge-paused-manual= manual
+                      - if manual && auto
+                        ·
+                      - if auto
+                        %span.judge-paused-auto= auto
                   - failure = w.last_failure
                   - if failure.is_a?(Hash) && failure['class'].present?
                     %details.small.mt-1
@@ -71,15 +80,19 @@
                         - if failure['agent_log_tail'].present?
                           = content_tag(:pre, failure['agent_log_tail'].to_s, class: 'small mb-1')
                 %td
-                  .small
-                    = "agent #{w.agent_version.presence || '?'}"
-                    %span.text-secondary= "protocol #{w.protocol_version || '?'}"
+                  - if w.agent_version.blank? && w.protocol_version.blank?
+                    -# no heartbeat ever reported a version (or a revoke cleared it)
+                    .small.text-secondary.judge-no-version —
+                  - else
+                    .small.text-nowrap
+                      = "agent #{w.agent_version.presence || '?'}"
+                      %span.text-secondary= "protocol #{w.protocol_version || '?'}"
                   - Array(w.capabilities).each do |cap|
                     %span.badge.text-bg-light.border.me-1= cap.to_s
                 %td
-                  .small= "#{w.runners_busy || 0} / #{w.runners_total || 0} busy"
+                  .small.text-nowrap= "#{w.runners_busy || 0} / #{w.runners_total || 0} busy"
                   - if w.disk_free_mb
-                    .small{class: ('text-danger fw-semibold' if GraderProcess.low_disk?(w.disk_free_mb))}
+                    .small.text-nowrap{class: ('text-danger fw-semibold' if GraderProcess.low_disk?(w.disk_free_mb))}
                       = "#{number_with_precision(w.disk_free_mb / 1024.0, precision: 1)} GB free"
                 %td
                   .small{class: (live ? nil : 'text-secondary')}

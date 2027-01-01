@@ -104,6 +104,16 @@ When a release is cut: rename it to `[X.Y.Z] — YYYY-MM-DD`, bump
 
 ### Fixed
 
+- **Graders page, Judge Workers card: a worker that stopped reporting is no longer
+  shown as active** (judge pool phase 1, rev 2467). A worker with no heartbeat in the
+  last 60 seconds has a grey *not connected* badge; only a connected worker that is
+  neither paused nor revoked is *active*. Also: a worker paused by an admin and by
+  itself shows both reasons on one line (the whole text on hover), the free-disk and
+  version figures no longer wrap, a worker that never reported a version shows a dash
+  instead of `agent ? protocol ?`, and the line `<n> datasets are held out of the
+  pool` is amber, not red, because its card on the same page lists each dataset with
+  *Release*.
+
 - **AI help asked after a contest no longer lowers the contest score** (rev 2464).
   The Watch page and the contest-scoped Best Score report deducted every comment
   on a submission made inside the contest, whenever the comment was written.

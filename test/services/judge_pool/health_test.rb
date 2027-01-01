@@ -101,6 +101,7 @@ class JudgePoolHealthTest < ActiveSupport::TestCase
     refute_includes keys, :quarantine
     datasets(:ds_add).update_columns(judge_quarantined_at: Time.current, judge_quarantine_reason: 'x')
     line = JudgePool::Health.lines.find { |l| l.key == :quarantine }
+    assert_equal :amber, line.level # its card lists each dataset with Release
     assert_equal '1 dataset is held out of the pool.', line.text
   end
 

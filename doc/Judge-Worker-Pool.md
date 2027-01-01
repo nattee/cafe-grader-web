@@ -175,8 +175,9 @@ cards only on a database that has been migrated.
 ### Health line
 
 At the top. One green line, `Judge pool: nothing needs attention` (shown only
-once at least one worker is registered), or one red line per problem. The
-lines, with their exact texts:
+once at least one worker is registered), or one line per problem: red, except the
+last one of the table, which is amber because its card further down already
+lists what to do. The lines, with their exact texts:
 
 | Line | Shows when | What to do |
 |---|---|---|
@@ -189,11 +190,14 @@ lines, with their exact texts:
 
 ### Judge Workers card
 
-One row per worker, with its name, who created it, a badge (active, paused or
-revoked), the worker's version (`agent_version`) and protocol, its capabilities, runners busy of
+One row per worker, with its name, who created it, a badge (active, not connected, paused or
+revoked), the worker's version (`agent_version`) and protocol (a dash until a heartbeat reports them), its capabilities, runners busy of
 total, free disk, last heartbeat, the jobs it holds right now, and its last
 failure (a drop-down with class, phase, message and the end of the worker's
-log). A worker is **connected** when its last heartbeat is under 60 seconds old.
+log). A worker is **connected** when its last heartbeat is under 60 seconds old;
+only a connected worker that is neither paused nor revoked has the green
+*active* badge. A worker paused by an admin and by itself shows both reasons
+on one line; hover over it for the whole text.
 
 Controls:
 

@@ -1,13 +1,16 @@
--# The judge pool's health line: red lines, or one "nothing needs attention"
--# line (shown only when a worker exists). `lines` are JudgePool::Health::Line.
+-# The judge pool's health line: one line per problem (red: something is not
+-# being graded or not being watched; amber: a state staff put right from a card
+-# below), or one "nothing needs attention" line (shown only when a worker
+-# exists). `lines` are JudgePool::Health::Line.
 - lines = @judge_health
-- red = lines.select { |l| l.level == :red }
-- if red.any?
+- shown = lines.select { |l| %i[red amber].include?(l.level) }
+- if shown.any?
   .mb-4#judge-health
-    - red.each do |l|
-      .alert.alert-danger.d-flex.align-items-center.justify-content-between.gap-3.py-2.mb-2{class: "judge-health-#{l.key}"}
+    - shown.each do |l|
+      - amber = l.level == :amber
+      .alert.d-flex.align-items-center.justify-content-between.gap-3.py-2.mb-2{class: [amber ? 'alert-warning' : 'alert-danger', "judge-health-#{l.key}"]}
         %div
-          %span.mi.me-1 error
+          %span.mi.me-1= amber ? 'warning' : 'error'
           = l.text
         - if l.key == :unclaimable
           = button_to 'Send to legacy', send_to_legacy_grader_processes_path, class: 'btn btn-sm btn-outline-danger text-nowrap',
