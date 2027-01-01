@@ -108,6 +108,15 @@ Read-only, on each judge host, for the last 30 days of `log/judge.log*`:
 
 | server | initializer runs | of them, non-zero exit not judged |
 |---|---|---|
+| 9 judge hosts together (2027-01-01) | 54 (4 to 13 per host) | 0 |
+
+Run on 2027-01-01 over ssh, read-only, on nine of the ten judge hosts (the
+tenth, which tracks `master` under another account, was not reached). Only the
+current `judge.log` of each host was read: it starts at the deploy of
+2026-12-24/25, the first code that writes the words counted here, so the
+older and much larger rotated files could not add anything. **The sample is
+one holiday week.** No initializer exited non-zero in it; count again over a
+teaching week before phase 2 makes that exit a fault.
 
 ## What the phase proved
 
@@ -169,9 +178,9 @@ design on 2027-01-01 (the spec's decision log has the entry of that date):
 - The migrations were timed on a copy whose `jobs` table has under 3,000
   rows. A server that keeps more finished jobs builds the three `jobs`
   indexes over more rows; the added columns stay instant.
-- The initializer census below has not been run: it needs each judge host.
-  One of them holds a judge log of over 100 GB; run the two commands there
-  outside grading hours, or on the rotated files only.
+- The initializer census (section above) covers one holiday week only: 54
+  runs on nine judge hosts, none with a non-zero exit. It says nothing yet
+  about a teaching week.
 
 ## Open points for later phases
 
